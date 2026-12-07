@@ -60,6 +60,82 @@ const KLING_O1_EDIT: NonNullable<ProviderModel['videoEdit']> = {
   note: 'Edits the source clip in place. The page publishes no duration or pixel cap, and no duration control is sent. This app stops at 30 seconds and trims a longer upload. Up to 4 reference images. Keep original sound is sent with the clip. The per-second edit price is not published.',
 };
 
+export const FLUX_31_IMAGE_MODEL = 'bfl:flux@3.1-image';
+
+/** Runware's list prices per image, keyed by `settings.mode` then size preset. */
+export const FLUX_31_LIST_USD: Record<'quality' | 'fast', Record<string, number>> = {
+  quality: { '1k': 0.03, '1.5k': 0.042, '2k': 0.06, '2.5k': 0.13, '3.5k': 0.203, '4k': 0.28 },
+  fast: { '1k': 0.015, '1.5k': 0.024, '2k': 0.04, '2.5k': 0.066, '3.5k': 0.089, '4k': 0.11 },
+};
+
+/**
+ * FLUX 3.1 Image on Runware, read 2026-12-07 from
+ * https://runware.ai/docs/models/bfl-flux-3-1-image (and its `.md` form),
+ * released 2026-12-03. List prices per image by `settings.mode` and size tier;
+ * the page shows each of them struck through beside a 50% launch price that
+ * runs "until December 17, 2026" (`endsAt = "2026-12-17T16:00:00Z"` in the
+ * page's own script). That sale is not stored here: it lives in
+ * `model-promotions.ts` and every price surface calls `withModelSale`.
+ *
+ *            1K      1.5K    2K      2.5K    3.5K     4K
+ *   quality  $0.03   $0.042  $0.06   $0.13   $0.203   $0.28
+ *   fast     $0.015  $0.024  $0.04   $0.066  $0.089   $0.11
+ *
+ * Reference images and edits cost the same: the page's reference-to-image
+ * example (1.5K, quality) is billed $0.042, the list figure above.
+ *
+ * Sent: `settings.mode` (`fast` | `quality`, always written so the estimate and
+ * the charge name one tier; the vendor default is quality). Text-to-image sends
+ * `width` and `height` from a table per size tier, so the Shape chip decides
+ * the ratio. A run with references sends `resolution` instead, because the
+ * vendor then matches the first reference's ratio on its own, and the page
+ * forbids `resolution` beside `width`/`height`. `inputs.referenceImages` takes
+ * 1–10 references (9 when a mask is sent, which this app never does).
+ *
+ * Not offered: `inputs.maskImage` and `settings.boundingBoxes` (no Runware image
+ * model here has a mask or box editor), `settings.grounding` (a web search
+ * before generating; its price is not published) and `safetyTolerance`.
+ */
+function flux31Image(): ProviderModel[] {
+  return [
+    {
+      id: FLUX_31_IMAGE_MODEL,
+      label: 'FLUX 3.1 Image',
+      fileCode: 'flux-3_1-image',
+      kind: 'image',
+      modes: ['text', 'image'],
+      price: '$0.03 / image @ quality 1K · $0.042 1.5K · $0.06 2K · $0.13 2.5K · $0.203 3.5K · $0.28 4K · fast $0.015 · $0.024 · $0.04 · $0.066 · $0.089 · $0.11',
+      rate: {
+        per: 'image',
+        usdByResolution: { ...FLUX_31_LIST_USD.quality },
+        usdByQuality: { quality: { ...FLUX_31_LIST_USD.quality }, fast: { ...FLUX_31_LIST_USD.fast } },
+      },
+      sizes: [
+        { label: '1K', preset: '1k' },
+        { label: '1.5K', preset: '1.5k' },
+        { label: '2K', preset: '2k' },
+        { label: '2.5K', preset: '2.5k' },
+        { label: '3.5K', preset: '3.5k' },
+        { label: '4K', preset: '4k' },
+      ],
+      qualities: {
+        default: 'quality',
+        field: 'mode',
+        label: 'Mode',
+        options: [
+          { label: 'Fast', value: 'fast' },
+          { label: 'Quality', value: 'quality' },
+        ],
+        note: 'Quality is better at lettering, fine detail and keeping many references consistent. Fast costs about half and suits volume. The price follows the mode and the size.',
+      },
+      maxInputImages: 10,
+      imageInput: 'reference',
+      maxPromptLength: 10_000,
+      note: 'Black Forest Labs. Text-to-image or an edit from up to 10 reference images, from about 1 MP to native 4K. Fast is $0.015 and Quality $0.03 at 1K; 4K is $0.11 and $0.28. Mask and box editing is not offered here.',
+    },
+  ];
+}
+
 export const IDEOGRAM_46_MODEL = 'ideogram:4.6@0';
 export const IDEOGRAM_46_PRECISE_EDIT_MODEL = 'ideogram:4.6@precise-edit';
 
@@ -236,6 +312,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
     note: 'Editing only — it needs at least one reference image.',
   },
   ...ideogram46(),
+  // After the existing image models so nobody's first-run list is reordered.
+  ...flux31Image(),
   {
     id: 'alibaba:wan@3.0',
     label: 'Wan 3.0',
@@ -523,6 +601,13 @@ const RUNWARE_MODELS: ProviderModel[] = [
     modes: ['image'],
     price: '$0.025 / s @ 720p',
     rate: { usdByResolution: { '720p': 0.025 }, per: 'second' },
+    // Runware's changelog entry of 2026-12-02 ("HappyHorse-1.0, Wan2.5, Wan2.6
+    // and Wan2.7 deprecated", https://runware.ai/docs/changelog/models) lists
+    // this model: "Removal on February 28, 2027 at 16:00 UTC", migrate to Wan 3.0
+    // (`alibaba:wan@3.0`). That is Mon Mar 1, 2027 00:00 UTC+8, so the badge
+    // says Mar 1 while the instant is stored as the vendor gives it. It stays
+    // runnable until then; `hideRetiredModels` drops it from the list after.
+    retirement: { at: Date.parse('2027-02-28T16:00:00Z'), label: 'Mar 1', replacedBy: 'alibaba:wan@3.0' },
     maxInputImages: 1,
     // Documented as a 2–15s range; these are the useful stops inside it.
     durations: [4, 5, 6, 8, 10, 15],
@@ -534,7 +619,7 @@ const RUNWARE_MODELS: ProviderModel[] = [
       { label: '1080p · 9:16', width: 1080, height: 1920 },
       { label: '1080p · 1:1', width: 1440, height: 1440 },
     ],
-    note: 'Image-to-video only. Cheapest video option here.',
+    note: 'Image-to-video only. Cheapest video option here. Runware removes it on Mar 1, 2027; Wan 3.0 is the replacement.',
   },
   {
     // Read 2026-10-01 from https://runware.ai/docs/models/google-veo-3-1-lite.
@@ -1784,18 +1869,21 @@ function seedance25Flash(): ProviderModel[] {
  * 720p only, 3–20 seconds, default 10. Image mode is one first frame with no
  * `aspect_ratio`; reference mode takes 10 images cited as `@image_1`.
  *
- * **The rate is the LIST price, and no sale is applied.** Three figures are
- * published and none carries an end date:
- * - llms.txt and the catalog API: $0.066/s, `discount: "70"` on $0.094.
- * - The home page card: "standard price of $0.094 per second".
- * - The calculator (`POST /api/v1/model/calculate`): 5 s is $0.42861 on an
- *   origin of $0.6123, so $0.085722/s on $0.12246/s. That is the same 1.2988×
- *   over the headline that Kling 4.0's quote carries.
- * An undated discount is not a catalog rate (the P-Video-Edit lesson), and a
- * headline that disagrees with the calculator is not one either, so this
- * stores the calculator's origin price. While Atlas's 30% runs, a job costs
- * less than the estimate. Give `model-promotions.ts` a window only when Atlas
- * publishes an end date.
+ * **Rate: $0.094 / s, Atlas's published standard price** (changed 2026-12-07
+ * on the owner's request from $0.12246). Re-read that day, the figures are:
+ * - Home page card: "all four model variants at a standard price of $0.094
+ *   per second". The owner's figure, and the rate stored here.
+ * - llms.txt: $0.0857/s (text- and image-to-video), $0.0659/s (reference).
+ * - The calculator (`POST /api/v1/model/calculate`, `{model, duration,
+ *   resolution}`): 5 s is $0.42861 on an origin of $0.6123, so $0.085722/s on
+ *   $0.12246/s with `discount: "70"`. That is the charge today.
+ * The calculator is the better evidence of what Atlas bills, and it still
+ * shows an origin of $0.12246 with no end date on the discount. $0.094 sits
+ * between the two: 10% over the $0.0857 charge, 23% under the old origin. A
+ * run therefore costs a little less than the estimate, never more. If the
+ * owner prefers the calculator's figure, `ATLAS_KLING_40_FLASH_QUOTED_USD` is
+ * what it bills. An undated discount is not a window (the P-Video-Edit
+ * lesson), so `model-promotions.ts` has none.
  *
  * Not offered: `video-edit` (input seconds are billed and the formula is
  * unpublished, as on Kling 4.0 Edit), reference videos (billed as input),
@@ -1807,14 +1895,14 @@ function kling40Flash(): ProviderModel[] {
   const shared = {
     kind: 'video' as const,
     label: 'Kling 4.0 Flash',
-    price: '$0.12246 / s',
-    rate: { per: 'second' as const, usd: 0.12246 },
+    price: '$0.094 / s',
+    rate: { per: 'second' as const, usd: 0.094 },
     duration: { type: 'range' as const, min: 3, max: 20, default: 10 },
     sizes: [{ label: '720p', preset: '720p' }],
     // 26,000 English / 11,000 non-English characters, as on Kling 4.0.
     maxPromptLength: 11_000,
   };
-  const pricing = 'List price from Atlas’s calculator is $0.12246 / s. Atlas currently quotes 30% off ($0.0857 / s) with no end date, so a run can cost less than this estimate. Its page prints $0.094 / s.';
+  const pricing = 'Atlas’s standard price is $0.094 / s. Its calculator currently bills $0.0857 / s (30% off, no end date), so a run costs slightly less than this estimate.';
   return [
     {
       ...shared,

@@ -254,6 +254,26 @@ const NANO_BANANA_21_RATE: FalRate = {
   highThinkingUsd: { '1K': 0.0094, '2K': 0.0142, '4K': 0.01 },
 };
 
+/**
+ * MAI-Image-2.7, token-billed ($5/M text in, $8/M image in, $34/M image out).
+ * https://fal.ai/models/fal-ai/mai-image-2.7 and `/edit`, read 2026-12-07:
+ * "A 1024 × 1024 output uses 1,024 image tokens, costing $0.034816 ... rounded
+ * up to the nearest $0.0001", so $0.0349 at 1K; an edit with one 1,024-token
+ * input adds $0.008192 ($0.043008 before rounding). Text input tokens are
+ * extra and not counted here, as for Nano Banana 2.1.
+ *
+ * 2K is NOT published. The page gives the token count for 1024² only. 2K is
+ * four times the pixels, and 4× is assumed (4,096 tokens, $0.1396): an
+ * estimate, not a quote. It is the only figure here nobody has seen billed.
+ */
+const MAI_IMAGE_27_RATE: FalRate = {
+  unit: 'image',
+  usd: 0.0349,
+  resolutionMultiplier: { '1K': 1, '2K': 4 },
+  webSearchUsd: 0,
+  inputImageUsd: (1024 * 8) / 1_000_000,
+};
+
 const perSecond = (
   usdPerSecond: Record<string, { audioOff: number; audioOn: number }>
 ): FalRate => ({ unit: 'second', usdPerSecond });
@@ -300,6 +320,8 @@ export const FAL_RATES: Record<string, FalRate> = {
   // on top of this output price; the edit endpoint uses the same baseline.
   'google/nano-banana-2.1': NANO_BANANA_21_RATE,
   'google/nano-banana-2.1/edit': NANO_BANANA_21_RATE,
+  'fal-ai/mai-image-2.7': MAI_IMAGE_27_RATE,
+  'fal-ai/mai-image-2.7/edit': MAI_IMAGE_27_RATE,
 
   'fal-ai/veo3.1': veoRate([0.2, 0.4], [0.4, 0.6]),
   'fal-ai/veo3.1/image-to-video': veoRate([0.2, 0.4], [0.4, 0.6]),

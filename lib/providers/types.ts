@@ -185,6 +185,20 @@ export type ProviderRate = {
   | { usd?: never; usdByResolution: Record<string, number> }
 );
 
+/**
+ * A dated removal the vendor has announced. `at` is the first instant the
+ * model no longer runs, stored as the vendor states it (not rounded to a UTC
+ * day). `label` is the short date the badge prints, in the vendor's own
+ * calendar, because "Mar 1" is what its notice says even where it is still
+ * Feb 28 (Runware: 2027-03-01 00:00 UTC+8 is 2027-02-28 16:00 UTC).
+ */
+export interface ModelRetirement {
+  at: number;
+  label: string;
+  /** Vendor model id of the suggested successor, offered in the badge tooltip. */
+  replacedBy?: string;
+}
+
 export interface ProviderModel {
   /** The vendor's own identifier, verbatim. Never construct one of these. */
   id: string;
@@ -194,6 +208,12 @@ export interface ProviderModel {
    * job and `list_models` already use.
    */
   deprecated?: boolean;
+  /**
+   * The vendor has announced this model's removal but it still runs. The
+   * picker draws a "Retiring" badge until the instant passes, after which the
+   * model counts as retired exactly like `deprecated` (see `lib/models/retired.ts`).
+   */
+  retirement?: ModelRetirement;
   /**
    * Short code appended to download filenames, so a saved file says which model
    * made it: `neon-tiger-in-the-rain-wan-2_7.mp4`. Lowercase, hyphen-separated,
@@ -352,6 +372,17 @@ export interface ProviderModel {
   qualities?: {
     default: string;
     options: readonly { label: string; value: string; sizes?: readonly string[] }[];
+    /**
+     * The request field that carries it, under `settings`. Absent means
+     * `quality` (Ideogram 4.6). FLUX 3.1 Image calls its Fast/Quality switch
+     * `mode`. The app-side control value stays `quality` either way, so the
+     * draft, the agent schema and the ledger have one name for it.
+     */
+    field?: string;
+    /** The control's name where it is not "Quality" (FLUX 3.1: "Mode"). */
+    label?: string;
+    /** One sentence under the control. Absent means the generic Ideogram note. */
+    note?: string;
   };
   /**
    * Clip lengths in seconds this model actually accepts, verbatim from the

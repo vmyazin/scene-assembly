@@ -94,7 +94,7 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
     // as the `images` array the endpoints document. Capping Atlas at one here
     // would make the limit on the model card a lie in cloud mode. 16 is the
     // ceiling `validateCloudJobRequest` already puts on `referenceIds`.
-    const maxImages = Math.min(model.maxInputImages ?? 1, r.provider === 'piapi' ? 14 : r.provider === 'atlas' ? 16 : r.provider === 'runware' ? 5 : 1);
+    const maxImages = Math.min(model.maxInputImages ?? 1, r.provider === 'piapi' ? 14 : r.provider === 'atlas' ? 16 : r.provider === 'runware' ? 10 : 1);
     if (count > maxImages) return invalid(`${model.label} takes up to ${maxImages} input image${maxImages === 1 ? '' : 's'} in a background job. Remove ${count - maxImages}.`);
   } else if (r.inputMode !== 'text') {
     const capability = resolveVideoInput(r.provider, r.modelId, r.inputMode);

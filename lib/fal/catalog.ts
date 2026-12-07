@@ -224,6 +224,66 @@ const nanoBananaImageModel = (
   ],
 });
 
+/**
+ * `image_size` presets MAI-Image-2.7 accepts, keyed by the studio's aspect
+ * ratio. 21:9 and 2:3 are not presets: the enum is square, 4:3, 3:2 and 16:9,
+ * each landscape or portrait. fal's custom `{width, height}` form would carry
+ * them, but a custom side must be a multiple of 16 and the total pixels at
+ * most 2048², and nobody has verified that billing, so the picker offers the
+ * seven the enum names and `maiImageSize` snaps anything else to the nearest.
+ */
+export const MAI_IMAGE_SIZES: Record<string, string> = {
+  '1:1': 'square_hd',
+  '4:3': 'landscape_4_3',
+  '3:4': 'portrait_4_3',
+  '3:2': 'landscape_3_2',
+  '2:3': 'portrait_3_2',
+  '16:9': 'landscape_16_9',
+  '9:16': 'portrait_16_9',
+};
+
+/** The aspect ratios the studio offers for MAI-Image-2.7, in the order the picker lists them. */
+export const MAI_IMAGE_ASPECT_RATIOS = Object.keys(MAI_IMAGE_SIZES);
+
+/** What an unlisted ratio (21:9, an odd reference shape) snaps to. */
+const MAI_IMAGE_SNAP: Record<string, string> = { '21:9': '16:9', '9:21': '9:16', '5:4': '4:3', '4:5': '3:4', '4:1': '16:9', '1:4': '9:16', '8:1': '16:9', '1:8': '9:16', auto: '1:1' };
+
+/** The `image_size` enum value for a studio aspect ratio. */
+export function maiImageSize(aspectRatio: string | undefined): string {
+  const ratio = aspectRatio ?? '1:1';
+  return MAI_IMAGE_SIZES[ratio] ?? MAI_IMAGE_SIZES[MAI_IMAGE_SNAP[ratio] ?? '1:1'];
+}
+
+/**
+ * MAI-Image-2.7 (Microsoft) on fal, read 2026-12-07 from
+ * https://fal.ai/models/fal-ai/mai-image-2.7 and `/edit` (their `llms.txt`
+ * and the queue OpenAPI documents). Text is `fal-ai/mai-image-2.7`; edits are
+ * `fal-ai/mai-image-2.7/edit` with 1–5 `image_urls`. `resolution` is 1K (about
+ * 1 MP) or 2K (each side doubled, the 2048² ceiling); `image_size` is one of
+ * the seven presets above. Not offered: `background: "transparent"` and
+ * `output_format` (the defaults are opaque PNG), and `sync_mode`.
+ * Billed per token ($5/M text in, $8/M image in, $34/M image out): 1,024 image
+ * tokens for a 1024² output, $0.034816. See `FAL_RATES` for the 2K caveat.
+ */
+const MAI_FIELDS = [
+  selectField('image_size', 'Image size', 'square_hd', Object.values(MAI_IMAGE_SIZES)),
+  selectField('resolution', 'Resolution', '1K', ['1K', '2K']),
+];
+
+const maiImageModel = (): FalModelDefinition => ({
+  id: 'mai-image-2.7',
+  label: 'MAI-Image-2.7',
+  fileCode: 'mai-image-2_7',
+  provider: 'Microsoft',
+  description:
+    'Microsoft’s MAI-Image-2.7. Text to image, or an edit from up to 5 images, at 1K or 2K. Billed per token: about $0.035 for a 1K image. The 2K price is not published, so 2K is an estimate at four times that.',
+  mediaType: 'image',
+  variants: [
+    { ...textVariant('mai-image-2.7', 'fal-ai/mai-image-2.7', MAI_FIELDS), maxPromptLength: 20_000 },
+    { ...imageVariant('mai-image-2.7', 'fal-ai/mai-image-2.7/edit', 'image_urls', MAI_FIELDS, 5, true), maxPromptLength: 20_000 },
+  ],
+});
+
 export const FAL_IMAGE_MODELS: FalModelDefinition[] = [
   nanoBananaImageModel(
     'nano-banana-2.1',
@@ -234,6 +294,7 @@ export const FAL_IMAGE_MODELS: FalModelDefinition[] = [
     'google/nano-banana-2.1/edit',
     NANO_21_FIELDS
   ),
+  maiImageModel(),
   nanoBananaImageModel(
     'nano-banana-2',
     'Nano Banana 2',

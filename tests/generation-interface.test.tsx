@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GenerationInterface from '../components/GenerationInterface';
 import { cancelFalJob, runFalImage } from '../lib/fal/browser';
 import { falPublishedCost } from '../lib/spend/rates';
@@ -1822,6 +1822,84 @@ describe('GenerationInterface rail collapse', () => {
  * Ideogram 4.6 on Runware prices by rendering quality and by size tier, so the
  * rail, the chips and the cost line all have to follow the same two choices.
  */
+describe('MAI-Image-2.7 on fal', () => {
+  beforeEach(() => {
+    useDraftStore.getState().reset();
+    mockedRunFalImage.mockReset();
+    mockedRunFalImage.mockResolvedValue({ url: 'https://v3b.fal.media/files/a.png', mimeType: 'image/png' });
+    useAppStore.setState({ engine: 'fal', falApiKey: 'fal_id:fal_secret', falImageModel: 'mai-image-2.7' });
+  });
+
+  it('lists it beside Nano Banana 2.1, with 1K and 2K only and the shapes its enum has', () => {
+    renderInterface(textToImage);
+    const rack = screen.getByRole('listbox', { name: 'Model' });
+    expect(within(rack).getByRole('option', { name: 'MAI-Image-2.7' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(rack).getByRole('option', { name: 'MAI-Image-2.7' }).textContent).toContain('$0.035');
+    expect(within(rack).getByRole('option', { name: 'Nano Banana 2.1' })).toBeInTheDocument();
+    openChip(/^Size/);
+    expect(within(screen.getByRole('radiogroup', { name: 'Resolution' })).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['1K', '2K']);
+    expect(screen.getByText('Est. ≈ $0.035 / image · MAI-Image-2.7')).toBeInTheDocument();
+    expect(shapeChoices().some((label) => label.startsWith('21:9'))).toBe(false);
+  });
+
+  it('sends image_size and resolution, not aspect_ratio or web search', async () => {
+    renderInterface(textToImage);
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'A ceramic teapot' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
+    await waitFor(() => expect(mockedRunFalImage).toHaveBeenCalled());
+    const [args] = mockedRunFalImage.mock.calls[0];
+    expect(args.modelId).toBe('mai-image-2.7');
+    expect(args.values).toEqual({ image_size: 'square_hd', resolution: '1K' });
+  });
+});
+
+describe('FLUX 3.1 Image on Runware', () => {
+  const DURING = Date.parse('2026-12-10T12:00:00Z');
+  const SALE_END = Date.parse('2026-12-17T16:00:00Z');
+  const modeRadios = () => {
+    openChip(/^Mode/);
+    return within(screen.getByRole('radiogroup', { name: 'Mode' })).getAllByRole('radio');
+  };
+
+  beforeEach(() => {
+    useDraftStore.getState().reset();
+    useAppStore.setState({ engine: 'runware', runwareApiKey: 'rw_test_key', runwareImageModel: 'bfl:flux@3.1-image' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('lists FLUX 3.1 Image with the sale price from fast 1K while the sale runs, and list after', () => {
+    vi.setSystemTime(DURING);
+    const during = renderInterface(textToImage);
+    const row = () => within(screen.getByRole('listbox', { name: 'Model' })).getByRole('option', { name: 'FLUX 3.1 Image' });
+    expect(row()).toHaveAttribute('aria-selected', 'true');
+    expect(row().textContent).toContain('$0.0075');
+    during.unmount();
+    vi.setSystemTime(SALE_END);
+    renderInterface(textToImage);
+    expect(row().textContent).toContain('$0.015');
+    expect(row().textContent).not.toContain('$0.0075');
+  });
+
+  it('offers a Fast/Quality toggle that opens on Quality and prices the press at 1K', () => {
+    vi.setSystemTime(DURING);
+    renderInterface(textToImage);
+    expect(screen.getByRole('button', { name: /^Mode/ })).toHaveTextContent('Quality');
+    expect(screen.queryByRole('button', { name: /^Quality/ })).toBeNull();
+    expect(screen.getByText('Est. ≈ $0.015 / image · FLUX 3.1 Image')).toBeInTheDocument();
+    expect(modeRadios().map((radio) => radio.textContent)).toEqual(['Fast', 'Quality']);
+    fireEvent.click(modeRadios()[0]);
+    expect(screen.getByText('Est. ≈ $0.0075 / image · FLUX 3.1 Image')).toBeInTheDocument();
+  });
+
+  it('offers the six size tiers', () => {
+    vi.setSystemTime(DURING);
+    renderInterface(textToImage);
+    openChip(/^Size/);
+    expect(within(screen.getByRole('radiogroup', { name: 'Resolution' })).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['1K', '1.5K', '2K', '2.5K', '3.5K', '4K']);
+  });
+});
+
 describe('Ideogram 4.6 on Runware', () => {
   const imageEditing = FEATURES.find((feature) => feature.id === 'image-editing')!;
   // One chip is open at a time, so every read opens the chip it needs first.
@@ -1844,7 +1922,7 @@ describe('Ideogram 4.6 on Runware', () => {
 
     const rack = screen.getByRole('listbox', { name: 'Model' });
     const rows = within(rack).getAllByRole('option').map((row) => row.textContent);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6 Precise Edit' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' })).toHaveAttribute('aria-selected', 'true');

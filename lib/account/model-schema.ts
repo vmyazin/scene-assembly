@@ -47,13 +47,15 @@ export interface ModeDescriptor {
 }
 export interface ModelDescriptor {
   provider: AgentProvider; modelId: string; label: string; mediaType: 'image' | 'video';
-  price?: string; note?: string; deprecated?: boolean; modes: ModeDescriptor[];
+  price?: string; note?: string; deprecated?: boolean;
+  /** ISO instant the vendor removes the model, while it still runs, and the model to move to. */
+  retiresAt?: string; replacedBy?: string; modes: ModeDescriptor[];
 }
 
 /** The ratios both background validators accept (aggregators.ts, synchronous.ts). */
 export const ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] as const;
 /** Background image caps per aggregator, as `validateAggregatorRequest` applies them. */
-const AGGREGATOR_IMAGE_CAP: Record<ProviderId, number> = { piapi: 14, atlas: 16, runware: 5, comet: 1 };
+const AGGREGATOR_IMAGE_CAP: Record<ProviderId, number> = { piapi: 14, atlas: 16, runware: 10, comet: 1 };
 const NO_REFERENCES = { min: 0, max: 0 };
 
 export function providerLabel(provider: AgentProvider): string {
@@ -277,6 +279,7 @@ function aggregatorModels(provider: ProviderId): ModelDescriptor[] {
     provider, modelId: model.id, label: model.label, mediaType: model.kind,
     ...(model.price ? { price: model.price } : {}), ...(model.note ? { note: model.note } : {}),
     ...(model.deprecated ? { deprecated: true } : {}),
+    ...(model.retirement ? { retiresAt: new Date(model.retirement.at).toISOString(), ...(model.retirement.replacedBy ? { replacedBy: model.retirement.replacedBy } : {}) } : {}),
     modes: aggregatorModes(provider, model),
   }));
 }

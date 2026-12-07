@@ -28,7 +28,8 @@ import { downloadImageResult, IMAGE_DOWNLOAD_ERROR } from '@/lib/results/downloa
 import { useImageResultFeed } from '@/lib/results/image-feed';
 import { useImageResultsStore } from '@/store/useImageResultsStore';
 import { runFalImage } from '@/lib/fal/browser';
-import { FAL_IMAGE_MODEL, FAL_IMAGE_MODELS } from '@/lib/fal/catalog';
+import { FAL_IMAGE_MODEL, FAL_IMAGE_MODELS, MAI_IMAGE_ASPECT_RATIOS, maiImageSize } from '@/lib/fal/catalog';
+import type { FalModelDefinition } from '@/lib/fal/types';
 import type { EngineUsage } from '@/lib/engines/gemini';
 import { captureImageResult } from '@/lib/spend/capture';
 import { downloadFilenameBase } from '@/lib/download-name';
@@ -40,6 +41,8 @@ import SavedPromptsButton from '@/components/SavedPromptsButton';
 import { useAppStore } from '@/store/useAppStore';
 import { DEFAULT_MODELS, imageSizesForQuality, modelsFor, resolveImageQuality, resolveModel } from '@/lib/providers/catalog';
 import { hideRetiredModels } from '@/lib/models/retired';
+import { withModelSale } from '@/lib/providers/model-promotions';
+import { useSaleClock } from '@/lib/providers/use-sale-clock';
 import ModelListbox from '@/components/ModelListbox';
 import { GEMINI_IMAGE_COLUMNS, PROVIDER_IMAGE_COLUMNS, falImageSpecs, geminiImageSpecs, providerImageSpecs, railTags } from '@/lib/models/listbox-specs';
 import type { ProviderId } from '@/lib/providers/types';
@@ -142,10 +145,21 @@ function draftedConfig(): GenerationConfig {
 }
 
 function falImageValues(
+  model: FalModelDefinition,
   config: GenerationConfig,
   thinkingLevel: string | undefined,
   extra: Record<string, string | number | boolean>
 ): Record<string, string | number | boolean> {
+  // MAI-Image-2.7 names its shape with an `image_size` preset, not an
+  // `aspect_ratio`, and has no web search or thinking. Its resolution stops at
+  // 2K, so a 4K left over from Nano Banana is sent as 2K rather than refused.
+  if (model.variants[0]?.fields.some((field) => field.key === 'image_size')) {
+    return {
+      image_size: maiImageSize(config.aspectRatio),
+      resolution: config.imageSize === '2K' || config.imageSize === '4K' ? '2K' : '1K',
+      ...extra,
+    };
+  }
   return {
     aspect_ratio: config.aspectRatio ?? 'auto',
     resolution: config.imageSize ?? '1K',
@@ -320,10 +334,15 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
   // entry — the units differ per provider, so they are shown as written rather
   // than folded into one estimate. The resolution control reads the same entry,
   // so the price on the card and the tier on the wire cannot disagree.
-  const activeProviderCatalogModel =
+  // Draws again when a dated sale ends, so a tab left open across it stops
+  // showing the sale price without waiting for a press. The sale copy is cached
+  // per model, so effects keyed on the model's identity do not re-run.
+  useSaleClock();
+  const activeProviderCatalogModel = withModelSale(
     activeProvider && activeProviderModel
       ? modelsFor(activeProvider, 'image').find((model) => model.id === activeProviderModel)
-      : undefined;
+      : undefined
+  );
   /**
    * Atlas publishes a resolution tier per *model*, not per engine: Nano Banana 2
    * takes 1K/2K/4K at one flat price, its Lite tier publishes 1K alone, and the
@@ -354,18 +373,23 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
    * model — Nano Banana 2 Lite publishes 1K alone — and a control that offered
    * 4K there would be promising a rejected request.
    */
+  // fal publishes a resolution list per model: Nano Banana 2.1 takes 1K, 2K and
+  // 4K, MAI-Image-2.7 only 1K and 2K.
+  const falResolutionOptions = activeEngineId === 'fal'
+    ? activeFalImageModel.variants[0]?.fields.find((field) => field.key === 'resolution')?.options?.map((option) => ({ label: String(option.label), value: String(option.value) }))
+    : undefined;
   const resolutionOptions = isGemini
     ? activeGeminiModel.sizes.map((value) => ({ label: value, value }))
     : providerImageSizes
       ? providerImageSizes.map((size) => ({ label: size.label, value: size.label }))
-      : RESOLUTION_OPTIONS;
+      : falResolutionOptions ?? RESOLUTION_OPTIONS;
   const selectedImageSize = isGemini
     ? geminiImageSize(activeGeminiModel, config.imageSize)
     : providerImageSizes
       ? (providerImageSizes.find((size) => size.label === config.imageSize) ?? providerImageSizes[0]).label
       // Seedream 5.5's 1.5K is not a size any other engine takes. Left in the
       // shared setting after a switch, it would be sent to PiAPI or fal as written.
-      : RESOLUTION_OPTIONS.some((option) => option.value === config.imageSize) ? config.imageSize! : '1K';
+      : (falResolutionOptions ?? RESOLUTION_OPTIONS).some((option) => option.value === config.imageSize) ? config.imageSize! : '1K';
 
   /**
    * The ratio list, told what each ratio actually resolves to.
@@ -386,7 +410,11 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
       ? pollinationsFreeDimensions(ratio)
       : imageDimensions(activeEngineId, activeProviderModel ?? undefined, ratio, providerImageSizes ? selectedImageSize : undefined);
   // Ten options and a table lookup: cheap enough to derive each render.
-  const aspectRatioOptions = ASPECT_RATIO_OPTIONS.map((option) => ({
+  // A fal model that names its shape with `image_size` offers only the ratios its enum has.
+  const falShapes = activeEngineId === 'fal' && activeFalImageModel.variants[0]?.fields.some((field) => field.key === 'image_size')
+    ? MAI_IMAGE_ASPECT_RATIOS
+    : undefined;
+  const aspectRatioOptions = ASPECT_RATIO_OPTIONS.filter((option) => !falShapes || falShapes.includes(option.value)).map((option) => ({
     value: option.value,
     label: withDimensions(option.label, optionDimensions(option.value)),
   }));
@@ -545,7 +573,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
             modelId: activeFalImageModel.id,
             prompt: finalPrompt,
             dataUrls: images.map((image) => image.dataUrl),
-            values: falImageValues(config, falThinkingLevel, relaxed.attach()),
+            values: falImageValues(activeFalImageModel, config, falThinkingLevel, relaxed.attach()),
             signal: controller.signal,
           }, {});
 
@@ -909,7 +937,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
       try {
         const cloudPrompt = featureImagePrompt(feature.id, prompt, references.length, resolveMasterPrompt(feature.id, references.length, masterOverride)) || 'Edit this image while preserving its subject and composition.';
         const values: Record<string,string|number|boolean> = activeEngine.id === 'fal'
-          ? falImageValues(config, falThinkingLevel, relaxed.attach())
+          ? falImageValues(activeFalImageModel, config, falThinkingLevel, relaxed.attach())
           : activeProvider || activeEngine.id === 'pollinations'
             ? {...(offersAspectRatio ? {aspectRatio:config.aspectRatio ?? DEFAULT_ASPECT_RATIO} : {}), ...(activeProvider === 'piapi' || providerImageSizes ? {resolution:selectedImageSize} : {}), ...(selectedBackground ? {background:selectedBackground} : {}), ...(selectedQuality ? {quality:selectedQuality} : {}), ...relaxed.attach()}
             : activeEngine.id === 'cloudflare' ? {}
@@ -1168,7 +1196,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
                   layout="rail"
                   columns={PROVIDER_IMAGE_COLUMNS}
                   rows={hideRetiredModels(modelsFor(activeProvider, 'image'), activeProviderModel ?? undefined).map((model) => {
-                    const cells = providerImageSpecs(model);
+                    const cells = providerImageSpecs(withModelSale(model));
                     return {
                       id: model.id,
                       label: model.label,
@@ -1424,14 +1452,14 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
 
             {qualities && selectedQuality && (
               <ChoiceChip
-                label="Quality"
-                panelLabel="Quality"
+                label={qualities.label ?? 'Quality'}
+                panelLabel={qualities.label ?? 'Quality'}
                 options={qualities.options.map((option) => ({ label: option.label, value: option.value }))}
                 value={selectedQuality}
                 onChange={(value) => applyConfig({ ...config, quality: String(value) })}
-                note={activeProviderCatalogModel?.sizes?.length
+                note={qualities.note ?? (activeProviderCatalogModel?.sizes?.length
                   ? 'The price follows the quality and the size. Very low renders up to 2K.'
-                  : 'The price follows the quality and the size of the first image. Very low returns at most 4.19 MP.'}
+                  : 'The price follows the quality and the size of the first image. Very low returns at most 4.19 MP.')}
               />
             )}
 
