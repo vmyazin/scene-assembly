@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { adapter } from './database';
-import { CHARACTER_SCHEMA, LOCAL_SCHEMA, bootstrapLocalSchema } from '../src/schema';
+import { CHARACTER_MEDIA_SCHEMA, CHARACTER_SCHEMA, LOCAL_SCHEMA, bootstrapLocalSchema } from '../src/schema';
 
 const migrations = new URL('../migrations/', import.meta.url);
 const columns = (db: DatabaseSync, table: string) =>
@@ -126,5 +126,52 @@ describe('character schema', () => {
     insertCharacter('c2', 'owner', 'Tomas');
     db.exec("DELETE FROM account_users WHERE id='owner'");
     for (const table of TABLES) expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+  });
+});
+
+describe('character media schema (0017)', () => {
+  const MIGRATION = '0017_character_media.sql';
+
+  it('applies on top of every earlier production migration', () => {
+    production();
+    expect(columns(db, 'account_character_media')).toEqual(['id', 'user_id', 'character_id', 'view_id', 'provider', 'connection_id', 'connection_revision', 'content_hash', 'kind', 'remote_id', 'created_at']);
+  });
+
+  it('keeps the local schema and the migration describing the same table, comments included', () => {
+    const migration = readFileSync(new URL(MIGRATION, migrations), 'utf8');
+    const statements = CHARACTER_MEDIA_SCHEMA.split(';').map(normalize).filter(Boolean);
+    expect(statements).toHaveLength(3);
+    for (const statement of statements) expect(normalize(migration)).toContain(statement);
+    expect(migration).toContain(CHARACTER_MEDIA_SCHEMA.trim());
+    for (const comment of CHARACTER_MEDIA_SCHEMA.match(/--.*$/gm) ?? []) expect(comment).not.toContain(';');
+    expect(LOCAL_SCHEMA).toContain(CHARACTER_MEDIA_SCHEMA);
+  });
+
+  it('is additive: it creates a table and indexes and touches nothing that exists', () => {
+    const migration = normalize(readFileSync(new URL(MIGRATION, migrations), 'utf8'));
+    for (const statement of migration.split(';').map(part => part.trim()).filter(Boolean)) expect(statement).toMatch(/^CREATE (TABLE|INDEX|UNIQUE INDEX) IF NOT EXISTS /);
+  });
+
+  it('is the next migration number', () => {
+    const files = readdirSync(migrations).filter(name => name.endsWith('.sql')).sort();
+    expect(files.at(-1)).toBe(MIGRATION);
+    expect(files.at(-2)).toBe('0016_characters.sql');
+  });
+
+  it('holds one id per view, Connection revision and bytes, Runware only, and goes with its character', () => {
+    production();
+    insertCharacter('c1', 'owner', 'Mara');
+    insertView('v1', 'c1', 'master');
+    const insert = (id: string, extra: Record<string, unknown> = {}) => {
+      const row = { id, user_id: 'owner', character_id: 'c1', view_id: 'v1', provider: 'runware', connection_id: 'conn', connection_revision: 1, content_hash: 'a'.repeat(64), remote_id: `r-${id}`, created_at: 1, ...extra };
+      const keys = Object.keys(row);
+      db.prepare(`INSERT INTO account_character_media (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...Object.values(row) as []);
+    };
+    insert('m1');
+    expect(() => insert('m2')).toThrow(/UNIQUE/);
+    insert('m3', { connection_revision: 2 });
+    expect(() => insert('m4', { provider: 'atlas', content_hash: 'b'.repeat(64) })).toThrow(/CHECK/);
+    db.exec("DELETE FROM account_characters WHERE id='c1'");
+    expect(db.prepare('SELECT COUNT(*) AS n FROM account_character_media').get()).toEqual({ n: 0 });
   });
 });

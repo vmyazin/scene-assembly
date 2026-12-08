@@ -329,6 +329,11 @@ const RUNWARE_MODELS: ProviderModel[] = [
         maxImages: 10,
         clientMaxImages: 5,
         promptSyntax: 'image-index',
+        // Runware documents `inputs.referenceImages` as "List of reference images
+        // (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can stand in
+        // for the bytes. Read 2026-12-08 from https://runware.ai/docs/models/alibaba-wan3-0.md
+        // and https://runware.ai/docs/models-api/media-storage.md.
+        mediaIds: true,
       },
     },
     duration: { type: 'range', min: 2, max: 30, default: 6 },
@@ -400,6 +405,11 @@ const RUNWARE_MODELS: ProviderModel[] = [
         maxImages: 30,
         clientMaxImages: 5,
         promptSyntax: 'at-image-index',
+        // Runware documents `inputs.referenceImages` as "List of reference images
+        // (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can stand in
+        // for the bytes. Read 2026-12-08 from https://runware.ai/docs/models/bytedance-seedance-2-5
+        // and https://runware.ai/docs/models-api/media-storage.md.
+        mediaIds: true,
       },
     },
     referenceClips: SEEDANCE_25_REFERENCE_CLIPS,
@@ -459,6 +469,11 @@ const RUNWARE_MODELS: ProviderModel[] = [
         maxImages: 10,
         clientMaxImages: 5,
         promptSyntax: 'at-image-index',
+        // Runware documents `inputs.referenceImages` as "List of reference images
+        // (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can stand in
+        // for the bytes. Read 2026-12-08 from https://runware.ai/docs/models/bytedance-seedance-2-5-flash
+        // and https://runware.ai/docs/models-api/media-storage.md.
+        mediaIds: true,
       },
     },
     referenceClips: SEEDANCE_25_FLASH_REFERENCE_CLIPS,
@@ -520,7 +535,11 @@ const RUNWARE_MODELS: ProviderModel[] = [
     maxInputImages: 9,
     videoInputs: {
       image: { field: 'frameImages', maxImages: 1 },
-      reference: { field: 'referenceImages', maxImages: 9, clientMaxImages: 5 },
+      // Runware documents `inputs.referenceImages` as "List of reference images
+      // (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can stand in
+      // for the bytes. Read 2026-12-08 from https://runware.ai/docs/models/heygen-video-1-0
+      // and https://runware.ai/docs/models-api/media-storage.md.
+      reference: { field: 'referenceImages', maxImages: 9, clientMaxImages: 5, mediaIds: true },
     },
     tierWithInputs: 'media',
     // 5–30 from text or a first frame. "When inputs.referenceImages … is
@@ -775,7 +794,11 @@ const RUNWARE_MODELS: ProviderModel[] = [
     maxPromptLength: 11_000,
     videoInputs: {
       image: { field: 'frameImages', maxImages: 1 },
-      reference: { field: 'referenceImages', maxImages: 10, clientMaxImages: 5, promptSyntax: 'triple-angle' },
+      // Runware documents `inputs.referenceImages` as "List of reference images
+      // (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can stand in
+      // for the bytes. Read 2026-12-08 from https://runware.ai/docs/models/klingai-video-4-0-flash
+      // and https://runware.ai/docs/models-api/media-storage.md.
+      reference: { field: 'referenceImages', maxImages: 10, clientMaxImages: 5, promptSyntax: 'triple-angle', mediaIds: true },
     },
     duration: { type: 'range', min: 3, max: 20, default: 10 },
     sizes: [

@@ -18,6 +18,7 @@ per-character Model ranking, and no agent write switch.
 | Face scoring (shared by browser and container) | `lib/characters/scorer/`. `browser.ts` and `worker.ts` are browser only and dynamically imported |
 | Result badges and reroll | `components/characters/ResultMatch.tsx`, `lib/characters/{result-match,reroll}.ts`, `store/useRerollStore.ts` |
 | Account routes, R2 bytes, `canAccessCharacter` | `cloud/src/characters.ts`, migration `cloud/migrations/0016_characters.sql` (mirrored in `cloud/src/schema.ts`) |
+| Provider media cache (Phase 2) | Shared rules `lib/characters/provider-media.ts`; studio `lib/characters/{browser-media,media-release}.ts`; Worker `cloud/src/character-media.ts` with its rows in `cloud/src/characters.ts`, migration `cloud/migrations/0017_character_media.sql` |
 | Server-side scoring of agent jobs | `cloud/src/scoring/`, `cloud/containers/face-scorer/` |
 | MCP | `cloud/src/mcp/tools/characters.ts` (`list_characters`, `get_character`), `characters` in `cloud/src/mcp/tools/request.ts`, `match` in `jobs.ts` and `library.ts`, guide `app/docs/mcp/guide.md` |
 

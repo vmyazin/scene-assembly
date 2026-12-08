@@ -16,6 +16,8 @@ import { inputUrls } from '../uploads';
 import { credentials } from './queued';
 import { inlineReferences, inlineInputs, recoverStagedImage, stageImage } from './media';
 import { isLocal } from '../security';
+import { forgetStaleCastMedia, submitCastWithMediaCache } from '../character-media';
+import { isStaleMediaMessage } from '../../../lib/characters/provider-media';
 import { jobInputIds } from '../../../lib/account/contracts';
 import { moderationValueError } from '../../../lib/moderation/values';
 import { moderationCapability } from '../../../lib/moderation/capabilities';
@@ -299,16 +301,19 @@ export const aggregatorAdapter: GenerationAdapter = {
       }
       const size = resolveSize(provider, r.modelId, r.values.size as string | undefined);
       const create = provider === 'piapi' ? piapiCreateVideo : provider === 'runware' ? runwareCreateVideo : provider === 'comet' ? cometCreateVideo : atlasCreateVideo;
-      const result = await create({
-        ...common, inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
+      // A Runware cast goes by cached media id where the Model's page documents
+      // one (cloud/src/character-media.ts); anything else is sent unchanged.
+      const sent = await submitCastWithMediaCache(env, job, r, common.apiKey, common.images, images => create({
+        ...common, images, inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
         inputField: resolveVideoInput(provider, r.modelId, r.inputMode)?.field,
         durationSeconds: resolveDuration(provider, r.modelId, r.values.durationSeconds as number | undefined, r.inputMode),
         width: size?.width, height: size?.height, resolution: size?.preset,
         ...(referenceVideos.length > 0 ? {referenceVideos} : {}),
         ...(referenceAudios.length > 0 ? {referenceAudios} : {}),
         ...(r.values.draft === true ? {draft: true} : {}),
-      });
-      return {handle: {id: result.taskId, ...(storedMedia.length ? {storedMedia} : {})}};
+      }));
+      const result = sent.result;
+      return {handle: {id: result.taskId, ...(storedMedia.length ? {storedMedia} : {}), ...(sent.castMedia.length ? {castMedia: sent.castMedia} : {})}};
     } catch (error) {
       await releaseStored(common.apiKey, storedMedia);
       throw error;
@@ -323,6 +328,9 @@ export const aggregatorAdapter: GenerationAdapter = {
       const apiKey = await credentials(env, job);
       for (const id of stored) await runwareDeleteMedia(apiKey, id).catch(() => {});
     }
+    // Cached cast ids stay after the task: that is the cache. Only a task that
+    // failed on an id the provider no longer has drops them, so the next run uploads again.
+    if (result.state === 'error' && handle.castMedia?.length && isStaleMediaMessage(result.error)) await forgetStaleCastMedia(env, job, handle.castMedia);
     if (result.state === 'error') return {state: 'failed', ...(result.error ? {reason: result.error} : {})};
     if (result.state !== 'success') return {state: 'running'};
     if (!result.urls.length) throw new Error('Missing output');

@@ -47,12 +47,18 @@ export interface CharacterLook {
   viewId?: string;
 }
 
-/** Phase 2 (provider cache). Declared so the shape is stable; nothing writes it yet. */
+/**
+ * A copy of one view already uploaded to a provider (lib/characters/provider-media.ts).
+ * Keyed by the bytes' hash, the provider and the Connection; `viewId` is what
+ * removing a view or a character uses to find the copies to delete.
+ */
 export interface ProviderMediaRef {
   provider: 'runware' | 'fal' | 'atlas' | 'piapi';
   /** Guest: a hash of the API key. Account: connection id plus revision. Never the key. */
   connection: string;
   viewId: string;
+  /** Lower-case hex SHA-256 of the bytes that were uploaded. */
+  contentHash: string;
   kind: 'media-uuid' | 'kling-element';
   remoteId: string;
   createdAt: number;
@@ -85,7 +91,11 @@ export interface Character {
   visibility: 'private';
   /** Which embedding model produced the stored match values. */
   scorer: string | null;
-  /** Phase 2. Always empty for now. */
+  /**
+   * Provider copies of this character's views. Written for browser characters
+   * only; an account character's live in `account_character_media`. Never
+   * counts as an edit: it changes neither `revision` nor `updatedAt`.
+   */
   providerMedia: ProviderMediaRef[];
   revision: number;
   createdAt: number;

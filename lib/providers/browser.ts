@@ -10,6 +10,8 @@ import type { ProviderId, ProviderMode, ProviderTask } from './types';
 interface VideoRouteResponse {
   success?: boolean;
   error?: string;
+  /** The request field the provider blamed, when it named one. */
+  parameter?: string;
   taskId?: string;
   task?: ProviderTask;
 }
@@ -24,7 +26,8 @@ async function post(body: Record<string, unknown>): Promise<VideoRouteResponse> 
   if (!response.ok || !data.success) {
     throw new RouteError(
       data.error || 'That provider could not complete the request.',
-      response.status
+      response.status,
+      typeof data.parameter === 'string' ? data.parameter : undefined
     );
   }
   return data;
@@ -88,6 +91,8 @@ export async function releaseRunwareMedia(args: {
   apiKey: string;
   referenceVideos?: string[];
   referenceAudios?: string[];
+  /** Cached character views (lib/characters/provider-media.ts) whose view or character is gone. */
+  media?: string[];
 }): Promise<void> {
   await post({ operation: 'discard', provider: 'runware', ...args });
 }

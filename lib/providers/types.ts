@@ -75,6 +75,14 @@ export interface ProviderVideoInputCapability {
   /** Ordered opening, intermediate, and closing frames, rather than subject references. */
   orderedKeyframes?: boolean;
   promptSyntax?: VideoPromptSyntax;
+  /**
+   * The vendor documents a stored-media id (Runware's `mediaUUID`, from its
+   * `mediaStorage` upload) as accepted in this field in place of image bytes.
+   * Set only where the Model's own page says so, with the URL and the date it
+   * was read. A cast whose views are sent by id is not bound by the data-URI
+   * cap `clientMaxImages` exists for (lib/characters/compile.ts).
+   */
+  mediaIds?: true;
 }
 
 /**
@@ -533,7 +541,9 @@ export class ProviderError extends Error {
   constructor(
     message: string,
     public readonly status: number,
-    public readonly provider: ProviderId
+    public readonly provider: ProviderId,
+    /** The request field the vendor blamed, when it names one (Runware's `errors[].parameter`). */
+    public readonly parameter?: string
   ) {
     super(message);
     this.name = 'ProviderError';

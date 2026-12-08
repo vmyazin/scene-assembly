@@ -19,6 +19,7 @@ import { clipToken, fileWithReferenceClipType, referenceClipSetError, referenceC
 import CastStrip from '@/components/characters/CastStrip';
 import MentionPrompt from '@/components/characters/MentionPrompt';
 import { useCastableCharacters } from '@/components/characters/useCharacters';
+import { submitCastByMediaId } from '@/lib/characters/browser-media';
 import { castImageFiles, storedCastOrder } from '@/lib/characters/cast';
 import { castDisabledReason, compileScene, referenceSupport, resolveCast } from '@/lib/characters/compile';
 import { rerollBlocker, type RerollRequest } from '@/lib/characters/reroll';
@@ -659,7 +660,8 @@ export default function ProviderVideoWorkspace({
     const cast = request.kind === 'browser' ? request.cast : request.request.cast;
     const blocker = rerollBlocker(cast, rerollCharacters);
     if (blocker) throw new Error(blocker);
-    const files = await castImageFiles(storedCastOrder(cast, rerollCharacters), rerollCharacters);
+    const order = storedCastOrder(cast, rerollCharacters);
+    const files = await castImageFiles(order, rerollCharacters);
 
     if (request.kind === 'cloud') {
       const stored = request.request;
@@ -681,19 +683,31 @@ export default function ProviderVideoWorkspace({
     const stored = request.controlValues;
     const mode = (request.inputMode ?? 'reference') as ProviderMode;
     const ratio = submittedAspectRatio(model, stored);
-    const taskId = await submitProviderVideo({
+    const rerollImages = (images: string[]) => submitProviderVideo({
       provider,
       apiKey,
       model: model.id,
       prompt: request.prompt,
       inputMode: mode,
-      images: await Promise.all(files.map((file) => fileAsDataUrl(file, 'Could not read a character view.'))),
+      images,
       durationSeconds: typeof stored.duration === 'number' ? stored.duration : undefined,
       size: typeof stored.size === 'string' && stored.size ? stored.size : undefined,
       ...(stored.draft === true ? { draft: true } : {}),
       ...(model.supportsAudio ? { audio: stored.audio === true } : {}),
       ...(ratio ? { aspectRatio: ratio } : {}),
     });
+    // Same views, same order; by cached id where the shot's Model takes ids.
+    const support = mode === 'reference' ? referenceSupport(provider, model.id) : null;
+    const taskId = support?.sendsById
+      ? (await submitCastByMediaId({
+        apiKey,
+        characters: rerollCharacters,
+        cast: order.map((image, index) => ({ characterId: image.characterId, viewId: image.viewId, file: files[index] })),
+        loose: [],
+        inlineCapacity: support.inlineCapacity,
+        submit: rerollImages,
+      })).result
+      : await rerollImages(await Promise.all(files.map((file) => fileAsDataUrl(file, 'Could not read a character view.'))));
     const jobId = useProviderJobsStore.getState().startJob({
       provider,
       taskId,
@@ -947,31 +961,49 @@ export default function ProviderVideoWorkspace({
         setUploadProgress(null);
         if (!mountedRef.current || useAccountStore.getState().epoch !== epoch || liveApiKey() !== apiKey) throw new Error('Your session changed. Review the generation before submitting.');
       }
-      const imageFiles = editSpec ? packedFiles : [...castFiles, ...looseFiles];
+      // A Runware scene whose Model takes stored-media ids sends its cast by id
+      // (the provider media cache), which is what let it compile past five images.
+      const castById = Boolean(scene?.ok && scene.sendsById && scene.images.length > 0 && provider === 'runware' && !editSpec);
+      const imageFiles = editSpec ? packedFiles : castById ? looseFiles : [...castFiles, ...looseFiles];
       const images = provider === 'piapi' && runMode === 'text' ? [] : await Promise.all(imageFiles.map((file) => fileAsDataUrl(file, 'Could not read that image.')));
       if (isEdit && (!mountedRef.current || useAccountStore.getState().epoch !== epoch || liveApiKey() !== apiKey)) throw new Error('Your session changed. Review the edit before submitting.');
       const submittedPrompt = sentPrompt;
-      const taskId = await submitProviderVideo({
-        provider,
-        apiKey,
-        model: selectedModel.id,
-        prompt: submittedPrompt,
-        inputMode: runMode,
-        images,
-        sourceVideo,
-        ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
-        ...(referenceAudios.length > 0 ? { referenceAudios } : {}),
-        durationSeconds: isEdit ? undefined : typeof values.duration === 'number' ? values.duration : undefined,
-        size: ((!isEdit || selectedModel.videoEdit?.sizes.length) && typeof values.size === 'string' ? values.size : undefined) || undefined,
-        ...(isEdit && selectedModel.videoEdit?.draftRate ? {draft:values.draft === true} : {}),
-        ...(seedanceDraftOn ? {draft: true} : {}),
-        ...(encodedAnchors ? { frameAnchors: encodedAnchors } : {}),
-        ...(editHasControl(selectedModel.videoEdit, 'keepOriginalSound') ? { keepOriginalSound: values.keepOriginalSound !== false } : {}),
-        ...(isEdit && source?.durationSeconds && (selectedModel.videoEdit?.measureForPrice || selectedModel.videoEdit?.draftPreview || selectedModel.videoEdit?.rate?.per === 'second') ? { sourceDurationSeconds: source.durationSeconds } : {}),
-        ...(!isEdit && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
-        ...(aspectRatio ? { aspectRatio } : {}),
-        ...relaxed.attach(),
-      });
+      const submitImages = (sent: string[]) => {
+        if (castById && (!mountedRef.current || useAccountStore.getState().epoch !== epoch || liveApiKey() !== apiKey)) {
+          throw new Error('Your session changed. Review the generation before submitting.');
+        }
+        return submitProviderVideo({
+          provider,
+          apiKey,
+          model: selectedModel.id,
+          prompt: submittedPrompt,
+          inputMode: runMode,
+          images: sent,
+          sourceVideo,
+          ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
+          ...(referenceAudios.length > 0 ? { referenceAudios } : {}),
+          durationSeconds: isEdit ? undefined : typeof values.duration === 'number' ? values.duration : undefined,
+          size: ((!isEdit || selectedModel.videoEdit?.sizes.length) && typeof values.size === 'string' ? values.size : undefined) || undefined,
+          ...(isEdit && selectedModel.videoEdit?.draftRate ? {draft:values.draft === true} : {}),
+          ...(seedanceDraftOn ? {draft: true} : {}),
+          ...(encodedAnchors ? { frameAnchors: encodedAnchors } : {}),
+          ...(editHasControl(selectedModel.videoEdit, 'keepOriginalSound') ? { keepOriginalSound: values.keepOriginalSound !== false } : {}),
+          ...(isEdit && source?.durationSeconds && (selectedModel.videoEdit?.measureForPrice || selectedModel.videoEdit?.draftPreview || selectedModel.videoEdit?.rate?.per === 'second') ? { sourceDurationSeconds: source.durationSeconds } : {}),
+          ...(!isEdit && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
+          ...(aspectRatio ? { aspectRatio } : {}),
+          ...relaxed.attach(),
+        });
+      };
+      const taskId = castById && scene?.ok
+        ? (await submitCastByMediaId({
+          apiKey,
+          characters: castCharacters,
+          cast: scene.images.map((image, index) => ({ characterId: image.characterId, viewId: image.viewId, file: castFiles[index] })),
+          loose: images,
+          inlineCapacity: scene.inlineCapacity,
+          submit: submitImages,
+        })).result
+        : await submitImages(images);
       usePromptLibraryStore.getState().remember(prompt.trim());
       taskStarted = true;
       uploadedClips.current.clear();

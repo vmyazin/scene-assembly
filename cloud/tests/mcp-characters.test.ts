@@ -142,7 +142,7 @@ describe('list_characters and get_character', () => {
     // Only connected providers, only models that take reference images.
     expect(new Set(out.models.map(model => model.provider))).toEqual(new Set(['runware', 'atlas']));
     expect(out.models).toEqual(expect.arrayContaining([
-      expect.objectContaining({ provider: 'runware', modelId: 'alibaba:wan@3.0', referenceCapacity: 5, viewsSent: 4 }),
+      expect.objectContaining({ provider: 'runware', modelId: 'alibaba:wan@3.0', referenceCapacity: 10, viewsSent: 4 }), // vendor ten: views go by cached Runware media id
       expect.objectContaining({ provider: 'atlas', modelId: KLING.modelId, referenceCapacity: 10, viewsSent: 4 }),
     ]));
     expect(out.models.some(model => model.modelId === FLUX.modelId)).toBe(false);
@@ -245,8 +245,10 @@ describe('estimate_cost and generate compile exactly as the studio does', () => 
     const estimate = structured<{ compiled: { prompt: string; slots: unknown[]; referencesStartAt: number } }>(
       await client.callTool({ name: 'estimate_cost', arguments: { ...WAN, ...sharedArgs, references: [{ uploadId: staged.uploadId }] } }));
     expect(estimate.compiled.prompt).toBe(browser.prompt);
-    expect(estimate.compiled.slots).toHaveLength(4);
-    expect(estimate.compiled.referencesStartAt).toBe(4);
+    // Wan 3.0 on Runware takes cached media ids, so it compiles against its vendor ten, less the agent's one.
+    expect(browser.capacity).toBe(9);
+    expect(estimate.compiled.slots).toHaveLength(browser.images.length);
+    expect(estimate.compiled.referencesStartAt).toBe(browser.looseReferenceOffset);
 
     const put = await publicMedia(new Request(staged.putUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: Uint8Array.from([1, 2, 3, 4]) }), env);
     expect(put?.status).toBe(200);
@@ -255,8 +257,8 @@ describe('estimate_cost and generate compile exactly as the studio does', () => 
     const request = JSON.parse(jobRows(db)[0].request_json) as CloudJobRequest;
     expect(request.prompt).toBe(browser.prompt);
     // Character views first, then the agent's own reference: the order the tokens assume.
-    expect(request.referenceIds).toHaveLength(5);
-    expect(request.referenceIds[4]).toBe(staged.uploadId);
+    expect(request.referenceIds).toHaveLength(browser.images.length + 1);
+    expect(request.referenceIds[browser.images.length]).toBe(staged.uploadId);
   });
 
   it('resolves an @handle in the prompt alone, and leaves vendor tokens and unknown words as text', async () => {

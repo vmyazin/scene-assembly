@@ -7,15 +7,18 @@
  * scene an agent estimates is the scene a person would have submitted.
  *
  * It returns view ids, never bytes. The caller resolves them: the browser to
- * Blobs, the Worker to R2 objects staged as job inputs.
+ * Blobs or cached provider ids, the Worker to R2 objects staged as job inputs
+ * or cached provider ids (lib/characters/provider-media.ts).
  *
  * The compiler reads only the catalog, so when a Model's reference limit or
  * prompt token changes, the catalog edit is the whole fix.
  */
+import { MAX_JOB_REFERENCE_IDS } from '../account/contracts';
 import { PROVIDER_MODELS, findModel, resolveVideoInput } from '../providers/catalog';
 import { clipToken } from '../providers/reference-clips';
 import type { ProviderId, VideoPromptSyntax } from '../providers/types';
 import { MENTION_PATTERN, handleKey, isReservedHandle } from './handle';
+import { hasMediaCache } from './provider-media';
 import {
   ANGLE_SLOTS,
   identityViews,
@@ -41,9 +44,22 @@ export interface ReferenceSupport {
   provider: ProviderId;
   modelId: string;
   label: string;
-  /** Images this app sends today: `clientMaxImages`, or the vendor maximum capped at 5. */
+  /**
+   * Images the compiler may fill. Where views go as provider media ids, the
+   * vendor maximum (never more than one account job carries); otherwise
+   * `inlineCapacity`.
+   */
   capacity: number;
+  /** Images sent inline as data URIs: `clientMaxImages`, or the vendor maximum capped at 5. */
+  inlineCapacity: number;
   vendorMax: number;
+  /**
+   * Character views go to the provider as cached media ids, not bytes: the
+   * provider has a media cache here and the Model's page documents the id as
+   * accepted (`mediaIds` in the catalog). Decided from the catalog alone, so the
+   * studio and MCP compile the same scene.
+   */
+  sendsById: boolean;
   /** Absent when the Model declares no token syntax; `Image N` wording is the fallback. */
   promptSyntax?: VideoPromptSyntax;
   maxPromptLength?: number;
@@ -55,8 +71,11 @@ function isProviderId(provider: string): provider is ProviderId {
 
 /**
  * The Model's reference capability, or null when it cannot take a cast.
- * Phase 1 compiles against what the workspace sends today (the rule in
- * `ProviderVideoWorkspace`), not the vendor ceiling.
+ *
+ * Inline images are held to what the workspace sends as data URIs (the rule in
+ * `ProviderVideoWorkspace`). Once views are sent as cached provider ids, the
+ * request-size reason for that cap is gone, so those Models compile against the
+ * vendor's `maxImages`, bounded by `MAX_JOB_REFERENCE_IDS`.
  */
 export function referenceSupport(provider: string, modelId: string): ReferenceSupport | null {
   if (!isProviderId(provider)) return null;
@@ -64,12 +83,16 @@ export function referenceSupport(provider: string, modelId: string): ReferenceSu
   if (!capability || capability.field !== 'referenceImages') return null;
   const model = findModel(provider, modelId);
   if (!model) return null;
+  const inlineCapacity = capability.clientMaxImages ?? Math.min(capability.maxImages, 5);
+  const sendsById = capability.mediaIds === true && hasMediaCache(provider);
   return {
     provider,
     modelId,
     label: model.label,
-    capacity: capability.clientMaxImages ?? Math.min(capability.maxImages, 5),
+    capacity: sendsById ? Math.max(inlineCapacity, Math.min(capability.maxImages, MAX_JOB_REFERENCE_IDS)) : inlineCapacity,
+    inlineCapacity,
     vendorMax: capability.maxImages,
+    sendsById,
     ...(capability.promptSyntax ? { promptSyntax: capability.promptSyntax } : {}),
     ...(model.maxPromptLength ? { maxPromptLength: model.maxPromptLength } : {}),
   };
@@ -224,6 +247,10 @@ export interface CompiledScene {
   capacity: number;
   /** Where the user's own references start in the reference list. */
   looseReferenceOffset: number;
+  /** The cast images go as cached provider media ids (see `ReferenceSupport.sendsById`). */
+  sendsById: boolean;
+  /** Images the request may carry inline, the person's own references included. */
+  inlineCapacity: number;
   /** What the result should remember. Undefined when the scene has no cast. */
   cast?: ResultCast;
 }
@@ -249,7 +276,8 @@ function alsoShown(tokens: readonly string[]): string {
 /**
  * Compile a scene for one Model.
  *
- * 1. Capacity: what the Model takes, minus the person's own references.
+ * 1. Capacity: what the Model takes (the vendor maximum where views go by
+ *    cached media id, else the inline cap), minus the person's own references.
  * 2. Views: every master first, in cast order; then the image of each selected
  *    look; then the remaining angles, one per character per round, each
  *    character offering its angles in the fixed order three-quarter left,
@@ -265,7 +293,7 @@ export function compileScene(input: CompileInput): CompileResult {
   const { members } = resolved;
   const loose = Math.max(0, Math.floor(input.looseReferences ?? 0));
   if (members.length === 0) {
-    return { ok: true, prompt: input.prompt, images: [], members: [], dropped: [], warnings: [], capacity: 0, looseReferenceOffset: 0 };
+    return { ok: true, prompt: input.prompt, images: [], members: [], dropped: [], warnings: [], capacity: 0, looseReferenceOffset: 0, sendsById: false, inlineCapacity: 0 };
   }
 
   const support = referenceSupport(input.provider, input.modelId);
@@ -413,6 +441,8 @@ export function compileScene(input: CompileInput): CompileResult {
     warnings,
     capacity,
     looseReferenceOffset: images.length,
+    sendsById: support.sendsById,
+    inlineCapacity: support.inlineCapacity,
     cast: {
       prompt: input.prompt,
       members: compiledMembers.map((member) => ({
@@ -424,4 +454,35 @@ export function compileScene(input: CompileInput): CompileResult {
       })),
     },
   };
+}
+
+/**
+ * The send order of a stored cast, for a reroll that must not recompile: every
+ * master in cast order, then each look image, then the angles one per
+ * character per round in the fixed slot order. The same order `compileScene`
+ * produced, rebuilt from the views the result remembers, so the tokens in the
+ * stored prompt still point at the same images.
+ */
+export function storedCastOrder(cast: ResultCast, characters: readonly { id: string; views: readonly Pick<CharacterView, 'id' | 'slot'>[] }[]): { characterId: string; viewId: string; slot: ViewSlot }[] {
+  const members = cast.members.map((member) => {
+    const character = characters.find((item) => item.id === member.characterId);
+    const views = member.viewIds.map((viewId) => character?.views.find((view) => view.id === viewId)).filter((view) => view !== undefined);
+    return { characterId: member.characterId, views };
+  });
+  const order: { characterId: string; viewId: string; slot: ViewSlot }[] = [];
+  for (const member of members) {
+    const master = member.views.find((view) => view.slot === 'master');
+    if (master) order.push({ characterId: member.characterId, viewId: master.id, slot: master.slot });
+  }
+  for (const member of members) {
+    const look = member.views.find((view) => view.slot === 'look');
+    if (look) order.push({ characterId: member.characterId, viewId: look.id, slot: look.slot });
+  }
+  const queues = members.map((member) => ANGLE_SLOTS.flatMap((slot) => member.views.filter((view) => view.slot === slot)));
+  for (let round = 0; queues.some((queue) => round < queue.length); round += 1) {
+    queues.forEach((queue, index) => {
+      if (round < queue.length) order.push({ characterId: members[index].characterId, viewId: queue[round].id, slot: queue[round].slot });
+    });
+  }
+  return order;
 }

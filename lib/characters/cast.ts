@@ -11,7 +11,7 @@ import type { CloudCharacter } from '@/lib/account/contracts';
 
 import { characterFromAccount, currentAccountScope, fetchAccountCharacterView } from './account-client';
 import type { CompiledImage } from './compile';
-import { ANGLE_SLOTS, type Character, type ResultCast } from './types';
+import type { Character } from './types';
 
 /** A character as the cast strip and the compiler see it, with where it lives. */
 export type CastableCharacter = Character & { home: 'browser' | 'account' };
@@ -82,33 +82,5 @@ export async function castImageFiles(images: readonly Pick<CompiledImage, 'chara
   return files;
 }
 
-/**
- * The send order of a stored cast, for a reroll that must not recompile: every
- * master in cast order, then each look image, then the angles one per
- * character per round in the fixed slot order. The same order `compileScene`
- * produced, rebuilt from the views the result remembers, so the tokens in the
- * stored prompt still point at the same images.
- */
-export function storedCastOrder(cast: ResultCast, characters: readonly Pick<Character, 'id' | 'masterViewId' | 'views'>[]): { characterId: string; viewId: string; slot: CompiledImage['slot'] }[] {
-  const members = cast.members.map((member) => {
-    const character = characters.find((item) => item.id === member.characterId);
-    const views = member.viewIds.map((viewId) => character?.views.find((view) => view.id === viewId)).filter((view) => view !== undefined);
-    return { characterId: member.characterId, views };
-  });
-  const order: { characterId: string; viewId: string; slot: CompiledImage['slot'] }[] = [];
-  for (const member of members) {
-    const master = member.views.find((view) => view.slot === 'master');
-    if (master) order.push({ characterId: member.characterId, viewId: master.id, slot: master.slot });
-  }
-  for (const member of members) {
-    const look = member.views.find((view) => view.slot === 'look');
-    if (look) order.push({ characterId: member.characterId, viewId: look.id, slot: look.slot });
-  }
-  const queues = members.map((member) => ANGLE_SLOTS.flatMap((slot) => member.views.filter((view) => view.slot === slot)));
-  for (let round = 0; queues.some((queue) => round < queue.length); round += 1) {
-    queues.forEach((queue, index) => {
-      if (round < queue.length) order.push({ characterId: members[index].characterId, viewId: queue[round].id, slot: queue[round].slot });
-    });
-  }
-  return order;
-}
+/** Kept here for the studio's imports; the function is pure and lives with the compiler so the Worker can use it. */
+export { storedCastOrder } from './compile';

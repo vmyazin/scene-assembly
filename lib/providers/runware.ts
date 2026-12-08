@@ -177,7 +177,8 @@ async function runwareFetch(apiKey: string, tasks: Array<Record<string, unknown>
     throw new ProviderError(
       readableProviderError('runware', response.status, raw),
       response.ok ? 400 : response.status,
-      'runware'
+      'runware',
+      typeof firstError?.parameter === 'string' ? firstError.parameter : undefined
     );
   }
   return payload;

@@ -37,6 +37,8 @@ import { mediaCors, mediaOrigin, serveObject } from './media';
 import { currentAccount } from './sessions';
 import { storeUpload } from './uploads';
 import { hash, json, randomToken, type Env } from './security';
+import { listConnections, resolveConnection } from './vault';
+import { runwareDeleteMedia } from '../../lib/providers/runware';
 
 /** A character request is a description, five views' worth of numbers and a few looks. */
 export const MAX_CHARACTER_BODY = 32_768;
@@ -514,6 +516,7 @@ export async function removeCharacterView(env: Env, actor: CharacterActor, id: s
   ]);
   if (!changes(results.at(-1))) throw stale();
   await deleteQueuedObject(env, view.object_key);
+  await releaseCharacterMedia(env, row.user_id, id, viewId);
   return (await getCharacter(env, actor, id))!;
 }
 
@@ -526,6 +529,7 @@ async function retireCharacter(env: Env, id: string, owner: string, now: number)
   ]);
   // Reads are already refused. The durable queue retries any object this misses.
   for (const key of keys) await deleteQueuedObject(env, key);
+  await releaseCharacterMedia(env, owner, id);
 }
 
 /**
@@ -556,6 +560,101 @@ export async function cleanupCharacters(env: Env, now = Date.now()) {
       env.DB.prepare('UPDATE account_characters SET revision=revision+1,updated_at=? WHERE id=? AND deleted=0').bind(now, view.character_id),
     ]);
     await deleteQueuedObject(env, view.object_key);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Provider media cache (spec: "Provider cache"; lib/characters/provider-media.ts)
+//
+// A view uploaded to a provider's media store once is sent by id afterwards.
+// Rows are per view, per Connection (id plus revision, so a replaced key never
+// reuses an old id) and per content hash (so an id only ever stands for the
+// bytes it was made from). Reading and writing them is referencing the
+// character, so an agent's job may do both; nothing here changes the character.
+
+export interface CharacterMediaKey {
+  provider: 'runware';
+  connectionId: string;
+  connectionRevision: number;
+  contentHash: string;
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+
+/** The cached id for these bytes of this view on this Connection, or null. */
+export async function findCharacterMedia(env: Env, actor: CharacterActor, characterId: string, viewId: string, key: CharacterMediaKey): Promise<string | null> {
+  if (!HASH.test(key.contentHash)) return null;
+  const row = await loadCharacter(env, actor, characterId, 'reference');
+  if (!row) return null;
+  const hit = await env.DB.prepare(`SELECT m.remote_id FROM account_character_media m
+    JOIN account_character_views v ON v.character_id=m.character_id AND v.view_id=m.view_id AND v.deleted=0
+    WHERE m.character_id=? AND m.view_id=? AND m.provider=? AND m.connection_id=? AND m.connection_revision=? AND m.content_hash=?`)
+    .bind(row.id, viewId, key.provider, key.connectionId, key.connectionRevision, key.contentHash).first<{ remote_id: string }>();
+  return hit?.remote_id ?? null;
+}
+
+/**
+ * Remember an uploaded copy. Written only while the view is live, in the same
+ * statement, so a view removed meanwhile never gains a row its removal missed.
+ * An existing row for the same bytes wins; the caller's copy is then the extra.
+ */
+export async function recordCharacterMedia(env: Env, actor: CharacterActor, characterId: string, viewId: string, key: CharacterMediaKey, remoteId: string): Promise<boolean> {
+  if (!HASH.test(key.contentHash) || !remoteId || remoteId.length > 128) return false;
+  const row = await loadCharacter(env, actor, characterId, 'reference');
+  if (!row) return false;
+  const result = await env.DB.prepare(`INSERT INTO account_character_media (id,user_id,character_id,view_id,provider,connection_id,connection_revision,content_hash,kind,remote_id,created_at)
+    SELECT ?,?,?,?,?,?,?,?,'media-uuid',?,? WHERE EXISTS (SELECT 1 FROM account_character_views WHERE character_id=? AND view_id=? AND deleted=0 AND state='ready')
+    ON CONFLICT(character_id,view_id,provider,connection_id,connection_revision,content_hash) DO NOTHING`)
+    .bind(crypto.randomUUID(), row.user_id, row.id, viewId, key.provider, key.connectionId, key.connectionRevision, key.contentHash, remoteId, Date.now(), row.id, viewId).run();
+  return changes(result) > 0;
+}
+
+/**
+ * Drop cached ids a provider refused, and delete those copies best effort: the
+ * provider rarely says which id failed, so some of these may still exist.
+ */
+export async function forgetCharacterMedia(env: Env, actor: CharacterActor, remoteIds: readonly string[]): Promise<number> {
+  const gone: MediaRow[] = [];
+  for (const remoteId of new Set(remoteIds)) {
+    const rows = (await env.DB.prepare('SELECT id,character_id,provider,connection_id,connection_revision,remote_id FROM account_character_media WHERE user_id=? AND remote_id=?').bind(actor.userId, remoteId).all<MediaRow & { character_id: string }>()).results;
+    for (const entry of rows) {
+      if (!await loadCharacter(env, actor, entry.character_id, 'reference')) continue;
+      if (changes(await env.DB.prepare('DELETE FROM account_character_media WHERE id=?').bind(entry.id).run())) gone.push(entry);
+    }
+  }
+  await deleteProviderCopies(env, actor.userId, gone);
+  return gone.length;
+}
+
+interface MediaRow { id: string; provider: string; connection_id: string; connection_revision: number; remote_id: string }
+
+/**
+ * A view or a character is gone: forget its cached ids and delete the provider
+ * copies, best effort, with the Connection that made them. A copy made under a
+ * key that has since been replaced or removed cannot be reached, and is only
+ * forgotten. Runware's page states no expiry for stored media.
+ */
+async function releaseCharacterMedia(env: Env, owner: string, characterId: string, viewId?: string) {
+  const rows = (await env.DB.prepare(`SELECT id,provider,connection_id,connection_revision,remote_id FROM account_character_media WHERE user_id=? AND character_id=?${viewId === undefined ? '' : ' AND view_id=?'}`)
+    .bind(...(viewId === undefined ? [owner, characterId] : [owner, characterId, viewId])).all<MediaRow>()).results;
+  if (!rows.length) return;
+  await env.DB.batch(rows.map(entry => env.DB.prepare('DELETE FROM account_character_media WHERE id=?').bind(entry.id)));
+  await deleteProviderCopies(env, owner, rows);
+}
+
+/** Delete provider copies with the Connection that made them, while it is still that key. Never throws. */
+async function deleteProviderCopies(env: Env, owner: string, rows: readonly MediaRow[]) {
+  if (!rows.length) return;
+  const connections = await listConnections(env, owner).catch(() => []) as { id: string; provider: string; revision: number }[];
+  const keys = new Map<string, string | null>();
+  for (const entry of rows) {
+    if (entry.provider !== 'runware') continue;
+    const live = connections.find(connection => connection.id === entry.connection_id && connection.provider === entry.provider && connection.revision === entry.connection_revision);
+    if (!live) continue;
+    const scope = `${live.id}@${live.revision}`;
+    if (!keys.has(scope)) keys.set(scope, await resolveConnection(env, owner, live.id, live.revision).then(found => found.secret.apiKey, () => null));
+    const apiKey = keys.get(scope);
+    if (apiKey) await runwareDeleteMedia(apiKey, entry.remote_id).catch(() => {});
   }
 }
 

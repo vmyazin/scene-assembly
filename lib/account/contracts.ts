@@ -2,6 +2,14 @@ import type { EditReferencePlan } from '../providers/edit-references';
 import type { ClipOrigin } from '../youtube/clip';
 import type { Rating, RatingCounts } from '../results/rating';
 import type { CharacterLook, CharacterOrigin, CharacterView, ResultCast, ResultMatch } from '../characters/types';
+
+/**
+ * The most reference ids one account job may carry. The Worker refuses more
+ * (`referenceIdCap` in cloud/src/providers.ts), and the character compiler
+ * stops a cast sent by media id at the same number, so a scene the studio
+ * compiles is a scene the Worker accepts.
+ */
+export const MAX_JOB_REFERENCE_IDS = 16;
 // lib/account/contracts.ts
 /** Serializable contract shared by browser and Worker; never contains provider keys. */
 export type CloudProvider = 'gemini' | 'fal' | 'kie' | 'runware' | 'atlas' | 'comet' | 'piapi' | 'cloudflare' | 'pollinations' | 'local-test';

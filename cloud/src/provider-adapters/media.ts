@@ -51,3 +51,23 @@ export async function inlineInputs(env: Env, job: JobRow, ids: string[]) {
   }
   return references;
 }
+
+/** A character view is at most this after the studio's intake (lib/account/reference.ts). */
+const MAX_HASHED_INPUT_BYTES = 20_000_000;
+
+/** One owned job input's bytes and type, for hashing a cast image against the provider media cache. */
+export async function inputBytes(env: Env, job: JobRow, id: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+  const row = await env.DB.prepare("SELECT u.object_key,u.expected_bytes,u.mime_type FROM account_uploads u JOIN account_job_inputs i ON i.upload_id=u.id WHERE u.id=? AND u.user_id=? AND u.state='ready' AND i.job_id=?")
+    .bind(id, job.user_id, job.id).first<{ object_key: string; expected_bytes: number; mime_type: string }>();
+  if (!row || row.expected_bytes > MAX_HASHED_INPUT_BYTES) throw new Error('Reference unavailable');
+  const object = await env.ASSETS!.get(row.object_key);
+  if (!object || object.size !== row.expected_bytes) throw new Error('Reference unavailable');
+  return { bytes: new Uint8Array(await new Response(object.body).arrayBuffer()), mimeType: row.mime_type };
+}
+
+/** Base64 in aligned chunks, as inlineInputs writes it. */
+export function base64Of(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 49152) chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 49152))));
+  return chunks.join('');
+}

@@ -3,7 +3,7 @@ import { LOCAL_VIDEO_BASE64 } from './local-video-fixture';
 import { falAdapter, kieAdapter, validateQueuedRequest } from './provider-adapters/queued';
 import { aggregatorAdapter, validateAggregatorRequest } from './provider-adapters/aggregators';
 import { synchronousAdapter, validateSynchronousRequest } from './provider-adapters/synchronous';
-import type { CloudJobRequest } from '../../lib/account/contracts';
+import { MAX_JOB_REFERENCE_IDS, type CloudJobRequest } from '../../lib/account/contracts';
 import { AccountError, type JobRow } from './jobs';
 import { isLocal, type Env } from './security';
 import { writeOutput, type ProviderResult } from './assets';
@@ -17,16 +17,20 @@ import { inspectPrompt } from '../../lib/moderation/floors';
 import { castOf } from './scoring/scores';
 import type { ResultCast } from '../../lib/characters/types';
 
-export interface ProviderHandle { id: string; protocol?: string; notBefore?:number; sourceMedia?:string; storedMedia?:string[] }
+export interface ProviderHandle {
+  id: string; protocol?: string; notBefore?:number; sourceMedia?:string; storedMedia?:string[];
+  /** Cached character media ids the task was sent (cloud/src/character-media.ts). Never deleted when it ends. */
+  castMedia?: string[];
+}
 
 /** Shared reference list. A Luma edit may carry up to 64 keyframes; everything else stays at 16. */
 export function referenceIdCap(request: { provider?: string; modelId?: string; mediaType?: string; inputMode?: string }): number {
-  if (request.provider !== 'fal' || request.inputMode !== 'edit' || request.mediaType !== 'video' || typeof request.modelId !== 'string') return 16;
+  if (request.provider !== 'fal' || request.inputMode !== 'edit' || request.mediaType !== 'video' || typeof request.modelId !== 'string') return MAX_JOB_REFERENCE_IDS;
   try {
     const max = resolveFalVariant(request.modelId, 'video', 'edit').edit?.references?.keyframes?.max;
-    if (typeof max === 'number' && max > 16) return max;
+    if (typeof max === 'number' && max > MAX_JOB_REFERENCE_IDS) return max;
   } catch { /* an unknown model keeps the shared cap */ }
-  return 16;
+  return MAX_JOB_REFERENCE_IDS;
 }
 
 function idList(value: unknown, label: string): string[] {
