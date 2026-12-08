@@ -7,6 +7,8 @@
  * and latency matters more than reasoning depth.
  */
 
+import type { ThinkingLevel } from '@google/genai';
+
 export type MicroAiTier = 'micro' | 'pro';
 
 export interface MicroAiModel {
@@ -44,16 +46,30 @@ export const MICRO_AI_MODELS: Record<MicroAiTier, MicroAiModel> = {
 /**
  * Fallback model for deployments with no shared tier, billed to the user's own
  * Gemini key. Named here so responses can report it alongside the Llama tiers.
+ *
+ * gemini-2.5-flash-lite is not deprecated, but Google gates it to keys with
+ * prior Gemini 2.5 usage, so a new key gets a 404. 3.5 Flash-Lite has no
+ * shutdown date and takes text and images.
+ * https://ai.google.dev/gemini-api/docs/deprecations
  */
-export const GEMINI_MICRO_MODEL = 'gemini-2.5-flash-lite';
+export const GEMINI_MICRO_MODEL = 'gemini-3.5-flash-lite';
 
 /**
  * Vision fallback for describing a source image or video, billed to the
- * visitor's own Gemini key. Flash rather than the lite slug model: a source
- * description has to notice motion, camera, and light, and lite is kept for
- * the tiny text tasks.
+ * visitor's own Gemini key. gemini-2.5-flash was shut down 2026-12-01 (Google
+ * names 3.5 Flash-Lite as the replacement), so this is the same model as the
+ * text helper. Kept as its own name so the two jobs can diverge again.
  */
-export const GEMINI_VISION_MODEL = 'gemini-2.5-flash';
+export const GEMINI_VISION_MODEL = GEMINI_MICRO_MODEL;
+
+/**
+ * Thinking for every Gemini helper call. Gemini 3.x takes `thinkingLevel`, not
+ * 2.5's `thinkingBudget`; 3.5 Flash-Lite cannot turn thinking fully off, and
+ * `minimal` ("near-off") is its default and lowest level. Set it explicitly so
+ * a changed default cannot spend a 120-token example budget on thoughts.
+ * https://ai.google.dev/gemini-api/docs/thinking
+ */
+export const GEMINI_HELPER_THINKING = { thinkingLevel: 'MINIMAL' as ThinkingLevel };
 
 /**
  * Shared vision model for the same job when `HF_TOKEN` is set. The text tiers

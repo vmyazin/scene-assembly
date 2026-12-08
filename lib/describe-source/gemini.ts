@@ -5,7 +5,7 @@ import { GoogleGenAI } from '@google/genai';
 import { DESCRIBE_ERRORS } from '@/lib/describe-source/errors';
 import type { DescribePart } from '@/lib/describe-source/contract';
 import type { DescribeTaskSpec } from '@/lib/describe-source/prompt';
-import { GEMINI_VISION_MODEL } from '@/lib/micro-ai/models';
+import { GEMINI_HELPER_THINKING, GEMINI_VISION_MODEL } from '@/lib/micro-ai/models';
 
 /**
  * A provider error can echo the key it was called with. The sentence we show
@@ -50,12 +50,11 @@ export async function describeWithGemini(
     config: {
       systemInstruction: task.system,
       temperature: task.temperature,
-      // Thinking tokens share this budget. gemini-2.5-flash thinks unless the
-      // budget is 0, and a thought can consume all 400 tokens before a single
-      // word of the paragraph is written. The extra room is for a model that
-      // still spends a few.
+      // Thinking tokens share this budget. 3.5 Flash-Lite cannot switch
+      // thinking off, only to `minimal`, so the extra room covers the few
+      // tokens it still spends before the paragraph.
       maxOutputTokens: Math.max(task.maxTokens, 1024),
-      thinkingConfig: { thinkingBudget: 0 },
+      thinkingConfig: GEMINI_HELPER_THINKING,
     },
   });
 

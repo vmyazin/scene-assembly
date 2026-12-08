@@ -751,7 +751,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
     }
   };
 
-  // Generate a fresh, feature-tailored example prompt via gemini-2.5-flash-lite.
+  // Generate a fresh, feature-tailored example prompt via gemini-3.5-flash-lite.
   const exampleMutation = useMutation({
     mutationFn: () => requestExamplePrompt(feature.id, apiKey),
     onSuccess: (p) => {

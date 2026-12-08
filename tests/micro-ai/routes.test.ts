@@ -73,7 +73,7 @@ describe('POST /api/slug', () => {
     expect(await response.json()).toEqual({
       slug: 'quiet-ocean-at-dusk',
       source: 'gemini',
-      model: 'gemini-2.5-flash-lite',
+      model: 'gemini-3.5-flash-lite',
     });
   });
 
@@ -179,7 +179,7 @@ describe('POST /api/example', () => {
     expect(await response.json()).toEqual({
       prompt: 'A brass diving bell descending through kelp, godrays, slow dolly, muted teal',
       source: 'gemini',
-      model: 'gemini-2.5-flash-lite',
+      model: 'gemini-3.5-flash-lite',
     });
   });
 

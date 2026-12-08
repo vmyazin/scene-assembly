@@ -97,11 +97,11 @@ describe('POST /api/describe-source', () => {
     const call = generateContent.mock.calls[0][0] as {
       model: string;
       contents: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }>;
-      config: { systemInstruction: string; maxOutputTokens: number; thinkingConfig?: { thinkingBudget?: number } };
+      config: { systemInstruction: string; maxOutputTokens: number; thinkingConfig?: { thinkingLevel?: string } };
     };
     expect(call.model).toBe(GEMINI_VISION_MODEL);
     expect(call.config.systemInstruction).not.toContain('AQIDBA==');
-    expect(call.config.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(call.config.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL' });
     expect(call.config.maxOutputTokens).toBeGreaterThanOrEqual(1024);
     expect(call.contents[1].inlineData).toEqual({ mimeType: 'image/png', data: 'AQIDBA==' });
   });
