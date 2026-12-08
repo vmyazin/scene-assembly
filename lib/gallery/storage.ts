@@ -1,6 +1,7 @@
 // lib/gallery/storage.ts
 import type { DraftValue } from '@/lib/draft/carry-over';
 import type { Rating } from '@/lib/results/rating';
+import type { ResultCast, ResultMatch } from '@/lib/characters/types';
 
 export type GalleryKind = 'image' | 'video';
 
@@ -51,6 +52,14 @@ export interface GalleryRecord {
    * model missed survives the cleanup.
    */
   rating?: Rating;
+  /**
+   * The characters in the scene and the prompt as written, so "Reroll this
+   * shot" can resubmit the same request. Optional, so an existing library
+   * needs no migration.
+   */
+  cast?: ResultCast;
+  /** Face-match score per character in the scene. Optional, like `cast`. */
+  match?: ResultMatch[];
 }
 
 /**

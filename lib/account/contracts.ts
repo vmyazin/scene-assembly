@@ -1,6 +1,7 @@
 import type { EditReferencePlan } from '../providers/edit-references';
 import type { ClipOrigin } from '../youtube/clip';
 import type { Rating, RatingCounts } from '../results/rating';
+import type { CharacterLook, CharacterOrigin, CharacterView, ResultCast, ResultMatch } from '../characters/types';
 // lib/account/contracts.ts
 /** Serializable contract shared by browser and Worker; never contains provider keys. */
 export type CloudProvider = 'gemini' | 'fal' | 'kie' | 'runware' | 'atlas' | 'comet' | 'piapi' | 'cloudflare' | 'pollinations' | 'local-test';
@@ -22,6 +23,12 @@ export interface CloudJobRequest {
    * lighting sphere. Absent means every referenceId is a plain image.
    */
   editReferencePlan?: EditReferencePlan;
+  /**
+   * The characters in the scene and the prompt as it was written. `prompt`
+   * above is the compiled one, so adapters, validators and the request digest
+   * are unchanged. Optional because the browser and the Worker deploy separately.
+   */
+  cast?: ResultCast;
 }
 export type CloudJobState = 'queued' | 'submitting' | 'running' | 'saving' | 'saved' | 'needs_attention' | 'failed' | 'cancelled';
 /** The agent that started a job, kept after it disconnects so old work stays attributed. */
@@ -80,6 +87,55 @@ export interface CloudAsset {
   startedBy?: StartedBy;
   /** Absent when unrated, and from Workers that predate ratings. */
   rating?: Rating;
+  /** One entry per character in the scene. Absent without a cast, and from Workers that predate characters. */
+  match?: ResultMatch[];
+}
+
+/** An account character's view. Never carries bytes or an object key: the browser asks for a short-lived link. */
+export interface CloudCharacterView extends Omit<CharacterView, 'blob'> {
+  /** `pending` until its bytes have arrived. Only `ready` views are sent to a Model. */
+  state: 'pending' | 'ready';
+}
+/** A character in account storage, as the account routes return it. */
+export interface CloudCharacter {
+  id: string;
+  /** The browser character this was added from, or the id the creating browser chose. Makes a retry idempotent. */
+  clientId: string;
+  /** The browser copy's revision when it was added or last replaced. Null when it was created in the account. */
+  clientRevision: number | null;
+  ownerId: string;
+  handle: string; name: string; origin: CharacterOrigin;
+  description: string; descriptionLockedAt: number | null;
+  masterViewId: string; masterLockedAt: number;
+  views: CloudCharacterView[]; looks: CharacterLook[];
+  realPersonConsentAt: number | null; voiceConsentAt: number | null;
+  /** Always 'private' for now. */
+  visibility: 'private';
+  scorer: string | null;
+  /** False while the master image is still uploading. Such a character is not offered to agents. */
+  ready: boolean;
+  revision: number; createdAt: number; updatedAt: number;
+}
+/** POST /api/account/characters. Repeating it with the same `clientId` resumes, never duplicates. */
+export interface CloudCharacterIntent {
+  clientId: string; clientRevision?: number | null;
+  handle: string; name: string; origin: CharacterOrigin;
+  description: string; descriptionLockedAt: number | null;
+  masterViewId: string; masterLockedAt?: number;
+  views: Omit<CharacterView, 'blob'>[]; looks: CharacterLook[];
+  realPersonConsentAt: number | null; scorer: string | null;
+}
+/** Where to PUT one view's bytes. Short-lived; ask again by repeating the request. */
+export interface CloudCharacterUpload { viewId: string; url: string; expiresAt: number }
+export interface CloudCharacterSaved {
+  character: CloudCharacter; uploads: CloudCharacterUpload[];
+  /** Set when the handle was already used in the account and both were kept. */
+  handleChanged?: { requested: string; assigned: string };
+}
+/** POST /api/account/characters/:id. `revision` is the one the editor loaded; a stale write is refused. */
+export interface CloudCharacterEdit {
+  revision: number; name?: string; handle?: string; description?: string; lockDescription?: boolean;
+  looks?: CharacterLook[]; clientRevision?: number;
 }
 
 /** Every temporary input must share the same ownership and retention lifecycle. */

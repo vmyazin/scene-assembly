@@ -12,6 +12,24 @@ describe('account gateway', () => {
     expect(fetcher.mock.calls[0][1].headers.get('X-Account-Id')).toBe('owner');
     expect(fetcher.mock.calls[0][1].method).toBe('DELETE');
   });
+  it('forwards every character route, and nothing shaped like one that is not', async () => {
+    vi.stubEnv('ACCOUNT_WORKER_ORIGIN', 'https://accounts.test');
+    const fetcher = vi.fn().mockImplementation(async () => Response.json({ ok: true }));
+    vi.stubGlobal('fetch', fetcher);
+    const id = '11111111-1111-4111-8111-111111111111';
+    const call = (path: string, method = 'GET', body?: string) => accountGateway(new Request(`https://app.test/api/account/${path}`, { method, body, headers: { origin: 'https://app.test' } }));
+    for (const [path, method] of [['characters', 'GET'], ['characters', 'POST'], [`characters/${id}`, 'GET'], [`characters/${id}`, 'POST'], [`characters/${id}`, 'DELETE'], [`characters/${id}/views`, 'POST'], [`characters/${id}/views/view_1-a?revision=3`, 'DELETE'], [`characters/${id}/views/view_1-a/access`, 'POST']] as const) {
+      expect((await call(path, method, method === 'POST' ? '{}' : undefined)).status).toBe(200);
+    }
+    expect(String(fetcher.mock.calls[6][0])).toBe(`https://accounts.test/api/account/characters/${id}/views/view_1-a?revision=3`);
+    for (const path of ['characters/not-an-id', `characters/${id}/bytes`, `characters/${id}/views/a/access/more`, `characters/${id}/views/a b`, 'characters-export']) {
+      expect((await call(path)).status).toBe(404);
+    }
+    // A character request is larger than the default body cap, and still bounded.
+    expect((await call('characters', 'POST', JSON.stringify({ description: 'x'.repeat(20_000) }))).status).toBe(200);
+    expect((await call('characters', 'POST', 'x'.repeat(40_000))).status).toBe(413);
+    expect((await call('storage', 'POST', 'x'.repeat(3_000))).status).toBe(413);
+  });
   it('fails gracefully with no backend and does not require guest authentication', async () => {
     vi.stubEnv('ACCOUNT_WORKER_ORIGIN', '');
     const response=await accountGateway(new Request('https://app.test/api/account/session'));

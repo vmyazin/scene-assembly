@@ -5,6 +5,7 @@ export const ACCOUNT_BODY_LIMITS = {
   jobs: 40_000,
   connections: 8_192,
   imports: 32_768,
+  characters: 32_768,
   other: 2_048,
 } as const;
 
@@ -33,6 +34,7 @@ function accountBodyLimit(path: string): number {
   if (/^\/api\/account\/jobs(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.jobs;
   if (/^\/api\/account\/connections(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.connections;
   if (/^\/api\/account\/imports(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.imports;
+  if (/^\/api\/account\/characters(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.characters;
   return ACCOUNT_BODY_LIMITS.other;
 }
 
