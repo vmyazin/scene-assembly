@@ -11,7 +11,7 @@ export interface ModelListboxRow {
   /** Drawn beside the name, outside the accessible name, so history labels stay stable. */
   deprecated?: boolean;
   /**
-   * A dated removal: "Retiring Mar 1", drawn beside the name like `deprecated`.
+   * A dated removal: "Retiring Feb 28", drawn beside the name like `deprecated`.
    * Built by `retirementBadge`, so the date and the successor come from the catalog.
    */
   retiring?: { label: string; title: string } | null;

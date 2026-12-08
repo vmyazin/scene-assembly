@@ -70,12 +70,11 @@ describe('provider catalog rates', () => {
       'kwaivgi/kling-v4.0/image-to-video': { per: 'second', usdByResolution: { '720p': 0.14287, '1080p': 0.21385, '1080p-esr': 0.182, '2k-esr': 0.273, '4k-esr': 0.364 } },
       'kwaivgi/kling-v4.0/reference-to-video': { per: 'second', usdByResolution: { '720p': 0.14287, '1080p': 0.21385, '1080p-esr': 0.182, '2k-esr': 0.273, '4k-esr': 0.364 } },
       'kwaivgi/kling-v4.0/video-edit': undefined,
-      // Kling 4.0 Flash: Atlas's published standard price, $0.094 (owner's
-      // change, 2026-12-07). The calculator's origin ($0.12246) and its
-      // undated 30% discount ($0.085722) are not the rate.
-      'kwaivgi/kling-v4.0-flash/text-to-video': { per: 'second', usd: 0.094 },
-      'kwaivgi/kling-v4.0-flash/image-to-video': { per: 'second', usd: 0.094 },
-      'kwaivgi/kling-v4.0-flash/reference-to-video': { per: 'second', usd: 0.094 },
+      // Kling 4.0 Flash: Atlas's calculator, $0.0857 for every variant
+      // (2026-12-07). The home page's $0.094 standard price is not the rate.
+      'kwaivgi/kling-v4.0-flash/text-to-video': { per: 'second', usd: 0.0857 },
+      'kwaivgi/kling-v4.0-flash/image-to-video': { per: 'second', usd: 0.0857 },
+      'kwaivgi/kling-v4.0-flash/reference-to-video': { per: 'second', usd: 0.0857 },
       'minimax/h3-developer/text-to-video': { usdByResolution: { '480P': 0.015, '768P': 0.015 }, per: 'second' },
       'minimax/h3-developer/image-to-video': { usdByResolution: { '480P': 0.015, '768P': 0.015 }, per: 'second' },
       'minimax/h3-developer/reference-to-video': { usdByResolution: { '480P': 0.015, '768P': 0.015 }, per: 'second' },

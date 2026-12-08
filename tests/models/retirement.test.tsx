@@ -13,7 +13,7 @@ afterEach(() => vi.useRealTimers());
 
 const WAN_26_FLASH = 'alibaba:wan@2.6-flash';
 const WAN_30 = 'alibaba:wan@3.0';
-/** Runware: "Removal on February 28, 2027 at 16:00 UTC" = Mon Mar 1 2027 00:00 UTC+8 = Sun Feb 28 13:00 in São Paulo (UTC−3, no DST). */
+/** Runware: "Removal on February 28, 2027 at 16:00 UTC" = Mon Feb 28 2027 00:00 UTC+8 = Sun Feb 28 13:00 in São Paulo (UTC−3, no DST). */
 const REMOVED_AT = Date.parse('2027-03-01T00:00:00+08:00');
 
 describe('Wan 2.6 Flash retirement', () => {
@@ -22,7 +22,7 @@ describe('Wan 2.6 Flash retirement', () => {
   it('stores Runware’s removal instant exactly, and names Wan 3.0 as the replacement', () => {
     expect(REMOVED_AT).toBe(Date.parse('2027-02-28T16:00:00Z'));
     expect(REMOVED_AT).toBe(Date.parse('2027-02-28T13:00:00-03:00'));
-    expect(model.retirement).toEqual({ at: REMOVED_AT, label: 'Mar 1', replacedBy: WAN_30 });
+    expect(model.retirement).toEqual({ at: REMOVED_AT, label: 'Feb 28', replacedBy: WAN_30 });
     expect(findModel('runware', WAN_30)?.label).toBe('Wan 3.0');
   });
 
@@ -36,11 +36,11 @@ describe('Wan 2.6 Flash retirement', () => {
     expect(DEFAULT_MODELS.runware.video).not.toBe(WAN_26_FLASH);
   });
 
-  it('reads "Retiring Mar 1" with a tooltip that names Wan 3.0, until the removal instant', () => {
+  it('reads "Retiring Feb 28" with a tooltip that names Wan 3.0, until the removal instant', () => {
     const badge = retirementBadge(model, 'Wan 3.0', REMOVED_AT - 1);
-    expect(badge?.label).toBe('Retiring Mar 1');
-    expect(badge?.title).toBe('The vendor removes this model on Mar 1. Use Wan 3.0 instead. It still runs until then.');
-    expect(retirementBadge(model, undefined, Date.parse('2026-12-07T00:00:00Z'))?.title).toBe('The vendor removes this model on Mar 1. It still runs until then.');
+    expect(badge?.label).toBe('Retiring Feb 28');
+    expect(badge?.title).toBe('The vendor removes this model on Feb 28. Use Wan 3.0 instead. It still runs until then.');
+    expect(retirementBadge(model, undefined, Date.parse('2026-12-07T00:00:00Z'))?.title).toBe('The vendor removes this model on Feb 28. It still runs until then.');
     expect(retirementBadge(model, 'Wan 3.0', REMOVED_AT)).toBeNull();
     // A model with no dated removal gets no badge.
     expect(retirementBadge(findModel('runware', WAN_30)!, undefined)).toBeNull();
@@ -62,7 +62,7 @@ describe('Wan 2.6 Flash retirement', () => {
     vi.useFakeTimers();
     vi.setSystemTime(REMOVED_AT - 1000);
     expect(hideRetiredModels(modelsFor('runware', 'video'), undefined).map((entry) => entry.id)).toContain(WAN_26_FLASH);
-    expect(retirementBadge(model, 'Wan 3.0')?.label).toBe('Retiring Mar 1');
+    expect(retirementBadge(model, 'Wan 3.0')?.label).toBe('Retiring Feb 28');
     vi.setSystemTime(REMOVED_AT);
     expect(hideRetiredModels(modelsFor('runware', 'video'), undefined).map((entry) => entry.id)).not.toContain(WAN_26_FLASH);
     expect(retirementBadge(model, 'Wan 3.0')).toBeNull();
@@ -88,7 +88,7 @@ describe('the Retiring badge in the picker', () => {
     };
   };
 
-  it('draws “Retiring Mar 1” beside Wan 2.6 Flash only, outside its accessible name', () => {
+  it('draws “Retiring Feb 28” beside Wan 2.6 Flash only, outside its accessible name', () => {
     render(
       <ModelListbox
         label="Model"
@@ -102,7 +102,7 @@ describe('the Retiring badge in the picker', () => {
     const option = screen.getByRole('option', { name: 'Wan 2.6 Flash' });
     expect(option).toHaveAccessibleName('Wan 2.6 Flash');
     const badge = option.querySelector('.model-listbox-badge');
-    expect(badge?.textContent).toBe('Retiring Mar 1');
+    expect(badge?.textContent).toBe('Retiring Feb 28');
     expect(badge).toHaveAttribute('data-tone', 'warn');
     expect(badge).toHaveAttribute('title', expect.stringContaining('Use Wan 3.0 instead'));
     // The pointer is in the row’s spoken description, since the pill is aria-hidden.

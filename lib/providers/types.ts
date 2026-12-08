@@ -188,9 +188,8 @@ export type ProviderRate = {
 /**
  * A dated removal the vendor has announced. `at` is the first instant the
  * model no longer runs, stored as the vendor states it (not rounded to a UTC
- * day). `label` is the short date the badge prints, in the vendor's own
- * calendar, because "Mar 1" is what its notice says even where it is still
- * Feb 28 (Runware: 2027-03-01 00:00 UTC+8 is 2027-02-28 16:00 UTC).
+ * day). `label` is the short date the badge prints, the UTC date of `at`
+ * ("Feb 28" for Runware's 2027-02-28 16:00 UTC, which is Mar 1 00:00 UTC+8).
  */
 export interface ModelRetirement {
   at: number;
