@@ -18,6 +18,7 @@ import { KLING_4_FLASH_PROMOTION } from '@/lib/providers/kling-4-flash-promo';
 import {
   ATLAS_SEEDANCE_25_FLASH_MODELS,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
+  FLUX_31_IMAGE_PROMOTION,
   HEYGEN_VIDEO_MODEL,
   HEYGEN_VIDEO_PROMOTION,
   MODEL_PROMOTIONS,
@@ -52,8 +53,8 @@ describe('the published end instants', () => {
     expect(ATLAS_SEEDANCE_25_FLASH_PROMOTION.endsAt).toBe(ATLAS_END);
     expect(ATLAS_SEEDANCE_25_FLASH_PROMOTION.endsAt).toBe(1_796_054_340_000);
     for (const promotion of MODEL_PROMOTIONS) {
-      // Nothing is open-ended, and both close before December.
-      expect(promotion.endsAt).toBeLessThan(Date.parse('2026-12-01T00:00:00Z'));
+      // Nothing is open-ended: every window closes before the new year.
+      expect(promotion.endsAt).toBeLessThan(Date.parse('2027-01-01T00:00:00Z'));
       expect(promotion.endsAt).toBeGreaterThan(promotion.startsAt);
     }
   });
@@ -177,7 +178,10 @@ describe('a screen left open across the end of a sale', () => {
     expect(nextPromotionBoundary(Date.parse('2026-11-23T00:00:00Z'))).toBe(ATLAS_END);
     expect(nextPromotionBoundary(ATLAS_END - 1)).toBe(ATLAS_END);
     expect(nextPromotionBoundary(ATLAS_END)).toBe(HEYGEN_END);
-    expect(nextPromotionBoundary(HEYGEN_END)).toBeUndefined();
+    // FLUX 3.1 Image's launch sale opens Dec 3 and closes Dec 17 16:00 UTC.
+    expect(nextPromotionBoundary(HEYGEN_END)).toBe(FLUX_31_IMAGE_PROMOTION.startsAt);
+    expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.startsAt)).toBe(FLUX_31_IMAGE_PROMOTION.endsAt);
+    expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.endsAt)).toBeUndefined();
     expect(nextPromotionBoundary(KLING_4_FLASH_PROMOTION.startsAt - 1)).toBe(KLING_4_FLASH_PROMOTION.startsAt);
     expect(nextPromotionBoundary(Date.parse('2026-11-10T12:00:00Z'))).toBe(KLING_4_FLASH_PROMOTION.endsAt);
   });
@@ -206,13 +210,14 @@ describe('a screen left open across the end of a sale', () => {
     act(() => { vi.advanceTimersByTime(1); });
     expect(result.current).toEqual({ heygen: '$0.02/s', atlas: '$0.113/s' });
 
-    // Nothing is left to wait for.
-    expect(vi.getTimerCount()).toBe(0);
+    // The next price change is FLUX 3.1 Image's sale opening on Dec 3.
+    expect(vi.getTimerCount()).toBe(1);
     unmount();
   });
 
   it('arms no timer once the last sale is over', () => {
-    vi.setSystemTime(HEYGEN_END + 1);
+    // After the FLUX sale and after Wan 2.6 Flash's removal: nothing dated is left.
+    vi.setSystemTime(Date.parse('2027-03-01T00:00:00Z'));
     const { unmount } = renderHook(() => useSaleClock());
     expect(vi.getTimerCount()).toBe(0);
     unmount();

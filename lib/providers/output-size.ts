@@ -244,6 +244,32 @@ export const RUNWARE_IDEOGRAM_46_DIMENSIONS: Record<string, Record<string, Dimen
   },
 };
 
+/**
+ * FLUX 3.1 Image on Runware takes any width and height from 177 to 11,600 px,
+ * 0.25–16.82 MP, 1:8 to 8:1. Its price is per size tier, and the tiers are
+ * named by megapixels ("1K" about 1 MP, "1.5K" about 2, "2K" about 4, "2.5K"
+ * about 8, "3.5K" about 12, "4K" about 16). Every pair here is on a 16-pixel
+ * grid, within 0.4% of its ratio, and at or under its tier's nominal pixel
+ * count (2^20 × 1, 2, 4, 8, 12, 16), so a tier is never entered by accident.
+ * 1024 × 1024 and 1216 × 832 are the sizes the page's own examples bill at 1K.
+ * The vendor does not say where one tier ends and the next begins, so the
+ * tier a pair bills at is the nearest nominal one: read from a live run, not
+ * from the page. See `docs/claude/specs/2026-12-07-december-model-updates.md`.
+ */
+export const RUNWARE_FLUX_31_DIMENSIONS: Record<string, Record<string, Dimensions>> = {
+  '1k': { '1:1': [1024, 1024], '16:9': [1360, 768], '9:16': [768, 1360], '4:3': [1152, 864], '3:4': [864, 1152], '3:2': [1248, 832], '2:3': [832, 1248], '21:9': [1536, 656] },
+  '1.5k': { '1:1': [1440, 1440], '16:9': [1904, 1072], '9:16': [1072, 1904], '4:3': [1664, 1248], '3:4': [1248, 1664], '3:2': [1728, 1152], '2:3': [1152, 1728], '21:9': [2208, 944] },
+  '2k': { '1:1': [2048, 2048], '16:9': [2720, 1536], '9:16': [1520, 2704], '4:3': [2352, 1760], '3:4': [1760, 2352], '3:2': [2496, 1664], '2:3': [1664, 2496], '21:9': [3104, 1328] },
+  '2.5k': { '1:1': [2896, 2896], '16:9': [3840, 2160], '9:16': [2160, 3840], '4:3': [3328, 2496], '3:4': [2496, 3328], '3:2': [3536, 2352], '2:3': [2352, 3520], '21:9': [4416, 1888] },
+  '3.5k': { '1:1': [3536, 3536], '16:9': [4736, 2656], '9:16': [2656, 4720], '4:3': [4096, 3072], '3:4': [3072, 4096], '3:2': [4336, 2896], '2:3': [2880, 4320], '21:9': [5408, 2320] },
+  '4k': { '1:1': [4096, 4096], '16:9': [5456, 3072], '9:16': [3072, 5456], '4:3': [4720, 3536], '3:4': [3536, 4720], '3:2': [5008, 3344], '2:3': [3328, 4992], '21:9': [6240, 2672] },
+};
+
+/** The tier a FLUX 3.1 request with no size, or one it does not publish, renders. */
+export const RUNWARE_FLUX_31_DEFAULT_TIER = '1k';
+
+export const isFlux31Image = (model: string) => model === 'bfl:flux@3.1-image';
+
 /** The tier a request with no size, or a size this model does not publish, renders. */
 export const RUNWARE_IDEOGRAM_46_DEFAULT_TIER = '2k';
 
@@ -259,10 +285,14 @@ export const isIdeogram46PreciseEdit = (model: string) => model === 'ideogram:4.
  */
 export function runwareDimensionTable(
   modelId: string | undefined,
-  /** Size label or preset (`2K`, `4k`). Only Ideogram 4.6 has a table per tier. */
+  /** Size label or preset (`2K`, `4k`). Ideogram 4.6 and FLUX 3.1 have a table per tier. */
   tier?: string
 ): Record<string, Dimensions> | null {
   if (modelId && isIdeogram46PreciseEdit(modelId)) return null;
+  if (modelId && isFlux31Image(modelId)) {
+    return RUNWARE_FLUX_31_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_FLUX_31_DEFAULT_TIER]
+      ?? RUNWARE_FLUX_31_DIMENSIONS[RUNWARE_FLUX_31_DEFAULT_TIER];
+  }
   if (modelId && isIdeogram46(modelId)) {
     return RUNWARE_IDEOGRAM_46_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_IDEOGRAM_46_DEFAULT_TIER]
       ?? RUNWARE_IDEOGRAM_46_DIMENSIONS[RUNWARE_IDEOGRAM_46_DEFAULT_TIER];

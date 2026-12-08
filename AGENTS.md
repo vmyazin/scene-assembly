@@ -72,6 +72,16 @@
   sale price calls `useSaleClock`, because nothing else re-renders a tab left
   open across the end.
 
+- **FLUX 3.1 Image, MAI-Image-2.7, a model the vendor will remove on a date, or
+  Atlas Kling 4.0 Flash's rate** → first read
+  `docs/claude/specs/2026-12-07-december-model-updates.md`. FLUX's Fast/Quality
+  switch is `settings.mode` through `qualities.field`, a reference run sends
+  `resolution` and a text run `width`/`height`, and its sale ends at the page's
+  `2026-12-17T16:00:00Z`. A dated removal is `ProviderModel.retirement`, which
+  draws "Retiring <date>" and hides the model after the instant unless it is
+  selected; it is not `deprecated`, because the model still runs. fal MAI 2K is
+  an estimate (the page publishes 1K only).
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

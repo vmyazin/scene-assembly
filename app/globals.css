@@ -882,6 +882,12 @@ body::after {
   color: var(--foreground-subtle);
 }
 
+/* A model with a dated removal: the same pill, in the brand accent, so it reads as a warning rather than a label. */
+.model-listbox-badge[data-tone='warn'] {
+  color: var(--brand-accent);
+  border-color: hsl(55 100% 65% / 0.3);
+}
+
 .model-listbox-cell {
   display: inline-flex;
   align-items: center;

@@ -62,7 +62,7 @@ import { useDraftStore } from '@/store/useDraftStore';
 import { useEditReferenceDraft } from '@/hooks/useEditReferenceDraft';
 import { useModelControlValues } from '@/hooks/useModelControlValues';
 import { removeReferenceAt, useMountedRef, usePromptScope, useReferenceLimit } from '@/hooks/useWorkspaceLifecycle';
-import { hideRetiredModels } from '@/lib/models/retired';
+import { hideRetiredModels, retirementBadge } from '@/lib/models/retired';
 import { usePromptLibraryStore } from '@/store/usePromptLibraryStore';
 import { useProviderJobsStore, type ProviderJob } from '@/store/useProviderJobsStore';
 import { fileAsDataUrl } from '@/lib/file-data-url';
@@ -902,6 +902,7 @@ export default function ProviderVideoWorkspace({
                 id: model.id,
                 label: model.label,
                 deprecated: model.deprecated,
+                retiring: retirementBadge(model, model.retirement?.replacedBy ? findModel(provider, model.retirement.replacedBy)?.label : undefined),
                 cells: providerVideoSpecs(withModelSale(model), inputMode),
               }))}
               value={selectedModel?.id}

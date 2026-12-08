@@ -8,7 +8,7 @@ import {
   type ProviderTask,
   type VideoRequest,
 } from './types';
-import { RUNWARE_IMAGE_DIMENSIONS, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
+import { RUNWARE_IMAGE_DIMENSIONS, isFlux31Image, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
 import { findModel, imageSizesForQuality, resolveImageQuality } from './catalog';
 import { sizeTier } from './types';
 import {
@@ -206,12 +206,17 @@ function imageTask(request: ImageRequest, uuid: string): Record<string, unknown>
   // Null means the model takes no dimensions: Precise Edit returns the source
   // image at its own size.
   const table = runwareDimensionTable(request.model, tier);
+  const tierOnly = isFlux31Image(request.model) && references.length > 0;
   const task: Record<string, unknown> = {
     taskType: 'imageInference',
     taskUUID: uuid,
     model: request.model,
     positivePrompt: request.prompt,
-    ...(table ? { width: ratioDimensions(table, request.aspectRatio)[0], height: ratioDimensions(table, request.aspectRatio)[1] } : {}),
+    // FLUX 3.1 Image with references names a tier instead of pixels: the
+    // vendor then matches the first reference's shape, and refuses `resolution`
+    // beside `width`/`height`.
+    ...(table && !tierOnly ? { width: ratioDimensions(table, request.aspectRatio)[0], height: ratioDimensions(table, request.aspectRatio)[1] } : {}),
+    ...(tierOnly && tier ? { resolution: sizes?.find((size) => size.preset === tier)?.label } : {}),
     numberResults: 1,
     includeCost: true,
   };
@@ -233,7 +238,8 @@ function imageTask(request: ImageRequest, uuid: string): Record<string, unknown>
 
   // Ideogram's `settings.magicPrompt` is refused once reference images are
   // attached. This adapter never writes it, so neither mode can trip that rule.
-  if (quality) task.settings = { quality };
+  // The field is `quality` unless the catalog says otherwise (FLUX 3.1: `mode`).
+  if (quality) task.settings = { [model?.qualities?.field ?? 'quality']: quality };
 
   return task;
 }

@@ -31,6 +31,7 @@ export const listModels = defineTool({
         provider: model.provider, modelId: model.modelId, label: model.label, mediaType: model.mediaType,
         ...(model.price ? { price: model.price } : {}),
         ...(model.deprecated ? { deprecated: true } : {}),
+        ...(model.retiresAt ? { retiresAt: model.retiresAt, ...(model.replacedBy ? { replacedBy: model.replacedBy } : {}) } : {}),
         inputModes: model.modes.map(mode => mode.mode),
       });
     const text = !providers.length && !args.provider

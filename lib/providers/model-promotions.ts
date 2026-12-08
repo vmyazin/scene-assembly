@@ -92,9 +92,40 @@ export const ATLAS_SEEDANCE_25_FLASH_PROMOTION: ModelPromotion = {
   note: '35% off through Nov 30: about $0.0734 / s at 480p and $0.1589 at 720p.',
 };
 
+export const FLUX_31_IMAGE_MODEL_ID = 'bfl:flux@3.1-image';
+
+/**
+ * Read 2026-12-07 from https://runware.ai/docs/models/bfl-flux-3-1-image:
+ * "50% OFF until December 17, 2026", every rate on the page struck through
+ * beside a lower one. The visible text names no zone, but the script beside
+ * the notice carries the instant: `endsAt = "2026-12-17T16:00:00Z"` (midnight
+ * Dec 18 in UTC+8). It is used as published, so the last 8 hours of Dec 17 UTC
+ * estimate at list, never under it. Rates are the page's own sale figures,
+ * which for 3.5K are not exactly half ($0.102 on $0.203, $0.0445 on $0.089).
+ *
+ * `startsAt` is the day the model launched (2026-12-03, the page's release
+ * date): the sale ran from launch, and a job saved since then keeps its price.
+ */
+export const FLUX_31_IMAGE_PROMOTION: ModelPromotion = {
+  modelIds: [FLUX_31_IMAGE_MODEL_ID],
+  startsAt: Date.parse('2026-12-03T00:00:00Z'),
+  endsAt: Date.parse('2026-12-17T16:00:00Z'),
+  price: '$0.015 / image @ quality 1K · $0.021 1.5K · $0.03 2K · $0.065 2.5K · $0.102 3.5K · $0.14 4K · fast $0.0075 · $0.012 · $0.02 · $0.033 · $0.0445 · $0.055',
+  rate: {
+    per: 'image',
+    usdByResolution: { '1k': 0.015, '1.5k': 0.021, '2k': 0.03, '2.5k': 0.065, '3.5k': 0.102, '4k': 0.14 },
+    usdByQuality: {
+      quality: { '1k': 0.015, '1.5k': 0.021, '2k': 0.03, '2.5k': 0.065, '3.5k': 0.102, '4k': 0.14 },
+      fast: { '1k': 0.0075, '1.5k': 0.012, '2k': 0.02, '2.5k': 0.033, '3.5k': 0.0445, '4k': 0.055 },
+    },
+  },
+  note: '50% off through Dec 17: Quality $0.015 at 1K, $0.03 at 2K and $0.14 at 4K; Fast $0.0075, $0.02 and $0.055.',
+};
+
 export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   HEYGEN_VIDEO_PROMOTION,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
+  FLUX_31_IMAGE_PROMOTION,
 ];
 
 /** The dated offer open for this model at `at`, or undefined. */

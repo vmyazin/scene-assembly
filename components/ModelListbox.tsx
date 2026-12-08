@@ -11,6 +11,11 @@ export interface ModelListboxRow {
   /** Drawn beside the name, outside the accessible name, so history labels stay stable. */
   deprecated?: boolean;
   /**
+   * A dated removal: "Retiring Mar 1", drawn beside the name like `deprecated`.
+   * Built by `retirementBadge`, so the date and the successor come from the catalog.
+   */
+  retiring?: { label: string; title: string } | null;
+  /**
    * Short facts drawn under the name in the rail layout ("4K", "Search",
    * "Retired · use 2.1"). Derived from catalog data by `railTags`, never
    * hand-written, so a model shows only what its catalog states.
@@ -175,6 +180,11 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
                     deprecated
                   </span>
                 ) : null}
+                {row.retiring && !rail ? (
+                  <span className="model-listbox-badge" data-tone="warn" title={row.retiring.title} aria-hidden="true">
+                    {row.retiring.label}
+                  </span>
+                ) : null}
                 {rail && row.tags?.length ? (
                   <span className="model-listbox-tags">
                     {row.tags.map((tag) => (
@@ -193,7 +203,7 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
                   data-column={columns[cellIndex]?.key}
                   id={cellIndex === 0 ? specsId : undefined}
                 >
-                  {cellIndex === 0 && <SpecsSummary cells={row.cells} columns={columns} />}
+                  {cellIndex === 0 && <SpecsSummary cells={row.cells} columns={columns} retiring={row.retiring?.title} />}
                   <SpecCellView cell={cell} />
                 </span>
               ))}
@@ -221,14 +231,14 @@ function perImageDropped(cell: SpecCell): SpecCell {
 }
 
 /** One sentence of the row's specs for assistive tech, since the glyphs say nothing aloud. */
-function SpecsSummary({ cells, columns }: { cells: SpecCell[]; columns: SpecColumn[] }) {
+function SpecsSummary({ cells, columns, retiring }: { cells: SpecCell[]; columns: SpecColumn[]; retiring?: string }) {
   const parts = cells.map((cell, index) => {
     const name = columns[index]?.label ?? '';
     if (cell.kind === 'text') return `${name} ${cell.value}`;
     if (cell.kind === 'shapes') return `${name} ${cell.ratios.join(', ')}`;
     return cell.on ? cell.label : `no ${cell.label.toLowerCase()}`;
   });
-  return <span className="sr-only">{parts.join(' · ')}</span>;
+  return <span className="sr-only">{[...parts, ...(retiring ? [retiring] : [])].join(' · ')}</span>;
 }
 
 function SpecCellView({ cell }: { cell: SpecCell }) {
