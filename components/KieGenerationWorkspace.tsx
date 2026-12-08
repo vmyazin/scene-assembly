@@ -15,6 +15,7 @@ import { currentKieModelId, defaultKieValues, kieModelLabel, modelsForKieMode, r
 import { CLOUD_EDIT_REFERENCE_CAP, editPromptMode } from '@/lib/providers/edit-references';
 import { prepareSubmissionMedia } from '@/lib/providers/edit-submission';
 import ModelListbox from '@/components/ModelListbox';
+import { useVoteSortedModels } from '@/lib/models/use-model-votes';
 import { KIE_IMAGE_COLUMNS, KIE_VIDEO_COLUMNS, kieImageSpecs, kieVideoSpecs, railTags } from '@/lib/models/listbox-specs';
 import { currentKieTime, isKieJobTerminal } from '@/lib/kie/queue';
 import type { KieFieldDefinition, KieInputMode, KieJob, MediaType } from '@/lib/kie/types';
@@ -161,7 +162,10 @@ export default function KieGenerationWorkspace({
   const submitRef = useRef<() => void>(() => {});
   const mountedRef = useMountedRef();
   const maxInputImages = variant.maxInputImages ?? 1;
-  const matchingModels = models.filter((model) =>
+  // Best-voted first; the search below filters this order. `models` stays in
+  // catalog order for the "default" tag, which names the catalog's first row.
+  const votedModels = useVoteSortedModels('kie', models);
+  const matchingModels = votedModels.filter((model) =>
     `${model.label} ${model.provider}`.toLowerCase().includes(modelSearch.toLowerCase())
   );
   const matchingJobs = jobs.filter(
@@ -499,7 +503,7 @@ export default function KieGenerationWorkspace({
                 accent="image"
                 layout="rail"
                 columns={KIE_IMAGE_COLUMNS}
-                rows={(matchingModels.length > 0 ? matchingModels : models).map((model) => {
+                rows={(matchingModels.length > 0 ? matchingModels : votedModels).map((model) => {
                   const cells = kieImageSpecs(model, inputMode);
                   return {
                     id: model.id,
@@ -622,7 +626,7 @@ export default function KieGenerationWorkspace({
               label="Model"
               accent={mediaType}
               columns={mediaType === 'video' ? KIE_VIDEO_COLUMNS : KIE_IMAGE_COLUMNS}
-              rows={(matchingModels.length > 0 ? matchingModels : models).map((model) => ({
+              rows={(matchingModels.length > 0 ? matchingModels : votedModels).map((model) => ({
                 id: model.id,
                 label: model.label,
                 cells: mediaType === 'video' ? kieVideoSpecs(model, inputMode) : kieImageSpecs(model, inputMode),

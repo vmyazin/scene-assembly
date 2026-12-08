@@ -52,6 +52,7 @@ import { findModel, generatedEditSeconds, modeDuration, modelsFor } from '@/lib/
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
 import ModelListbox from '@/components/ModelListbox';
+import { useVoteSortedModels } from '@/lib/models/use-model-votes';
 import { PROVIDER_VIDEO_COLUMNS, providerVideoSpecs } from '@/lib/models/listbox-specs';
 import { frameSlotLabel, keyframeSlotLabel } from '@/lib/providers/frames';
 import type { ProviderId, ProviderMode, ProviderModel } from '@/lib/providers/types';
@@ -403,7 +404,9 @@ export default function ProviderVideoWorkspace({
     isEdit ? (selectedModel?.videoEdit?.plainReferences ? 'image-index' : selectedModel?.videoEdit?.promptSyntax ?? 'at-image-index') : inputCapability?.promptSyntax,
     'Image', index,
   );
-  const matchingModels = models.filter((model) =>
+  // Best-voted first; the search below filters this order.
+  const votedModels = useVoteSortedModels(provider, models);
+  const matchingModels = votedModels.filter((model) =>
     `${model.label} ${model.id}`.toLowerCase().includes(modelSearch.toLowerCase())
   );
 
@@ -898,7 +901,7 @@ export default function ProviderVideoWorkspace({
               label="Model"
               accent="video"
               columns={PROVIDER_VIDEO_COLUMNS}
-              rows={hideRetiredModels(matchingModels.length > 0 ? matchingModels : models, selectedModel?.id).map((model) => ({
+              rows={hideRetiredModels(matchingModels.length > 0 ? matchingModels : votedModels, selectedModel?.id).map((model) => ({
                 id: model.id,
                 label: model.label,
                 deprecated: model.deprecated,
