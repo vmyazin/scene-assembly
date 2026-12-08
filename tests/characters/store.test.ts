@@ -270,6 +270,24 @@ describe('account characters (signed in)', () => {
     expect(accountCharactersFor(store(), 'me', epoch)).toEqual([cloud()]);
   });
 
+  it('keeps the character in this browser when the server cannot store characters yet', async () => {
+    signIn();
+    client.createAccountCharacter.mockRejectedValue(new AccountCharacterError('Character storage isn\'t available on this server yet.', 'unavailable'));
+
+    const created = await store().create(draft());
+
+    expect(created).toEqual({ home: 'browser', id: 'mara', accountUnavailable: true });
+    expect(storage.size()).toBe(1);
+  });
+
+  it('does not hide other account failures behind the browser fallback', async () => {
+    signIn();
+    client.createAccountCharacter.mockRejectedValue(new AccountCharacterError('full', 'capacity', 'capacity'));
+
+    await expect(store().create(draft())).rejects.toMatchObject({ reason: 'capacity' });
+    expect(storage.size()).toBe(0);
+  });
+
   it('does not guess a home while the session is still resolving', async () => {
     useAccountStore.setState({ status: 'loading' });
     expect(characterHome()).toBe('resolving');

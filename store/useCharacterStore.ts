@@ -47,6 +47,8 @@ export interface CreatedCharacter {
   /** The saved character's id: the account's id when `home` is 'account'. */
   id: string;
   handleChanged?: { requested: string; assigned: string };
+  /** Set when the person is signed in but the server cannot store characters yet, so this one went to the browser. */
+  accountUnavailable?: true;
 }
 
 interface CharacterState {
@@ -323,10 +325,17 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
       const home = characterHome();
       if (home === 'resolving') throw new AccountCharacterError('Your account is still loading. Try again in a moment.', 'account_changed');
       const scope = home === 'account' ? currentAccountScope() : null;
+      let accountUnavailable = false;
       if (scope) {
-        const added = await createAccountCharacter(scope, character);
-        applyAccount(scope, upsert(added.character));
-        return { home: 'account', id: added.character.id, ...(added.handleChanged ? { handleChanged: added.handleChanged } : {}) };
+        try {
+          const added = await createAccountCharacter(scope, character);
+          applyAccount(scope, upsert(added.character));
+          return { home: 'account', id: added.character.id, ...(added.handleChanged ? { handleChanged: added.handleChanged } : {}) };
+        } catch (error) {
+          // An older server without the characters routes: keep the character in this browser rather than lose it.
+          if (!(error instanceof AccountCharacterError && error.reason === 'unavailable')) throw error;
+          accountUnavailable = true;
+        }
       }
 
       return serial(async () => {
@@ -335,7 +344,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
         const first = get().browser.length === 0;
         await write(character);
         if (first || get().persisted === null) set({ persisted: await requestPersistence() });
-        return { home: 'browser' as const, id: character.id };
+        return { home: 'browser' as const, id: character.id, ...(accountUnavailable ? { accountUnavailable: true as const } : {}) };
       });
     },
 

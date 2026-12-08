@@ -36,6 +36,13 @@ export type AccountCharacterFailure =
   /** A stale edit. `character` carries the account's current copy to reload from. */
   | 'revision_conflict'
   | 'not_found'
+  /**
+   * The server answered the characters routes with its generic, code-less 404, or
+   * a gateway 404 with no body: it does not have this feature yet (an older Worker,
+   * or a database without the characters migration). A character that is really
+   * missing always comes back with a code, so this is never a missing character.
+   */
+  | 'unavailable'
   /** The browser copy has no bytes for a view, so there is nothing to send. */
   | 'missing_bytes'
   | 'refused'
@@ -81,8 +88,11 @@ function assertScope(scope: AccountScope) {
 
 interface ErrorBody { error?: string; code?: string; character?: CloudCharacter }
 
-function failure(status: number, body: ErrorBody | null): AccountCharacterError {
+export const CHARACTER_STORAGE_UNAVAILABLE = 'Character storage isn\'t available on this server yet.';
+
+function failure(status: number, body: ErrorBody | null, serverLacksRoute = false): AccountCharacterError {
   const code = body?.code;
+  if (serverLacksRoute && status === 404 && !code) return new AccountCharacterError(CHARACTER_STORAGE_UNAVAILABLE, 'unavailable');
   const reason: AccountCharacterFailure =
     code === 'capacity' ? 'capacity'
       : code === 'revision_conflict' ? 'revision_conflict'
@@ -112,7 +122,7 @@ async function request<T>(scope: AccountScope, path: string, init: { method?: 'G
   assertScope(scope);
   const data = (await response.json().catch(() => null)) as (T & ErrorBody) | null;
   assertScope(scope);
-  if (!response.ok || !data) throw failure(response.status, data);
+  if (!response.ok || !data) throw failure(response.status, data, /^characters(\/|$)/.test(path));
   return data;
 }
 
