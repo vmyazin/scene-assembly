@@ -1,4 +1,4 @@
-// Instructions handed to gemini-2.5-flash-lite to produce a fresh example
+// Instructions handed to gemini-3.5-flash-lite to produce a fresh example
 // prompt per feature. Shared by the /api/example route and the "Use Example"
 // tooltip, so what the user sees is exactly what the model is asked.
 

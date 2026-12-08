@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { buildExamplePrompt } from '@/lib/example-prompts';
-import { GEMINI_MICRO_MODEL } from '@/lib/micro-ai/models';
+import { GEMINI_HELPER_THINKING, GEMINI_MICRO_MODEL } from '@/lib/micro-ai/models';
 import { consumeMicroAiAllowance, runMicroTask } from '@/lib/micro-ai/server';
 import { examplePromptTask, validateExamplePrompt } from '@/lib/micro-ai/tasks';
 import type { MicroAiEnvelope } from '@/lib/micro-ai/types';
@@ -39,7 +39,8 @@ export async function POST(request: NextRequest) {
     const response = await ai.models.generateContent({
       model: GEMINI_MICRO_MODEL,
       contents: buildExamplePrompt(featureId, seed),
-      config: { temperature: 1.2, maxOutputTokens: 120 },
+      // Thinking tokens share maxOutputTokens, so leave room beyond the ~120 of text.
+      config: { temperature: 1.2, maxOutputTokens: 512, thinkingConfig: GEMINI_HELPER_THINKING },
     });
 
     // Concatenate any text parts (mirrors the generate route's extraction).

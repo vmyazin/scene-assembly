@@ -17,8 +17,8 @@ describe('describeMicroTask', () => {
 
   it('names the Gemini fallback, which reports no token counts', () => {
     expect(
-      describeMicroTask('example', { source: 'gemini', model: 'gemini-2.5-flash-lite' })
-    ).toBe('[micro-ai] example → gemini-2.5-flash-lite (your Gemini key)');
+      describeMicroTask('example', { source: 'gemini', model: 'gemini-3.5-flash-lite' })
+    ).toBe('[micro-ai] example → gemini-3.5-flash-lite (your Gemini key)');
   });
 
   it('says plainly when no model was involved at all', () => {

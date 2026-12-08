@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { buildSlugPrompt, cleanSlug, slugify } from '@/lib/example-prompts';
-import { GEMINI_MICRO_MODEL } from '@/lib/micro-ai/models';
+import { GEMINI_HELPER_THINKING, GEMINI_MICRO_MODEL } from '@/lib/micro-ai/models';
 import { consumeMicroAiAllowance, runMicroTask } from '@/lib/micro-ai/server';
 import { slugTask, validateSlug } from '@/lib/micro-ai/tasks';
 import type { MicroAiEnvelope } from '@/lib/micro-ai/types';
@@ -51,7 +51,8 @@ async function geminiSlugFor(prompt: string, apiKey: string): Promise<string | n
     const response = await ai.models.generateContent({
       model: GEMINI_MICRO_MODEL,
       contents: buildSlugPrompt(prompt),
-      config: { temperature: 0.3, maxOutputTokens: 30 },
+      // Thinking tokens share maxOutputTokens; a slug itself is ~30.
+      config: { temperature: 0.3, maxOutputTokens: 256, thinkingConfig: GEMINI_HELPER_THINKING },
     });
 
     let text = '';
