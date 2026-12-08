@@ -11,6 +11,7 @@ import {
   characterIntent,
   currentAccountScope,
   fetchAccountCharacterView,
+  getAccountCharacter,
   listAccountCharacters,
   replaceAccountCopy,
   updateAccountCharacter,
@@ -135,6 +136,21 @@ describe('Add to account', () => {
     fetcher.mockResolvedValueOnce(Response.json({ error: 'Your account needs more available storage or fewer active imports.', code: 'capacity' }, { status: 409 }));
 
     await expect(addCharacterToAccount(LOCAL, scope)).rejects.toMatchObject({ reason: 'capacity', message: 'Your account needs more available storage or fewer active imports.' });
+  });
+
+  it('says storage is not available, not "Not found.", when the server has no characters routes yet', async () => {
+    const scope = signIn();
+    // An older Worker answers an unknown path with its generic, code-less 404.
+    fetcher.mockResolvedValueOnce(Response.json({ error: 'Not found.' }, { status: 404 }));
+    await expect(addCharacterToAccount(LOCAL, scope)).rejects.toMatchObject({ reason: 'unavailable', message: 'Character storage isn\'t available on this server yet.' });
+
+    // The gateway's own bodyless 404 reads the same way.
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(listAccountCharacters(scope)).rejects.toMatchObject({ reason: 'unavailable' });
+
+    // A character that is really missing carries a code and stays a not-found.
+    fetcher.mockResolvedValueOnce(Response.json({ error: 'Character not found.', code: 'character_not_found' }, { status: 404 }));
+    await expect(getAccountCharacter(scope, cloud().id)).rejects.toMatchObject({ reason: 'not_found', message: 'Character not found.' });
   });
 
   it('"Keep both" uses a new client id, so it makes a second character', async () => {

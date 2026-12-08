@@ -5,6 +5,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { ModalBody, ModalHeader, ModalShell, SHEET_PANEL_CLASS } from '@/components/ModalShell';
+import { CHARACTER_STORAGE_UNAVAILABLE } from '@/lib/characters/account-client';
 import { compileScene } from '@/lib/characters/compile';
 import { handleError, handleFromName, handleKey } from '@/lib/characters/handle';
 import { masterBlocked, masterPhotoChecks, masterWarnings } from '@/lib/characters/master-checks';
@@ -397,7 +398,8 @@ export default function CharacterWizard({
     setSaveError(null);
     try {
       const saved = await useCharacterStore.getState().create(draft);
-      toast.success(saved.home === 'account' ? `${draft.name} is saved to your account.` : `${draft.name} is saved in this browser.`);
+      if (saved.accountUnavailable) toast.message(`${CHARACTER_STORAGE_UNAVAILABLE} ${draft.name} was saved in this browser instead.`);
+      else toast.success(saved.home === 'account' ? `${draft.name} is saved to your account.` : `${draft.name} is saved in this browser.`);
       if (saved.handleChanged) toast.message(`@${saved.handleChanged.requested} was taken, so this character is @${saved.handleChanged.assigned}.`);
       onSaved?.({ ...saved, name: draft.name });
       onClose();
