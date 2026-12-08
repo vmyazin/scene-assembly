@@ -252,7 +252,7 @@ export default function ProviderVideoWorkspace({
   // Characters (spec, "Using characters in a scene"). Text to video and
   // Character references take a cast; a scene with one runs as a reference job
   // whatever the Mode says, because the views are reference images.
-  const { characters: castCharacters } = useCastableCharacters();
+  const { characters: castCharacters, rerollable: rerollCharacters } = useCastableCharacters();
   const castPicks = useCastStore((state) => state.picks);
   const castPrompt = useDraftStore((state) => state.prompt);
   const castEnabled = (inputMode === 'text' || inputMode === 'reference') && castCharacters.length > 0;
@@ -657,9 +657,9 @@ export default function ProviderVideoWorkspace({
     if (!model) throw new Error(`This shot was made with a Model ${label} no longer offers here, so it cannot be rerolled as it was.`);
     if (submitFlight.current) throw new Error('A generation is starting. Try again in a moment.');
     const cast = request.kind === 'browser' ? request.cast : request.request.cast;
-    const blocker = rerollBlocker(cast, castCharacters);
+    const blocker = rerollBlocker(cast, rerollCharacters);
     if (blocker) throw new Error(blocker);
-    const files = await castImageFiles(storedCastOrder(cast, castCharacters), castCharacters);
+    const files = await castImageFiles(storedCastOrder(cast, rerollCharacters), rerollCharacters);
 
     if (request.kind === 'cloud') {
       const stored = request.request;

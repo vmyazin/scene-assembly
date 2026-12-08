@@ -327,6 +327,19 @@ describe('ensureResultMatch for an account result', () => {
     expect(client.saveAccountAssetMatch).toHaveBeenCalledTimes(1);
   });
 
+  it('labels a result whose characters are all gone without loading the scorer', async () => {
+    const epoch = signIn();
+    useAccountStore.getState().applyJobs('me', epoch, [], [asset({ match: undefined })]);
+    const result = fake.picture('result', [[TOMAS, 0.6]]);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ blob: async () => result })));
+    client.getAccountCharacter.mockRejectedValue(new AccountCharacterError('This character is no longer available.', 'not_found'));
+    await ensureResultMatch({ kind: 'cloud', assetId: 'job-1-0' });
+    expect(fake.load).not.toHaveBeenCalled();
+    const [, , scorer, matches] = client.saveAccountAssetMatch.mock.calls[0];
+    expect(scorer).toBe('sface-2021dec-int8@1');
+    expect(matches.every((entry: { status: string }) => entry.status === 'unavailable')).toBe(true);
+  });
+
   it('is a guest no-op: an account result is never scored without a session', async () => {
     useAccountStore.setState({ assets: [asset()] });
     const fetchMock = vi.fn();

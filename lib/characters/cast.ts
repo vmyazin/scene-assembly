@@ -31,6 +31,18 @@ export function castableCharacters(browser: readonly Character[], account: reado
   return [...fromAccount, ...fromBrowser];
 }
 
+/**
+ * What a reroll may draw on: every castable character, plus the browser copies
+ * hidden because the account now holds them. A shot made before "Add to account"
+ * names the browser id, and the browser copy still has those exact views.
+ */
+export function rerollableCharacters(browser: readonly Character[], account: readonly CloudCharacter[]): CastableCharacter[] {
+  const castable = castableCharacters(browser, account);
+  const listed = new Set(castable.map((character) => character.id));
+  const hidden: CastableCharacter[] = browser.filter((character) => !listed.has(character.id)).map((character) => ({ ...character, home: 'browser' as const }));
+  return [...castable, ...hidden];
+}
+
 const MIME_EXTENSION: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 /** Account view bytes already fetched, per owner and epoch. A session change starts a new map. */

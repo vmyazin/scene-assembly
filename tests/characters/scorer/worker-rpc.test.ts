@@ -115,4 +115,15 @@ describe('scoring worker protocol', () => {
     await expect(waiting).rejects.toThrow('Face scoring stopped unexpectedly.');
     await expect(scorer.detect(frame())).rejects.toThrow('Face scoring stopped unexpectedly.');
   });
+
+  it('tells its owner once when the worker dies, so a fresh worker can be started', async () => {
+    const wire = channel();
+    serveFaceScorer(wire.scope, async () => createFakeScorer());
+    const onBroken = vi.fn();
+    await connectFaceScorer(wire.port, CONFIG, { onBroken });
+    expect(onBroken).not.toHaveBeenCalled();
+    wire.crash();
+    wire.crash();
+    expect(onBroken).toHaveBeenCalledTimes(1);
+  });
 });

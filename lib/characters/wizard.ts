@@ -81,7 +81,7 @@ export function strengthReading(slots: readonly ViewSlot[], masterWarnings = 0):
     views === 0
       ? 'Start with a master image: one clear photo of the face, looking at the camera.'
       : masterWarnings > 0 && views < 3
-        ? 'The master image has a warning. A clearer master matches more reliably.'
+        ? 'The master image has a warning. A clearer photo matches more reliably.'
         : views < 3
           ? `Add ${3 - views} more ${3 - views === 1 ? 'angle' : 'angles'} of the same face to reach Great.`
           : views < MAX_IDENTITY_VIEWS

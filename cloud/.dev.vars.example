@@ -8,6 +8,10 @@ GOOGLE_CLIENT_SECRET=
 # 1 bypasses vendors only in a compile-time local build; never set in production.
 DEV_FAKE_GENERATION=0
 
+# Deterministic fake face scores for results an agent made with a character, because
+# `pnpm dev` runs without the scorer container. Compile-time local only, like the line above.
+DEV_FAKE_SCORER=0
+
 # Written by scripts/dev-account-services.mjs to match the Worker port: where agents
 # connect over MCP, and where /oauth/finish sends the browser back to.
 # MCP_ORIGIN=http://localhost:8797

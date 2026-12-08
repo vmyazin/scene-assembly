@@ -87,7 +87,7 @@ describe('character library', () => {
     const cards = screen.getAllByRole('listitem').filter((item) => item.getAttribute('aria-label'));
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Mara', 'Tomas']);
     expect(within(screen.getByRole('listitem', { name: 'Mara' })).getByText(/Great · 4 of 5 views · 1 look/)).toBeInTheDocument();
-    expect(screen.getByTestId('library-storage')).toHaveTextContent('Saved in this browser only.');
+    expect(screen.getByTestId('library-storage')).toHaveTextContent('Stored in this browser only.');
     // A guest is never offered an upload.
     expect(screen.queryByRole('button', { name: /Add to account/ })).not.toBeInTheDocument();
   });
@@ -104,7 +104,7 @@ describe('character library', () => {
     await userEvent.click(within(screen.getByRole('listitem', { name: 'Tomas' })).getByRole('button', { name: 'Open' }));
     const dialog = await screen.findByRole('dialog', { name: 'Tomas' });
     expect(within(dialog).getByText('@tomas · Stored in this browser only')).toBeInTheDocument();
-    expect(within(dialog).getByText('Master (locked)')).toBeInTheDocument();
+    expect(within(dialog).getByText('Master image (locked)')).toBeInTheDocument();
   });
 
   it('deletes a character after confirming, and takes it out of the cast', async () => {

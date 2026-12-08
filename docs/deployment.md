@@ -412,3 +412,15 @@ The account Worker owns a Cloudflare Container (`cloud/containers/youtube`), whi
 - **A current yt-dlp.** When imports of public videos start failing with "YouTube refused the download" or "no 720p version" while the proxy is healthy, raise `YTDLP_VERSION` in the Dockerfile, run `cloud/containers/youtube/smoke.sh`, and push.
 
 Locally, `pnpm --dir cloud dev` runs without containers, and the import route says it is unavailable. `pnpm --dir cloud dev:containers` needs Docker running.
+
+## Face scorer (character library)
+
+The account Worker also owns `FaceScorerContainer` (`cloud/containers/face-scorer`). It scores results that a connected agent made with a character. It is kept apart from the YouTube importer so scoring never competes for the importer's instances or rides its yt-dlp rebuilds. Results made in the studio are scored in the browser and never reach it. Design: `docs/codex/specs/2026-12-08-character-library-design.md`; notes: `docs/codex/character-library.md`.
+
+- **Migration first.** Apply `0016_characters.sql` (`pnpm --dir cloud exec wrangler d1 migrations apply scene-assembly-accounts --remote`) before the Worker that reads it deploys. The deploy workflow stops on a pending migration.
+- **Build context is the repository root** (`image_build_context: "../"` in `cloud/wrangler.jsonc`), because the image bundles `lib/characters/scorer`. The Dockerfile downloads the two pinned model files at build time and checks their SHA-256.
+- **Before the first deploy**, run `cloud/containers/face-scorer/smoke.sh` with Docker running. It builds the image and scores a synthetic clip with no face, so the expected answer is `no-face`. As of the Phase 1 branch, neither the image build nor this script had been run.
+- **Size.** `standard-1` with `max_instances: 3` is a starting point and was not measured. Measure a ten-frame 1080p clip the way the importer's size was measured. Past the cap, a score stays `pending` and the owner's browser fills it in.
+- The container fetches only from `PUBLIC_WORKER_ORIGIN`, which the Durable Object passes as `SCORER_ALLOWED_ORIGIN`. It follows no redirects and keeps nothing.
+
+Locally, set `DEV_FAKE_SCORER=1` in `cloud/.dev.vars` for deterministic fake scores instead of the container.

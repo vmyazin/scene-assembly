@@ -172,9 +172,14 @@ export default function CharacterWizard({
     setHandle(value.trim());
   };
   const changeOrigin = (next: CharacterOrigin) => {
-    if (masterLocked) return;
+    if (masterLocked || next === origin) return;
     setOrigin(next);
     if (!needsRealPersonConsent(next)) setConsentAt(null);
+    // A master picked under another starting point does not carry over. Otherwise a
+    // photo uploaded under "Photos you have" could be saved as a text start, which
+    // needs no likeness consent.
+    discardMaster();
+    setPortraitCandidate(null);
   };
 
   // ---- Master
@@ -386,7 +391,8 @@ export default function CharacterWizard({
 
   const save = async () => {
     const draft = newCharacter();
-    if (!draft || saving || consentMissing) return;
+    // An angle still being checked would be dropped without a word.
+    if (!draft || saving || consentMissing || anglesBusy) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -424,7 +430,7 @@ export default function CharacterWizard({
       primary = masterLocked
         ? { label: 'Continue', disabled: false, run: () => goTo('angles') }
         : {
-            label: 'Lock master',
+            label: 'Lock master image',
             disabled: !masterReady,
             reason: !master ? 'Add a master image first.' : !master.checks ? 'Checking the photo…' : masterBlocked(master.checks) ? 'Crop the photo to one person first.' : undefined,
             run: lockMaster,
@@ -439,7 +445,7 @@ export default function CharacterWizard({
     default:
       primary = {
         label: saving ? 'Saving…' : 'Save character',
-        disabled: saving || consentMissing || test.busy,
+        disabled: saving || consentMissing || test.busy || anglesBusy,
         reason: consentMissing ? 'Confirm you may use this likeness to save.' : undefined,
         run: () => void save(),
       };
@@ -460,7 +466,7 @@ export default function CharacterWizard({
         <ol className="flex flex-wrap items-center gap-1 text-sm">
           {WIZARD_STEPS.map((entry, index) => {
             const current = entry.id === step;
-            const reachable = order.indexOf(entry.id) <= order.indexOf(reached) && !test.busy;
+            const reachable = order.indexOf(entry.id) <= order.indexOf(reached) && !test.busy && !anglesBusy;
             return (
               <li key={entry.id} className="flex items-center gap-1">
                 {index > 0 && <ChevronRight size={13} className="text-[var(--foreground-muted)]" aria-hidden="true" />}

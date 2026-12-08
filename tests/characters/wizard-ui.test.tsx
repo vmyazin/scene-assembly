@@ -95,7 +95,7 @@ async function throughMaster(user: ReturnType<typeof userEvent.setup>, master: F
   await user.click(screen.getByRole('button', { name: 'Continue' }));
   await user.upload(screen.getByLabelText('Add the master photo'), master);
   await screen.findByRole('list', { name: 'Master photo checks' });
-  await user.click(screen.getByRole('button', { name: 'Lock master' }));
+  await user.click(screen.getByRole('button', { name: 'Lock master image' }));
 }
 
 async function addAngle(user: ReturnType<typeof userEvent.setup>, slot: string, file: File) {
@@ -141,19 +141,19 @@ describe('master photo checks', () => {
   it('passes a clear photo', async () => {
     const checks = await checksFor(photo('front.png', [of(MARA)]));
     for (const label of ['One face', 'Face size', 'Sharp', 'Even lighting', 'Nothing covering the face']) expect(checks.getByText(label)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Lock master' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Lock master image' })).toBeEnabled();
   });
 
   it('blocks two faces with its hint', async () => {
     const checks = await checksFor(photo('two.png', [of(MARA, 1, face({ x: 2, size: 28 })), of(STRANGER, 1, face({ x: 34, size: 28 }))]));
     expect(checks.getByText('More than one face. Crop to one person.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Lock master' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Lock master image' })).toBeDisabled();
   });
 
   it('warns about a small face', async () => {
     const checks = await checksFor(photo('far.png', [of(MARA, 1, face({ size: 8 }))]));
     expect(checks.getByText('Face is too small, crop closer.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Lock master' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Lock master image' })).toBeEnabled();
   });
 
   it('warns about blur', async () => {
@@ -174,7 +174,7 @@ describe('master photo checks', () => {
   it('says early that a picture with no face still works but cannot be scored', async () => {
     const checks = await checksFor(photo('drawing.png', []));
     expect(checks.getByText(/No face found\. An illustrated character still works/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Lock master' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Lock master image' })).toBeEnabled();
   });
 });
 
@@ -293,6 +293,19 @@ describe('saving', () => {
     expect(saved.views).toHaveLength(1);
   });
 
+  it('drops an unlocked photo when the start changes, so a photo cannot be saved as a text start without consent', async () => {
+    const user = await startWith(/Photos you have/);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.upload(screen.getByLabelText('Add the master photo'), photo('front.png', [of(MARA)]));
+    await screen.findByRole('list', { name: 'Master photo checks' });
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('radio', { name: /A text description/ }));
+    await user.type(screen.getByLabelText('Describe the person'), 'A woman in her thirties');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.queryByRole('list', { name: 'Master photo checks' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lock master image' })).toBeDisabled();
+  });
+
   it('saves a text start without the checkbox', async () => {
     useAppStore.setState({ runwareApiKey: 'faux-runware' });
     const user = await startWith(/A text description/, 'Tomas');
@@ -302,7 +315,7 @@ describe('saving', () => {
     await user.click(screen.getByRole('button', { name: /Generate portrait/ }));
     await user.click(await screen.findByRole('button', { name: 'Use this portrait' }));
     await screen.findByRole('list', { name: 'Master photo checks' });
-    await user.click(screen.getByRole('button', { name: 'Lock master' }));
+    await user.click(screen.getByRole('button', { name: 'Lock master image' }));
     await user.click(screen.getByRole('button', { name: 'Skip angles' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.click(screen.getByRole('button', { name: 'Save character' }));

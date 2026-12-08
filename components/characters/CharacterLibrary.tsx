@@ -284,7 +284,7 @@ export default function CharacterLibrary({ startNew = false }: { startNew?: bool
           <p>Saved to your account. Characters under &ldquo;On this browser only&rdquo; stay in this browser until you add them.</p>
         ) : (
           <p>
-            Saved in this browser only.
+            Stored in this browser only.
             {persisted === false ? ' This browser may clear them when it runs low on storage.' : ''} Sign in to keep characters in an account.
           </p>
         )}

@@ -17,7 +17,7 @@ export const ORT_WASM_URL = `/ort/${ORT_VERSION}/ort-wasm-simd-threaded.wasm`;
 
 let loading: Promise<FaceScorer> | null = null;
 
-/** The shared scorer, started on first use. A failed start is not remembered, so the next result tries again. */
+/** The shared scorer, started on first use. A failed start or a crashed worker is not remembered, so the next call tries again. */
 export function loadFaceScorer(): Promise<FaceScorer> {
   if (!loading) {
     const started = (async () => {
@@ -26,6 +26,13 @@ export function loadFaceScorer(): Promise<FaceScorer> {
         return await connectFaceScorer(worker, {
           wasmUrl: new URL(ORT_WASM_URL, window.location.origin).href,
           modelBaseUrl: process.env.NEXT_PUBLIC_FACE_MODEL_BASE_URL || undefined,
+        }, {
+          // A crashed worker (a wasm abort, out of memory on a large frame) answers
+          // nothing again, so forget it: the next call starts a fresh one.
+          onBroken: () => {
+            worker.terminate();
+            if (loading === started) loading = null;
+          },
         });
       } catch (error) {
         worker.terminate();

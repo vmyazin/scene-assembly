@@ -148,7 +148,7 @@ export default function CharacterDetail({ character, onClose }: { character: Cas
             <div className="space-y-5">
               <ul aria-label="Views" className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <li className="space-y-1.5">
-                  <p className="text-[0.7rem] font-medium uppercase tracking-[0.14em] text-[var(--foreground-muted)]">Master (locked)</p>
+                  <p className="text-[0.7rem] font-medium uppercase tracking-[0.14em] text-[var(--foreground-muted)]">Master image (locked)</p>
                   <ViewTile character={character} viewId={character.masterViewId} alt="Master image" />
                 </li>
                 {ANGLE_ORDER.map((slot) => {

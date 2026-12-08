@@ -71,8 +71,16 @@ export function serveFaceScorer(scope: ScorerWorkerScope, load: (config: ScorerW
   });
 }
 
-/** On the page: a `FaceScorer` whose work happens in the worker behind `port`. */
-export async function connectFaceScorer(port: ScorerWorkerPort, config: ScorerWorkerConfig): Promise<FaceScorer> {
+/**
+ * On the page: a `FaceScorer` whose work happens in the worker behind `port`.
+ * `onBroken` runs once if the worker crashes, so the owner can drop this scorer
+ * and start a fresh worker instead of failing every later call.
+ */
+export async function connectFaceScorer(
+  port: ScorerWorkerPort,
+  config: ScorerWorkerConfig,
+  options: { onBroken?: () => void } = {}
+): Promise<FaceScorer> {
   let nextId = 0;
   let broken: Error | null = null;
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -86,9 +94,11 @@ export async function connectFaceScorer(port: ScorerWorkerPort, config: ScorerWo
   });
   port.addEventListener('error', () => {
     // The worker script failed to load or crashed: nothing queued will ever be answered.
+    if (broken) return;
     broken = new Error('Face scoring stopped unexpectedly.');
     for (const entry of waiting.values()) entry.reject(broken);
     waiting.clear();
+    options.onBroken?.();
   });
   const call = <T,>(message: Record<string, unknown>): Promise<T> =>
     new Promise<T>((resolve, reject) => {

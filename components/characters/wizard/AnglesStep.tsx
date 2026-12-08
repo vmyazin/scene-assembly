@@ -64,7 +64,7 @@ export default function AnglesStep({
       </StepIntro>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-5" aria-label="Views">
         <li className="space-y-1.5">
-          <p className="text-[0.7rem] font-medium uppercase tracking-[0.14em] text-[var(--foreground-muted)]">Master (locked)</p>
+          <p className="text-[0.7rem] font-medium uppercase tracking-[0.14em] text-[var(--foreground-muted)]">Master image (locked)</p>
           <BlobImage blob={master.blob} alt="Master image" className="aspect-[5/6] w-full rounded-lg ring-1 ring-[var(--neon-cyan)]/40" />
           <p className="text-xs text-[var(--foreground-muted)]">Front</p>
         </li>

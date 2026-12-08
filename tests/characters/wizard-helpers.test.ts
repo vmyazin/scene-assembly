@@ -112,7 +112,7 @@ describe('strength reading', () => {
     const clean = strengthReading(['master']);
     const warned = strengthReading(['master'], 2);
     expect(warned.fill).toBeLessThan(clean.fill);
-    expect(warned.next).toBe('The master image has a warning. A clearer master matches more reliably.');
+    expect(warned.next).toBe('The master image has a warning. A clearer photo matches more reliably.');
   });
 });
 

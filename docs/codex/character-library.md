@@ -1,0 +1,82 @@
+# Character library: implementation notes (Phase 1)
+
+The design is `docs/codex/specs/2026-12-08-character-library-design.md`. Its Decisions
+(2026-12-08) override its body. This note covers what Phase 1 built, where it lives, and
+how to run and ship it. Phases 2 and 3 are not built: no Fill with AI, no "Add this frame",
+no provider media cache, no Kling Elements or SkyReels, no shot chaining, no voice, no
+per-character Model ranking, and no agent write switch.
+
+## Where things live
+
+| Concern | Files |
+| --- | --- |
+| Types, rules, handles, thresholds | `lib/characters/{types,rules,handle,thresholds}.ts`. Thresholds live only in `thresholds.ts` |
+| Prompt compiler (studio and MCP) | `lib/characters/compile.ts`: `compileScene`, `referenceSupport`, `castDisabledReason`, `viewsSentAlone` |
+| Guest storage | `lib/characters/{storage,idb-storage,memory-storage}.ts`. IndexedDB `scene-assembly-characters` |
+| Browser store and account client | `store/useCharacterStore.ts`, `lib/characters/account-client.ts`. Scoped to owner and epoch |
+| Wizard, library, cast strip, `@` autocomplete | `components/characters/`, `app/characters/`, `lib/characters/{wizard,wizard-deps,master-checks,paid-runs,cast}.ts` |
+| Face scoring (shared by browser and container) | `lib/characters/scorer/`. `browser.ts` and `worker.ts` are browser only and dynamically imported |
+| Result badges and reroll | `components/characters/ResultMatch.tsx`, `lib/characters/{result-match,reroll}.ts`, `store/useRerollStore.ts` |
+| Account routes, R2 bytes, `canAccessCharacter` | `cloud/src/characters.ts`, migration `cloud/migrations/0016_characters.sql` (mirrored in `cloud/src/schema.ts`) |
+| Server-side scoring of agent jobs | `cloud/src/scoring/`, `cloud/containers/face-scorer/` |
+| MCP | `cloud/src/mcp/tools/characters.ts` (`list_characters`, `get_character`), `characters` in `cloud/src/mcp/tools/request.ts`, `match` in `jobs.ts` and `library.ts`, guide `app/docs/mcp/guide.md` |
+
+## Rules worth knowing before a change
+
+- **Same compile everywhere.** `cloud/tests/mcp-characters.test.ts` runs one shared scene
+  through the browser's `compileScene` and through MCP `estimate_cost` and `generate`, and
+  expects identical bytes. Cast images go first. The caller's own references follow at
+  `looseReferenceOffset`.
+- **Access.** Only `cloud/src/characters.ts` queries the character tables. Each of its
+  functions takes a `CharacterActor` and calls `canAccessCharacter`. An agent
+  (`via: 'agent'`) may `read` and `reference` and nothing else. Every row is
+  `visibility = 'private'`, and a CHECK constraint keeps it that way until sharing is
+  designed.
+- **Consent.** `assertConsent` in `lib/characters/rules.ts` refuses to save a `photos` or
+  `one-image` character without `realPersonConsentAt`. The browser store and the Worker
+  both enforce it. `voiceConsentAt` exists in the schema for Phase 3 and nothing writes it.
+- **Scores.** Results shown in the studio are scored in the browser (lazy, in a Web
+  Worker). Jobs an agent started with a cast are scored by the container after the job is
+  saved. If the container is busy or fails, the score stays `pending` and the owner's
+  browser fills it in later through `POST /api/account/assets/:id/match`. Only the raw
+  cosine and the scorer id (`sface-2021dec-int8@1`) are stored. Embeddings are never
+  stored.
+- **Model files.** YuNet and SFace (int8) are fetched from Hugging Face URLs pinned to a
+  commit and checked against a SHA-256 on every read (`lib/characters/scorer/models.ts`).
+  Set `NEXT_PUBLIC_FACE_MODEL_BASE_URL` to a same-origin folder holding the two files to
+  serve them from the app's own origin, as the spec asks. The checksum still applies.
+  The ORT wasm is copied to `public/ort/<version>/` by `scripts/copy-ort-wasm.mjs` on
+  install, dev and build. It is gitignored. `.onnx` files are never committed.
+
+## Local development
+
+- Guest flow: `pnpm dev`, then **Characters** in the header or `/characters`.
+- Without real face detection: add `?fakeScorer=1` to any URL in a development build. It is
+  kept for the tab until `?fakeScorer=0`. It does nothing in production builds.
+- Account flow: as `docs/codex/account-development.md` describes. Set `DEV_FAKE_SCORER=1`
+  in `cloud/.dev.vars` for deterministic fake scores on agent jobs, because
+  `pnpm --dir cloud dev` runs without containers.
+- Tests never download a model or call a provider. Use
+  `tests/characters/scorer/fake-scorer.ts` for scoring and `cloud/tests/mcp-harness.ts` for
+  MCP.
+
+## Shipping
+
+1. Apply `cloud/migrations/0016_characters.sql` to production D1 before the Worker deploys.
+   The deploy workflow reports a pending migration and stops. Migration 0016 only creates
+   tables and indexes. It becomes immutable once applied.
+2. The Worker now declares a second container, `FaceScorerContainer`
+   (`cloud/containers/face-scorer/Dockerfile`, build context the repository root). Run
+   `cloud/containers/face-scorer/smoke.sh` with Docker before the first deploy. See
+   `docs/deployment.md`, "Face scorer".
+3. The consent page and the MCP guide already state that results an agent makes with a
+   character are compared to its master image on Scene Assembly's servers.
+
+## Not verified yet
+
+- The scorer Docker image has never been built, and the container has never run on
+  Cloudflare. That covers `image_build_context`, `standard-1` sizing and cold start.
+- Threshold calibration on generated faces. 0.36 and 0.45 are the spec's placeholders
+  until Simon's manual comparison replaces them.
+- Safari, Firefox and phones.
+- Whether the two Models without `promptSyntax` read `Image N`.

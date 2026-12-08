@@ -18,6 +18,7 @@ import { useCharacterStore } from '@/store/useCharacterStore';
 import { useGalleryStore } from '@/store/useGalleryStore';
 
 import { currentAccountScope, fetchAccountCharacterView, getAccountCharacter, saveAccountAssetMatch, scopeIsCurrent, type AccountScope } from './account-client';
+import { SCORER_ID } from './scorer/models';
 import type { ScoreServiceMatch } from './scorer/protocol';
 import { SCORE_FRAME_MAX_EDGE, scoreSampleTimes } from './scorer/schedule';
 import { embedMaster, scoreFrames, type CastMaster } from './scorer/score';
@@ -178,8 +179,10 @@ async function scoreAccountAsset(assetId: string): Promise<void> {
   const matches = scored.filter((entry) => waiting.has(entry.characterId)).map(wireMatch).filter((entry): entry is ScoreServiceMatch => entry !== null);
   const scorer = scored.find((entry) => entry.status === 'scored');
   if (matches.length === 0) return;
-  // Every entry of one run shares a scorer; a run with no number still names the scorer that looked.
-  const saved = await saveAccountAssetMatch(scope, asset.id, scorer?.status === 'scored' ? scorer.scorer : (await deps.scorer()).id, matches);
+  // Every entry of one run shares a scorer; a run with no number names the pinned scorer.
+  // Never load the scorer just for its id: that downloads the runtime and models to
+  // label a result whose characters are all gone or whose file is too large.
+  const saved = await saveAccountAssetMatch(scope, asset.id, scorer?.status === 'scored' ? scorer.scorer : SCORER_ID, matches);
   const state = useAccountStore.getState();
   // Owner and epoch guarded, so a score that lands after a sign-out cannot write into the next account's store.
   state.applyJobs(scope.ownerId, scope.epoch, state.jobs, state.assets.map((entry) => (entry.id === saved.id ? saved : entry)));

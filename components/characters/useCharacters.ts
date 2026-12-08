@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from 'react';
 
-import { castableCharacters, type CastableCharacter } from '@/lib/characters/cast';
+import { castableCharacters, rerollableCharacters, type CastableCharacter } from '@/lib/characters/cast';
 import { installDevFakeScorer } from '@/lib/characters/wizard-deps';
 import { useAccountStore } from '@/store/useAccountStore';
 import { accountCharactersFor, useCharacterStore } from '@/store/useCharacterStore';
@@ -13,7 +13,7 @@ import { accountCharactersFor, useCharacterStore } from '@/store/useCharacterSto
  * this is safe on every workspace; nothing heavy starts until a character is
  * actually used.
  */
-export function useCastableCharacters(): { characters: CastableCharacter[]; hydrated: boolean } {
+export function useCastableCharacters(): { characters: CastableCharacter[]; rerollable: CastableCharacter[]; hydrated: boolean } {
   const hydrate = useCharacterStore((state) => state.hydrate);
   const loadAccount = useCharacterStore((state) => state.loadAccount);
   const browser = useCharacterStore((state) => state.browser);
@@ -31,7 +31,9 @@ export function useCastableCharacters(): { characters: CastableCharacter[]; hydr
   }, [ownerId, epoch, loadAccount]);
 
   const characters = useMemo(() => castableCharacters(browser, account), [browser, account]);
-  return { characters, hydrated };
+  // Also the browser copies that "Add to account" hid, so an older shot can still be rerolled.
+  const rerollable = useMemo(() => rerollableCharacters(browser, account), [browser, account]);
+  return { characters, rerollable, hydrated };
 }
 
 /** Where a character saved now would go, as the footer says it. Re-renders when the session changes. */
