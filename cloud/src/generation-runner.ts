@@ -5,6 +5,7 @@ import { AccountError, finishJob, getJob, recordFailure, setJobState, type JobRo
 import { captureFailureDetail, captureFailureReason, providerFailureReason } from './failure';
 import { captureResult, type ProviderResult } from './assets';
 import { adapterFor, type GenerationAdapter, type ProviderHandle } from './providers';
+import { scoreAgentJob, wantsServerScore } from './scoring/client';
 
 export interface DurableStep {
   do<T>(name:string,config:{retries:{limit:number;delay:string;backoff?:'exponential'|'constant'};timeout?:string},fn:()=>Promise<T>):Promise<T>;
@@ -12,9 +13,12 @@ export interface DurableStep {
 }
 const SAFE={retries:{limit:5,delay:'5 seconds',backoff:'exponential' as const},timeout:'5 minutes'};
 const SINGLE={retries:{limit:0,delay:'1 second'},timeout:'5 minutes'};
+// One try, no retries: a score that does not arrive stays pending for the browser.
+const SCORE={retries:{limit:0,delay:'1 second'},timeout:'4 minutes'};
 export async function runGeneration(env:Env,jobId:string,step:DurableStep,override?:GenerationAdapter) {
   let job=await getJob(env,jobId);
   if(!job||['saved','failed','cancelled'].includes(job.state))return;
+  let toScore:JobRow|null=null;
   try{
     // Saving persisted results needs neither a provider connection nor an
     // enabled submit adapter (both may have changed since generation finished).
@@ -124,6 +128,7 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
     });
     if(saveOutcome==='storage_full')await setJobState(env,jobId,'needs_attention','storage_full');
     if(saveOutcome==='unrecoverable')await setJobState(env,jobId,'needs_attention','save_failed');
+    if(saveOutcome==='saved'&&wantsServerScore(capturedJob))toScore=capturedJob;
   }catch(error){
     const current=await getJob(env,jobId);
     // `setJobState` coalesces the reason columns, so whatever the failing step
@@ -139,4 +144,10 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
     const completed=await getJob(env,jobId).catch(()=>null);
     if(completed)await recordAccountSpend(env,completed);
   }
+  // A job an agent started has no browser to score it, so the scorer container
+  // does. Last on purpose, after the save and after the spend row: the job is
+  // already `saved` and nothing here can change that, and a Worker lost during
+  // scoring loses only the score, which stays pending for the owner's browser.
+  // A job from the studio, or one with no characters, adds no step at all.
+  if(toScore){const scored=toScore;await step.do('score-assets',SCORE,()=>scoreAgentJob(env,scored)).catch(()=>{});}
 }

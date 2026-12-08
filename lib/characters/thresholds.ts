@@ -75,3 +75,15 @@ export function matchBand(cosine: number): MatchBand {
   if (isDrift(cosine)) return 'drifted';
   return cosine < ADMIT_AT ? 'check' : 'holds';
 }
+
+/**
+ * Detector settings. They decide whether a face is "found" at all, which is
+ * what separates a number from "not scored", so they live with the other
+ * numbers. 0.9 is the confidence OpenCV's own YuNet sample uses and suits a
+ * photograph; generated and stylised faces score lower, so this starts a
+ * little under it. A face the detector is unsure about becomes "not scored",
+ * never a low match. Placeholder, tuned by the same manual comparison.
+ */
+export const FACE_DETECT_MIN_SCORE = 0.8;
+/** Overlap above which two detections are the same face (OpenCV's default). */
+export const FACE_NMS_IOU = 0.3;

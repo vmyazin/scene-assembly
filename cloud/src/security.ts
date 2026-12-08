@@ -24,6 +24,10 @@ export interface Env {
   YOUTUBE_IMPORTER?: DurableObjectNamespace;
   /** Residential proxy for the importer; YouTube refuses most datacenter IPs. A secret. */
   YOUTUBE_PROXY_URL?: string;
+  /** Per-account face scorer for results an agent started (a Durable Object with a container). */
+  FACE_SCORER?: DurableObjectNamespace;
+  /** Local only: '1' swaps the scorer container for a deterministic fake, like DEV_FAKE_GENERATION. */
+  DEV_FAKE_SCORER?: string;
 }
 export function isLocal(env: Env): boolean {
   return typeof __LOCAL_DEV__ !== 'undefined' && __LOCAL_DEV__ === true

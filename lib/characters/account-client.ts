@@ -13,6 +13,7 @@
  * "Add to account" action.
  */
 import type {
+  CloudAsset,
   CloudCharacter,
   CloudCharacterEdit,
   CloudCharacterIntent,
@@ -22,6 +23,7 @@ import type {
 import { useAccountStore } from '@/store/useAccountStore';
 
 import { isCharacterId } from './rules';
+import type { ScoreServiceMatch } from './scorer/protocol';
 import type { Character, CharacterView } from './types';
 
 /** What we are willing to pull into memory for one view. Same cap as opening a cloud image as a reference. */
@@ -335,4 +337,13 @@ export async function fetchAccountCharacterView(scope: AccountScope, characterId
     throw new AccountCharacterError('This file cannot be used as a character image.', 'refused');
   }
   return blob;
+}
+
+/**
+ * Stores match scores this browser computed for an account result. The Worker
+ * keeps a score that already landed, so this only ever fills in what is
+ * missing. Returns the asset with its `match`.
+ */
+export async function saveAccountAssetMatch(scope: AccountScope, assetId: string, scorer: string, matches: readonly ScoreServiceMatch[]): Promise<CloudAsset> {
+  return (await request<{ asset: CloudAsset }>(scope, `assets/${assetId}/match`, { method: 'POST', body: { scorer, matches } })).asset;
 }

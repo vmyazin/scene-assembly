@@ -59,3 +59,6 @@ next-env.d.ts
 !.dev.vars.example
 
 test-assets/*
+# face models and the ONNX Runtime wasm are fetched or copied, never committed
+*.onnx
+/public/ort/

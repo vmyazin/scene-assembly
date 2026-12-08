@@ -4,12 +4,13 @@
   "private": true,
   "packageManager": "pnpm@12.14.0",
   "scripts": {
-    "dev": "node scripts/dev-account-services.mjs",
-    "build": "next build",
+    "dev": "node scripts/copy-ort-wasm.mjs && node scripts/dev-account-services.mjs",
+    "build": "node scripts/copy-ort-wasm.mjs && next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:cloud": "pnpm --dir cloud test"
+    "test:cloud": "pnpm --dir cloud test",
+    "postinstall": "node scripts/copy-ort-wasm.mjs"
   },
   "dependencies": {
     "@fal-ai/client": "1.10.1",
@@ -22,6 +23,7 @@
     "mediabunny": "^1.61.5",
     "next": "16.4.1",
     "nuqs": "^2.10.2",
+    "onnxruntime-web": "1.31.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sonner": "^2.0.8",

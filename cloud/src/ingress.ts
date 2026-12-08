@@ -6,6 +6,8 @@ export const ACCOUNT_BODY_LIMITS = {
   connections: 8_192,
   imports: 32_768,
   characters: 32_768,
+  // A browser's match scores: up to ten characters at about 190 bytes each.
+  matches: 4_096,
   other: 2_048,
 } as const;
 
@@ -35,6 +37,7 @@ function accountBodyLimit(path: string): number {
   if (/^\/api\/account\/connections(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.connections;
   if (/^\/api\/account\/imports(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.imports;
   if (/^\/api\/account\/characters(?:\/|$)/.test(path)) return ACCOUNT_BODY_LIMITS.characters;
+  if (/^\/api\/account\/assets\/[a-zA-Z0-9-]+\/match$/.test(path)) return ACCOUNT_BODY_LIMITS.matches;
   return ACCOUNT_BODY_LIMITS.other;
 }
 

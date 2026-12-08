@@ -302,3 +302,48 @@ export async function sampleVideoStills(blob: Blob): Promise<Array<{ blob: Blob;
     URL.revokeObjectURL(objectUrl);
   }
 }
+
+/**
+ * Decoded frames of a local clip at the instants `timesFor` chooses, one at a
+ * time, for the face-match score. Pixels, not encoded stills: the scorer reads
+ * them directly and nothing is uploaded. The clip is played from an object URL
+ * like every other read here, so the canvas is never tainted.
+ *
+ * A generator, so a ten-frame clip never holds ten frames in memory, and
+ * leaving the loop early still releases the video and the object URL.
+ */
+export async function* sampleVideoFrames(
+  blob: Blob,
+  timesFor: (durationSeconds: number) => number[],
+  maxEdge = Number.POSITIVE_INFINITY
+): AsyncGenerator<{ atSeconds: number; image: ImageData }> {
+  if (blob.size === 0 || blob.size > MAX_REMOTE_VIDEO_BYTES) {
+    throw new Error(FRAME_EXTRACTION_ERROR);
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const video = await loadVideo(objectUrl);
+    try {
+      if (!Number.isFinite(video.duration)) await seekTo(video, UNBOUNDED_SEEK_SECONDS);
+      const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+      const width = Math.max(1, Math.round(video.videoWidth * scale));
+      const height = Math.max(1, Math.round(video.videoHeight * scale));
+      if (!video.videoWidth || !video.videoHeight) throw new Error(FRAME_EXTRACTION_ERROR);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error(FRAME_EXTRACTION_ERROR);
+      for (const time of timesFor(video.duration)) {
+        await seekTo(video, time);
+        context.drawImage(video, 0, 0, width, height);
+        yield { atSeconds: time, image: context.getImageData(0, 0, width, height) };
+      }
+    } finally {
+      releaseVideo(video);
+    }
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
