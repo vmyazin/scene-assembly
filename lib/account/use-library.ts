@@ -5,6 +5,7 @@ import { accountRequest } from './client';
 import { useAccountStore } from '@/store/useAccountStore';
 import { isActiveJob } from './job-status';
 import type { CloudAsset, CloudAssetCounts, CloudJobView, CloudProvider } from './contracts';
+import { refreshCloudVotes } from '@/store/useModelVotesStore';
 import type { Rating, RatingFilter } from '@/lib/results/rating';
 
 /** Values that narrow the asset query itself. Job-state filters live in the
@@ -28,7 +29,10 @@ export interface AssetFilters { rating?:RatingFilter; model?:ModelFilter|null }
 
 /** Rates (or, with `null`, unrates) one saved asset. */
 export async function rateAccountAsset(id:string,rating:Rating|null,ownerId:string) {
-  return (await accountRequest<{asset:CloudAsset}>(`assets/${id}/rating`,{method:'POST',headers:{'Content-Type':'application/json','X-Account-Id':ownerId},body:JSON.stringify({rating})})).asset;
+  const asset=(await accountRequest<{asset:CloudAsset}>(`assets/${id}/rating`,{method:'POST',headers:{'Content-Type':'application/json','X-Account-Id':ownerId},body:JSON.stringify({rating})})).asset;
+  // The model pickers order by these marks; re-read the one aggregate so they follow.
+  void refreshCloudVotes(ownerId);
+  return asset;
 }
 
 /** Mount under an owner key. Each page is authoritative; no remote data enters IndexedDB. */

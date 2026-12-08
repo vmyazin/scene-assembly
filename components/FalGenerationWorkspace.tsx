@@ -40,6 +40,7 @@ import { useDraftStore } from '@/store/useDraftStore';
 import { usePromptLibraryStore } from '@/store/usePromptLibraryStore';
 import { candidatesFromValues, useAutoAspect } from '@/lib/draft/aspect-match';
 import ModelListbox from '@/components/ModelListbox';
+import { useVoteSortedModels } from '@/lib/models/use-model-votes';
 import { FAL_VIDEO_COLUMNS, falVideoSpecs } from '@/lib/models/listbox-specs';
 import FalRunCost from '@/components/FalRunCost';
 import { falRunPromotion } from '@/lib/fal/run-cost';
@@ -315,7 +316,9 @@ function FalGenerationWorkspaceSession({
         ? 'Choose the last frame — an image, or a video to use its last frame'
         : 'Both frames chosen';
   const normalizedSearch = modelSearch.trim().toLowerCase();
-  const matchingModels = models.filter((model) =>
+  // Best-voted first; the search below filters this order.
+  const votedModels = useVoteSortedModels('fal', models);
+  const matchingModels = votedModels.filter((model) =>
     `${model.label} ${model.provider} ${model.description}`.toLowerCase().includes(normalizedSearch)
   );
   const videoJobs = jobs.filter((job) => job.mediaType === 'video');

@@ -44,6 +44,7 @@ import { hideRetiredModels } from '@/lib/models/retired';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
 import ModelListbox from '@/components/ModelListbox';
+import { useVoteSortedModels } from '@/lib/models/use-model-votes';
 import { GEMINI_IMAGE_COLUMNS, PROVIDER_IMAGE_COLUMNS, falImageSpecs, geminiImageSpecs, providerImageSpecs, railTags } from '@/lib/models/listbox-specs';
 import type { ProviderId } from '@/lib/providers/types';
 import { useDraftStore } from '@/store/useDraftStore';
@@ -316,6 +317,12 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
       resolveGeminiImageModel(undefined),
     [geminiModels, geminiImageModel]
   );
+  // Each rack lists its models best-voted first (`lib/models/vote-order.ts`);
+  // hooks stay unconditional, so an inactive engine just sorts an empty list.
+  const votedGeminiModels = useVoteSortedModels('gemini', geminiModels);
+  const votedFalImageModels = useVoteSortedModels('fal', FAL_IMAGE_MODELS);
+  const activeProviderCatalog = useMemo(() => (activeProvider ? modelsFor(activeProvider, 'image') : []), [activeProvider]);
+  const votedProviderModels = useVoteSortedModels(activeProvider ?? 'none', activeProviderCatalog);
   const isGemini = activeEngineId === 'gemini';
   /**
    * Which fal image model this press would run. Nano Banana 2.1 is the default;
@@ -1139,7 +1146,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
                   accent="image"
                   layout="rail"
                   columns={GEMINI_IMAGE_COLUMNS}
-                  rows={hideRetiredModels(geminiModels, activeGeminiModel.id).map((model) => {
+                  rows={hideRetiredModels(votedGeminiModels, activeGeminiModel.id).map((model) => {
                     const cells = geminiImageSpecs(model);
                     return {
                       id: model.id,
@@ -1167,7 +1174,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
                   accent="image"
                   layout="rail"
                   columns={PROVIDER_IMAGE_COLUMNS}
-                  rows={hideRetiredModels(FAL_IMAGE_MODELS, activeFalImageModel.id).map((model) => {
+                  rows={hideRetiredModels(votedFalImageModels, activeFalImageModel.id).map((model) => {
                     const cells = falImageSpecs(model);
                     return {
                       id: model.id,
@@ -1195,7 +1202,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
                   accent="image"
                   layout="rail"
                   columns={PROVIDER_IMAGE_COLUMNS}
-                  rows={hideRetiredModels(modelsFor(activeProvider, 'image'), activeProviderModel ?? undefined).map((model) => {
+                  rows={hideRetiredModels(votedProviderModels, activeProviderModel ?? undefined).map((model) => {
                     const cells = providerImageSpecs(withModelSale(model));
                     return {
                       id: model.id,

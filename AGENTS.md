@@ -164,6 +164,11 @@
   record through `ResultRating`: pass a `RatingTarget` (`browserJobTarget(provider, jobId)` for
   jobs `recordFinishedJob` files, the captured record id for images and Gemini clips, the asset
   id for cloud runs) to `ResultStack` items or `FinishedVideoActions`.
+  Model pickers list each provider's models best-voted first: every `ModelListbox` usage
+  takes its models through `useVoteSortedModels(provider, models)`
+  (`lib/models/use-model-votes.ts`, pure core in `lib/models/vote-order.ts`); read
+  `docs/claude/specs/2026-12-08-model-vote-order.md` before changing the score, the
+  tie rule or retired-model placement, because a hand-sorted picker drifts from the others.
 
 - **Placing a clip on the timeline from outside it** (a result card, a library grid) →
   `placeClipOnTimeline` in `lib/timeline/place-clip.ts`, never `addClip` plus a bare toast.

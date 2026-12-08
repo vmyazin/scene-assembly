@@ -14,7 +14,7 @@ import type { CloudJobState, CloudJobView, CloudProvider } from '../../lib/accou
 
 export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
   const path=new URL(request.url).pathname;
-  if(!/^\/api\/account\/(jobs|assets|storage|relaxed-consent)(\/|$)/.test(path))return null;
+  if(!/^\/api\/account\/(jobs|assets|storage|relaxed-consent|model-votes)(\/|$)/.test(path))return null;
   const account=await currentAccount(request,env);
   if(!account)return json({error:'Sign in to access your cloud workspace.'},401);
   try{
@@ -75,6 +75,7 @@ export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
       if(request.method==='POST'&&jobMatch[2]==='/resume')return json({job:jobView(await resumeJob(env,job,account.id))},202);
     }
     if(path==='/api/account/assets'&&request.method==='GET'){const params=new URL(request.url).searchParams;return json({accountId:account.id,...await listAssets(env,account.id,{kind:params.get('kind'),cursor:params.get('cursor'),temporaryOnly:params.get('temporary')==='1',rating:params.get('rating'),provider:params.get('provider'),modelId:params.get('model')})});}
+    if(path==='/api/account/model-votes'&&request.method==='GET')return json({accountId:account.id,votes:await modelVotes(env,account.id)});
     const assetMatch=path.match(/^\/api\/account\/assets\/([a-zA-Z0-9-]+)(\/(?:content|access|rating))?$/);
     if(assetMatch){
       const asset=await getAsset(env,assetMatch[1],account.id);if(!asset)return json({error:'Asset not found.'},404);
@@ -140,6 +141,19 @@ export async function listJobs(env:Env,owner:string,options:{states:CloudJobStat
   return rows.results.map(jobView);
 }
 
+/**
+ * The owner's marks per model in one GROUP BY, for the pickers' ordering. Same
+ * visibility as the library (not deleted, not an expired overflow copy) and
+ * owner-scoped in SQL. Only rated rows are read, so unrated assets cost nothing.
+ */
+export async function modelVotes(env:Env,owner:string,now=Date.now()){
+  const rows=await env.DB.prepare(`SELECT json_extract(a.metadata_json,'$.provider') AS provider, json_extract(a.metadata_json,'$.modelId') AS modelId,
+      SUM(a.rating='down') AS down, SUM(a.rating='good') AS good, SUM(a.rating='great') AS great
+    FROM account_assets a LEFT JOIN account_asset_retention r ON r.asset_id=a.id
+    WHERE a.user_id=? AND a.deleted=0 AND a.rating IS NOT NULL AND (r.expires_at IS NULL OR r.expires_at>?)
+    GROUP BY provider, modelId`).bind(owner,now).all<{provider:string|null;modelId:string|null;down:number;good:number;great:number}>();
+  return rows.results.filter(row=>row.provider&&row.modelId).map(row=>({provider:row.provider as string,modelId:row.modelId as string,down:row.down,good:row.good,great:row.great}));
+}
 export async function listAssets(env:Env,owner:string,options:{kind:string|null;cursor:string|null;temporaryOnly:boolean;rating?:string|null;provider?:string|null;modelId?:string|null},now=Date.now()){
   if(options.kind!==null&&options.kind!=='image'&&options.kind!=='video')throw new AccountError('Unsupported media filter.',400,'invalid_request');
   const rating=options.rating??'all';
