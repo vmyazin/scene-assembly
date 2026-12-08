@@ -5,7 +5,6 @@ import type { CloudJobRequest } from '@/lib/account/contracts';
 import { describeModels } from '@/lib/account/model-schema';
 import { providerImageSpecs, providerVideoSpecs } from '@/lib/models/listbox-specs';
 import {
-  ATLAS_KLING_40_FLASH_QUOTED_USD,
   findModel,
   KLING_IMAGE_40_QUOTED_USD,
   modelsFor,
@@ -134,22 +133,17 @@ describe('list prices stored in the catalog', () => {
     expect(modelPromotionAt(RUNWARE_FLASH, HEYGEN_VIDEO_PROMOTION.startsAt)).toBeUndefined();
   });
 
-  it('stores Atlas Kling 4.0 Flash at its $0.094 standard price with no promotion, because the discount has no end date', () => {
+  it('stores Atlas Kling 4.0 Flash at the calculator price of $0.0857 for every variant with no promotion, because the discount has no end date', () => {
     for (const id of ATLAS_KLING_FLASH) {
       const model = findModel('atlas', id)!;
-      expect(model.rate).toEqual({ per: 'second', usd: 0.094 });
-      expect(model.price).toBe('$0.094 / s');
+      expect(model.rate).toEqual({ per: 'second', usd: 0.0857 });
+      expect(model.price).toBe('$0.0857 / s');
       expect(modelPromotionAt(id, Date.parse('2026-11-20T00:00:00Z'))).toBeUndefined();
       expect(withModelSale(model, Date.parse('2026-11-20T00:00:00Z'))).toBe(model);
-      // 10 s at $0.094, and 20 s: the estimate scales by the second.
-      expect(resolveCatalogRate(model, 10, 1, { size: '720p' }).costUsd).toBeCloseTo(0.94, 8);
-      expect(resolveCatalogRate(model, 20, 1, { size: '720p' }).costUsd).toBeCloseTo(1.88, 8);
+      // 10 s at $0.0857, and 20 s: the estimate scales by the second.
+      expect(resolveCatalogRate(model, 10, 1, { size: '720p' }).costUsd).toBeCloseTo(0.857, 8);
+      expect(resolveCatalogRate(model, 20, 1, { size: '720p' }).costUsd).toBeCloseTo(1.714, 8);
     }
-    // What Atlas's calculator bills today (70% of its $0.12246 origin) is kept
-    // for reference. The stored rate sits above it, so a run never costs more
-    // than the estimate.
-    expect(ATLAS_KLING_40_FLASH_QUOTED_USD).toBeCloseTo(0.12246 * 0.7, 8);
-    expect(ATLAS_KLING_40_FLASH_QUOTED_USD).toBeLessThan(0.094);
     expect(MODEL_PROMOTIONS.some((promotion) => promotion.modelIds.some((id) => id.includes('kling')))).toBe(false);
   });
 

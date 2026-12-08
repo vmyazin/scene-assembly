@@ -15,7 +15,7 @@
 export interface RetirementNotice {
   /** Vendor's removal instant, epoch milliseconds. */
   at: number;
-  /** Short date as the vendor's notice prints it ("Mar 1"). */
+  /** Short date of the removal instant (UTC) ("Feb 28"). */
   label: string;
   /** Id of the suggested successor, if the vendor names one. */
   replacedBy?: string;
@@ -37,7 +37,7 @@ export function hideRetiredModels<T extends Retirable>(
 }
 
 /**
- * The picker's pointer for a model that is leaving: "Retiring Mar 1", with a
+ * The picker's pointer for a model that is leaving: "Retiring Feb 28", with a
  * tooltip naming the removal and the replacement. Null for a model that is not
  * on a dated retirement, or whose date has passed (it then shows as retired).
  */

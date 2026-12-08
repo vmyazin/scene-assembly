@@ -604,10 +604,10 @@ const RUNWARE_MODELS: ProviderModel[] = [
     // Runware's changelog entry of 2026-12-02 ("HappyHorse-1.0, Wan2.5, Wan2.6
     // and Wan2.7 deprecated", https://runware.ai/docs/changelog/models) lists
     // this model: "Removal on February 28, 2027 at 16:00 UTC", migrate to Wan 3.0
-    // (`alibaba:wan@3.0`). That is Mon Mar 1, 2027 00:00 UTC+8, so the badge
-    // says Mar 1 while the instant is stored as the vendor gives it. It stays
+    // (`alibaba:wan@3.0`). The badge says Feb 28, the UTC date of that instant
+    // (Mar 1 00:00 UTC+8 is 13:00 on Feb 28 in São Paulo). It stays
     // runnable until then; `hideRetiredModels` drops it from the list after.
-    retirement: { at: Date.parse('2027-02-28T16:00:00Z'), label: 'Mar 1', replacedBy: 'alibaba:wan@3.0' },
+    retirement: { at: Date.parse('2027-02-28T16:00:00Z'), label: 'Feb 28', replacedBy: 'alibaba:wan@3.0' },
     maxInputImages: 1,
     // Documented as a 2–15s range; these are the useful stops inside it.
     durations: [4, 5, 6, 8, 10, 15],
@@ -619,7 +619,7 @@ const RUNWARE_MODELS: ProviderModel[] = [
       { label: '1080p · 9:16', width: 1080, height: 1920 },
       { label: '1080p · 1:1', width: 1440, height: 1440 },
     ],
-    note: 'Image-to-video only. Cheapest video option here. Runware removes it on Mar 1, 2027; Wan 3.0 is the replacement.',
+    note: 'Image-to-video only. Cheapest video option here. Runware removes it on Feb 28, 2027 (16:00 UTC); Wan 3.0 is the replacement.',
   },
   {
     // Read 2026-10-01 from https://runware.ai/docs/models/google-veo-3-1-lite.
@@ -1869,40 +1869,35 @@ function seedance25Flash(): ProviderModel[] {
  * 720p only, 3–20 seconds, default 10. Image mode is one first frame with no
  * `aspect_ratio`; reference mode takes 10 images cited as `@image_1`.
  *
- * **Rate: $0.094 / s, Atlas's published standard price** (changed 2026-12-07
- * on the owner's request from $0.12246). Re-read that day, the figures are:
- * - Home page card: "all four model variants at a standard price of $0.094
- *   per second". The owner's figure, and the rate stored here.
- * - llms.txt: $0.0857/s (text- and image-to-video), $0.0659/s (reference).
+ * **Rate: $0.0857 / s for every variant, Atlas's calculator** (2026-12-07,
+ * on the owner's request; the calculator wins over the home page). Re-read that
+ * day:
  * - The calculator (`POST /api/v1/model/calculate`, `{model, duration,
  *   resolution}`): 5 s is $0.42861 on an origin of $0.6123, so $0.085722/s on
- *   $0.12246/s with `discount: "70"`. That is the charge today.
- * The calculator is the better evidence of what Atlas bills, and it still
- * shows an origin of $0.12246 with no end date on the discount. $0.094 sits
- * between the two: 10% over the $0.0857 charge, 23% under the old origin. A
- * run therefore costs a little less than the estimate, never more. If the
- * owner prefers the calculator's figure, `ATLAS_KLING_40_FLASH_QUOTED_USD` is
- * what it bills. An undated discount is not a window (the P-Video-Edit
- * lesson), so `model-promotions.ts` has none.
+ *   $0.12246/s with `discount: "70"`, for text, image and reference alike.
+ *   That is the charge, and the rate stored here, rounded to $0.0857.
+ * - llms.txt: $0.0857/s (text- and image-to-video), $0.0659/s (reference); the
+ *   reference figure is not what the calculator bills, so it is not used.
+ * - Home page card: "standard price of $0.094 per second". Not the rate.
+ * The discount has no end date, so it is not a window (the P-Video-Edit
+ * lesson) and `model-promotions.ts` has none.
  *
  * Not offered: `video-edit` (input seconds are billed and the formula is
  * unpublished, as on Kling 4.0 Edit), reference videos (billed as input),
  * subjects and voices.
  */
-export const ATLAS_KLING_40_FLASH_QUOTED_USD = 0.085722;
-
 function kling40Flash(): ProviderModel[] {
   const shared = {
     kind: 'video' as const,
     label: 'Kling 4.0 Flash',
-    price: '$0.094 / s',
-    rate: { per: 'second' as const, usd: 0.094 },
+    price: '$0.0857 / s',
+    rate: { per: 'second' as const, usd: 0.0857 },
     duration: { type: 'range' as const, min: 3, max: 20, default: 10 },
     sizes: [{ label: '720p', preset: '720p' }],
     // 26,000 English / 11,000 non-English characters, as on Kling 4.0.
     maxPromptLength: 11_000,
   };
-  const pricing = 'Atlas’s standard price is $0.094 / s. Its calculator currently bills $0.0857 / s (30% off, no end date), so a run costs slightly less than this estimate.';
+  const pricing = 'Priced at $0.0857 / s, what Atlas’s calculator bills.';
   return [
     {
       ...shared,

@@ -1,7 +1,7 @@
 # December 2026 model updates (2026-12-07)
 
 FLUX 3.1 Image on Runware, MAI-Image-2.7 on fal, a new Atlas Kling 4.0 Flash
-rate, and a dated "Retiring Mar 1" badge on Runware Wan 2.6 Flash. Every figure
+rate, and a dated "Retiring Feb 28" badge on Runware Wan 2.6 Flash. Every figure
 was re-read from the vendor's public pages on 2026-12-07. No paid call was made.
 
 ## FLUX 3.1 Image (Runware `bfl:flux@3.1-image`)
@@ -62,16 +62,16 @@ queue OpenAPI). Internal id `mai-image-2.7`, listed after Nano Banana 2.1.
   The page also reports `status: unlisted` in its metadata.
 - Atlas still lists only MAI-Image-2.6 ($0.0792 / $0.0891); it is untouched.
 
-## Atlas Kling 4.0 Flash: $0.094 / s
+## Atlas Kling 4.0 Flash: $0.0857 / s
 
-Changed from $0.12246 on the owner's request. Evidence on 2026-12-07: the
-Atlas home page says "standard price of $0.094 per second"; the calculator
-(`POST /api/v1/model/calculate`, `{model, duration, resolution}`) still returns
-origin $0.12246 and $0.085722 billed for text, image and reference; llms.txt says
-$0.0857 (text, image) and $0.0659 (reference). $0.094 is the page price, 10%
-over what the calculator bills, so a run never costs more than the estimate.
-This departs from "the calculator is the list price" deliberately; reverting is
-one number per entry. No audio or resolution variant exists (720p only).
+$0.0857 per second for every variant (text, image, reference), matching Atlas's
+calculator. The calculator wins over the home page, as for every Atlas model.
+Evidence on 2026-12-07: the calculator (`POST /api/v1/model/calculate`,
+`{model, duration, resolution}`) returns origin $0.12246 and $0.085722 billed for
+text, image and reference alike; llms.txt says $0.0857 (text, image) and $0.0659
+(reference); the home page's "standard price of $0.094 per second" is not the
+rate. The discount has no end date, so there is no promotion window. No audio or
+resolution variant exists (720p only).
 
 ## Retiring badge (Runware Wan 2.6 Flash)
 
@@ -80,8 +80,9 @@ February 28, 2027 at 16:00 UTC", migrate to Wan 3.0 (`alibaba:wan@3.0`). That is
 Mon Mar 1 2027 00:00 UTC+8 and **13:00 in São Paulo on Sun Feb 28** (UTC−3).
 
 `ProviderModel.retirement = { at, label, replacedBy }` is generic. `at` is the
-instant as the vendor states it; `label` is the date in the vendor's calendar
-("Mar 1"). `retirementBadge` (`lib/models/retired.ts`) yields "Retiring Mar 1"
+instant as the vendor states it; `label` is a stored string, the UTC date of
+`at` ("Feb 28"; the vendor's UTC+8 calendar says Mar 1). `retirementBadge`
+(`lib/models/retired.ts`) yields "Retiring Feb 28"
 with a tooltip naming the successor, and the row also speaks it. From `at`,
 `hideRetiredModels` treats the model like `deprecated` (listed only while
 selected), and `useSaleClock` redraws at that instant. `list_models` carries

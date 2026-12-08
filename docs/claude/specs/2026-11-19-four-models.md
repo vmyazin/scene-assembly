@@ -83,7 +83,7 @@ P-Video-Edit lesson applied to Atlas.
 | Runware HeyGen Video 1.0 | $0.02 / $0.036 / $0.10 / $0.10 per second; references $0.07 / $0.10 / $0.18 / $0.18 + $0.04 per image after two | Half of each | 2026-11-19 00:00 UTC to **2026-11-30 23:00 UTC** (changed 2026-11-23, see the follow-up at the top). |
 | Atlas Seedance 2.5 Flash | $0.113 at 480p, $0.2445 at 720p | $0.0734 and $0.1589 | 2026-11-19 00:00 UTC to 2026-11-30 15:59:00 UTC, the countdown instant Atlas publishes. |
 | Runware Seedance 2.5 Flash | $0.0678 at 480p, $0.152 at 720p; edit $0.0833 and $0.187 | None published | — |
-| Atlas Kling 4.0 Flash | $0.12246 per second | None applied. Atlas quotes 30% off with no end date. | — |
+| Atlas Kling 4.0 Flash | $0.12246 per second (superseded 2026-12-07: $0.0857, see `2026-12-07-december-model-updates.md`) | None applied. Atlas quotes 30% off with no end date. | — |
 | Atlas Kling Image 4.0 | $0.063 at 2K, $0.094 at 4K, $0.003 per reference | None applied. Atlas quotes 10% off with no end date. | — |
 
 `startsAt` is the day the offer was read, not the day it began, so a late read
