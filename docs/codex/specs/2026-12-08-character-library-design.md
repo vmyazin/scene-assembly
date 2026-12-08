@@ -4,7 +4,7 @@
 
 **Date:** 2026-12-08
 
-Simon's product requirements for this feature are approved. This document is the design that answers them and still needs his review. It changes no code. Paths marked **(new)** do not exist yet; every other path is in the repository at `fc1c4b5`.
+Simon's product requirements for this feature are approved. This document is the design that answers them and still needs his review. On 2026-12-08 Simon answered six of its eight open questions; those answers are recorded as decisions in [Open questions for Simon](#open-questions-for-simon) and applied to the sections they touch. Two questions are still open. It changes no code. Paths marked **(new)** do not exist yet; every other path is in the repository at `fc1c4b5`.
 
 ## Context
 
@@ -30,7 +30,7 @@ The position of this spec is that consistency is something we measure. Each char
 - Training or fine-tuning (LoRA or similar) on a person's face. Characters are reference images plus text.
 - Face swap, or replacing a face in an existing clip. `docs/cursor/specs/2026-10-12-describe-source.md` already rules this out for the helper this design reuses.
 - Recognising who a real person is. The score compares a result to one master image the user supplied. It never searches across characters or accounts.
-- Sharing characters between users (see Open questions).
+- Sharing characters between users. Decided 2026-12-08: no sharing for now. The data model and access checks carry groundwork so sharing can be added later, but no sharing feature or UI ships (see [Sharing groundwork](#sharing-groundwork-ships-with-no-sharing-ui)).
 - Timeline or project-level casting. A character belongs to a prompt, not to a timeline track.
 - New provider Models. Phase 2 names two integrations that need catalog work; each must be read from vendor documentation first, as `lib/providers/catalog.ts` requires.
 
@@ -94,7 +94,8 @@ Notes that matter for characters:
 - **Looks.** Each look has a label, an outfit description and optionally one image. A look never changes the face description.
 - **Voice sample** (Phase 3). One clip of 10 to 30 seconds.
 - **Provider cache.** Ids of copies already uploaded to a provider (a Runware media UUID, later a Kling element id if those prove reusable). The id belongs to one provider account, so the cache is scoped to the Connection.
-- **Real-person consent.** A timestamp, set when the user confirms they may use this likeness.
+- **Real-person consent.** A timestamp, set when the user ticks the real-person consent checkbox to confirm they may use this likeness. Decided 2026-12-08: the checkbox is part of the wizard.
+- **Voice consent** (Phase 3). A separate timestamp, set when the user ticks the voice consent checkbox for the voice sample. Decided 2026-12-08: voice gets its own checkbox.
 
 ### Data shape
 
@@ -128,6 +129,7 @@ interface ProviderMediaRef {
 
 interface Character {
   id: string;             // stable UUID; also the import id when a guest character is copied to an account
+  ownerId?: string;       // account owner (user_id); absent for a guest character held in this browser
   handle: string; name: string;
   origin: 'photos' | 'one-image' | 'text';
   description: string; descriptionLockedAt: number | null;
@@ -136,6 +138,9 @@ interface Character {
   looks: CharacterLook[];
   voice?: { mimeType: string; seconds: number; bytes: number };   // Phase 3
   realPersonConsentAt: number | null;
+  voiceConsentAt: number | null;   // Phase 3; its own checkbox, separate from the face consent
+  /** Always 'private' for now. Groundwork for sharing later; no sharing UI ships. */
+  visibility: 'private';
   /** Which embedding model produced the stored match values. */
   scorer: string | null;
   providerMedia: ProviderMediaRef[];
@@ -175,7 +180,7 @@ Views are re-encoded through `prepareReferences` in `lib/draft/ingest.ts`, the i
 
 Characters get their own tables in a new migration (`cloud/migrations/0016_characters.sql`, new), mirrored in `cloud/src/schema.ts` the way `AGENT_SCHEMA` mirrors `0013_agents.sql`:
 
-- `account_characters`: owner, handle, name, origin, description, lock timestamps, master view id, consent timestamp, `client_id` (the browser character id, unique per owner, for idempotent import), `revision`, `deleted`.
+- `account_characters`: owner (`user_id`, as on every account table), `visibility` (always `'private'` for now, see Sharing groundwork), handle, name, origin, description, lock timestamps, master view id, real-person consent timestamp, voice consent timestamp, `client_id` (the browser character id, unique per owner, for idempotent import), `revision`, `deleted`.
 - `account_character_views`: character, slot, R2 object key, type, bytes, dimensions, origin, match, `deleted`.
 - `account_character_looks`.
 - `account_character_media`: view, connection id and revision, provider, kind, remote id.
@@ -200,6 +205,15 @@ The conflicts that remain, and their rules:
 - **Handle already used in the account.** Keep both. The incoming one gets a suffix (`mara_2`) and the user is told. Never overwrite, and never merge the views of two characters, because merging would bypass the master lock.
 - **The browser copy changed after it was added.** Offer "Replace the account copy", "Keep both" or "Cancel". Replacement is refused if the master differs; that is a different character.
 - **Two devices edit the account copy.** The server is the authority. Writes carry `revision`; a stale write is refused and the editor reloads. The master and a locked description cannot change, so only the name, looks and angle slots can collide.
+
+### Sharing groundwork (ships with no sharing UI)
+
+Decided 2026-12-08: characters are not shared for now. Simon asked that the infrastructure be set up so sharing can be added later. The groundwork below is data and access-check plumbing only. It ships with no sharing UI, no share links and no grants, and nothing a user can see changes.
+
+- **Owner.** Every account character has an owner, the `user_id` column on `account_characters`. A guest's browser character has no owner row; it belongs to the browser that holds it, and becomes an account character only through the explicit "Add to account".
+- **Visibility.** `account_characters` gains `visibility TEXT NOT NULL DEFAULT 'private'`. Every row is `'private'`, and no route or tool writes anything else. Later values (for example `'link'` or `'shared'`) are added by a later migration when sharing is designed.
+- **One access check.** Every read and write of a character, from the `/api/account` routes and from the MCP tools, goes through one function in `cloud/src/characters.ts` (new), `canAccessCharacter(actor, character, action)`. Today it allows access only when the actor is the owner and `visibility` is `'private'`. A later share table or wider visibility plugs into this one function instead of being added to each route and tool.
+- **What is not groundwork.** Sharing a likeness needs its own consent and abuse design, as the original question 4 noted. That design is not started here.
 
 ### Provider cache
 
@@ -250,7 +264,7 @@ Angles step, same frame:
 
 The meter reads **Good** with a master that passes its checks, **Great** at three views, **Best** at five. The footer always states where the character is stored: "Stored in this browser only" for a guest, "Saved to your account" when signed in.
 
-**1. Start.** Name the character, then choose a starting point: photos you have, one image, or a text description. Text generates a master portrait with an image Model; the price is shown first and the user approves the portrait or redoes it. Starting from photos or one image shows the real-person consent checkbox.
+**1. Start.** Name the character, then choose a starting point: photos you have, one image, or a text description. Text generates a master portrait with an image Model; the price is shown first and the user approves the portrait or redoes it. Starting from photos or one image shows the real-person consent checkbox. Decided 2026-12-08: this checkbox is part of the wizard.
 
 **2. Master photo.** Checks run live in the browser as soon as an image is dropped. Each has a fix hint:
 
@@ -272,7 +286,7 @@ An empty slot offers **Fill with AI**. It runs a multi-reference image Model on 
 
 This step sends the master image to a vision model through `app/api/describe-source/route.ts`. That is the one place in the wizard where the face leaves the browser before a generation, so the step says so and offers "Write it myself" beside it.
 
-**5. Voice.** Optional clip of 10 to 30 seconds, or skip. Ships in Phase 3; until then the step is absent.
+**5. Voice.** Optional clip of 10 to 30 seconds, or skip. Ships in Phase 3; until then the step is absent. Adding a clip shows its own voice consent checkbox, separate from the real-person checkbox in step 1 (decided 2026-12-08).
 
 **6. Test shot.** A short, cheap clip on the recommended Model for the Connections the user has, with the price on the button. When it finishes, the result sits beside the master image with its match score. From there: **Save character**, or, if the score is low, a pointer to the weakest slot ("The profile view matches least. Replace it?"). The test shot can be skipped; the character saves without a baseline score.
 
@@ -282,11 +296,13 @@ Every paid step (portrait, AI fill, test shot) shows its price before the click,
 
 ### (a) The master is locked
 
-The master image never changes. A new view joins the character only if its match to the master clears the **admission threshold**. Comparison is always against the master, never against a view that was itself added later. That is what prevents drift creep: without it, each accepted image could be slightly further from the original than the last, and the character would walk away from itself.
+The master image never changes. A new view joins the character only if its match to the master clears the **admission threshold** (0.45 raw cosine, a placeholder kept for now, decided 2026-12-08; see (b)). Comparison is always against the master, never against a view that was itself added later. That is what prevents drift creep: without it, each accepted image could be slightly further from the original than the last, and the character would walk away from itself.
 
 ### (b) Automatic scoring
 
 A face-embedding model in the browser compares each result to the master. Results show the score, and a score under the **drift threshold** is flagged.
+
+**Starting thresholds (decided 2026-12-08: keep the placeholders for now).** In raw cosine similarity for SFace: drift is flagged below 0.36, OpenCV's published same-person threshold on LFW (0.363), and a view is admitted at 0.45, deliberately stricter. The manual comparison in the test plan replaces them: collect same-character and different-character scores on generated results, then set admission where different-person acceptance is about 1% and drift where correct shots are rarely flagged. Because only the raw cosine and the scorer id are stored, changing the thresholds does not need rescoring.
 
 - **Images:** detect faces, embed each, and give each character in the cast its best-matching face.
 - **Video:** sample a few frames, not every frame. Five frames for a clip up to 15 seconds (first, quarter, half, three-quarter, last), one per three seconds beyond that, at most ten. The clip's score is the median over frames where the face was found; the lowest frame and its time are kept so the UI can point at where drift happened. Frames are read the way `sampleVideoStills` in `lib/video-frame.ts` reads them, from a Blob through an object URL, so the canvas is never tainted.
@@ -317,7 +333,7 @@ All four keep images in the browser, so privacy does not separate them. Licensin
 
 **Recommendation: ONNX Runtime Web with OpenCV Zoo's YuNet (detection, five landmarks) and SFace (embedding), quantised.** It is the only candidate that has an identity model, permissive licences on both code and weights, and active upstreams. One runtime serves both models, and the same two files can run unchanged on a server for MCP jobs, which keeps browser and server scores comparable. SFace's published accuracy is lower than a large ArcFace network, and this design needs "same person or not" on a handful of frames, not recognition among millions. If calibration shows it is not good enough on generated faces, the fallback is a paid InsightFace licence behind the same scorer interface, not a different architecture.
 
-One caveat goes to Simon rather than being settled here: the SFace README does not name its training data. The licence on the files is Apache 2.0, but the provenance of the data deserves a look before launch.
+The SFace README does not name its training data. Simon accepted this on 2026-12-08 as fine, so SFace stays the recommendation and no licensed alternative is priced.
 
 Adding `onnxruntime-web` is a new dependency and follows `docs/codex/dependency-updates.md`.
 
@@ -436,6 +452,8 @@ An unknown `characterId` or one from another account is `not_found`. No new refu
 
 ### Can agents create or change characters?
 
+Decided 2026-12-08: agents do not create characters for now. Agents can list, read and reference characters only, and the Phase 2 **Allow changing characters** switch stays as written below.
+
 Reasoning from the consent model:
 
 - Reading and referencing fits what is already approved. The guide tells the person "An agent sees the whole account's work". Characters join that sentence, and the consent page names them.
@@ -443,7 +461,7 @@ Reasoning from the consent model:
 - Adding angles weakens the master lock if the admission check is skipped, and costs money if the angle is generated.
 - Deleting is destructive. `allowDelete` was approved as "deleting files from your library". It should not silently widen to cover the cast.
 
-**Recommendation:**
+**Plan (decided 2026-12-08):**
 
 - **Phase 1:** agents may list, read and reference characters. No new switch. Creating, editing and deleting are browser-only.
 - **Phase 2:** one new consent switch, off by default: **Allow changing characters** (`allowCharacterEdits`, a column on `account_agents` and a field in `AgentSettings` and `parseAgentSettings`). It reveals two tools through `available`: `add_character_view`, which proposes one of the account's own results as an angle and is refused unless it passes the admission threshold, and `fill_character_angle`, which is `kind: 'submit'`, is charged through `reserveCharge` in `cloud/src/mcp/budget.ts`, and obeys `allowUnknownCost` like any job.
@@ -465,25 +483,26 @@ An MCP job is produced in the cloud and no browser is present, so the in-browser
 
 On reusing the YouTube importer (`cloud/containers/youtube/`, driven by `cloud/src/youtube/importer.ts`): it has ffmpeg, but `cloud/wrangler.jsonc` sizes it at `standard-4` with `max_instances: 3` as the global cap for imports, and its image is rebuilt whenever yt-dlp breaks. Scoring load should not compete with imports or ride that rebuild cycle. The scorer copies its Dockerfile pattern instead.
 
-**Recommendation: A as the end state, B first.**
+**Decision (2026-12-08): server-side scoring of agent jobs is approved.** So A, the dedicated scorer container, ships in **Phase 1**, together with the MCP character tools. The earlier plan of B first and A in Phase 2 would have left agents on `pending` in the phase that introduces them, which no longer fits an approved server-side scorer. Promoting A into Phase 1 also keeps one phase for all of the MCP groundwork that needs a container and a consent-page statement. The scorer stays a separate container from the YouTube importer, as above.
 
-- **Phase 1 ships B.** It is needed anyway as the fallback when a container is busy or fails, it adds nothing to the server, and it makes the `match` fields real from day one. Agents see `pending` until the owner next opens the studio.
-- **Phase 2 adds A**, for jobs an agent started. Results from jobs the user started in the UI are still scored by the browser that shows them, which keeps the requirement above intact.
+- **Phase 1 ships A** for jobs an agent started, **with B as the fallback** when the container is busy or fails. B costs nothing on the server, so the fallback is cheap, and it scores an account result the container missed the next time the owner's browser is open. Results from jobs the user started in the UI are still scored by the browser that shows them, which keeps the requirement above intact.
+- `pending` now means "the scorer has not finished yet, or the fallback has not run", not "waiting for a human to open the studio".
 
 Details for A:
 
 - **What leaves where.** Nothing new leaves the account. The master is already in R2 because the character is in the account, and the result is already in R2 because the job saved it. The container reads both through scoped links, returns numbers, and keeps nothing. No embedding is stored.
-- **Cost and limits.** A few frames at 112 px per face is light work; the ffmpeg seek is the larger part. The instance type should be measured the way the importer's was, not guessed. Container pricing is to verify. A scoring run that fails or times out leaves `status: "unavailable"` and never affects the job's `saved` state.
+- **Cost and limits.** A few frames at 112 px per face is light work; the ffmpeg seek is the larger part. The instance type should be measured the way the importer's was, not guessed. Container pricing is to verify. A scoring run that fails or times out leaves the score `pending` for the lazy in-browser fallback. If the fallback cannot score it either (no face found, or the clip is too large), it is `unavailable`. Scoring never affects the job's `saved` state.
 - **Licensing.** The same YuNet and SFace files as the browser, so the same terms. The InsightFace restriction applies equally on a server.
 - **Local development.** `pnpm dev` runs with `enable_containers: false`, so the Worker needs a deterministic fake scorer, in the spirit of `DEV_FAKE_GENERATION` in `docs/codex/account-development.md`.
 - **Consent wording.** The consent page states that results an agent makes with a character are compared to that character's master image on Scene Assembly's servers.
 
 ### Auth and permission scoping
 
-- Every tool call already runs as one agent of one account: an OAuth 2.1 token per connection, checked against `account_agents` on each request by `activeAgent`. Character queries filter on `ctx.agent.user_id` and nothing else, as `getAsset` does.
+- Every tool call already runs as one agent of one account: an OAuth 2.1 token per connection, checked against `account_agents` on each request by `activeAgent`. Character queries filter on `ctx.agent.user_id`, as `getAsset` does.
 - Characters are account-scoped. There is no cross-account read. A foreign id and a missing id return the same `not_found`.
+- Every character read and write, from account routes and MCP tools alike, passes through the one `canAccessCharacter` check described in [Sharing groundwork](#sharing-groundwork-ships-with-no-sharing-ui). For now it allows only the owner, and `visibility` is always `'private'`.
 - Revoking an agent stops its access on the next call, as now.
-- Deleting a character soft-deletes its rows, queues its R2 objects through `account_object_deletions`, and removes provider copies best-effort. Saved jobs keep the name they were made with; their scores remain.
+- Deleting a character soft-deletes its rows, queues its R2 objects through `account_object_deletions`, and removes provider copies best-effort. Saved jobs keep the name they were made with; their scores remain (proposed; still open, see question 8).
 - Deleting the account cascades through `user_id`, as every account table does.
 
 ### Documentation and tests to update when tools are added
@@ -499,7 +518,8 @@ Implementation notes, not done here. `app/docs/mcp/guide.md` states "The server 
 - `@handle` and the cast strip, compiled to the thirteen existing `referenceImages` Models. Disabled-with-reason for the rest.
 - Browser storage for guests; account storage and "Add to account" for signed-in users.
 - Real-person consent checkbox.
-- MCP: `list_characters`, `get_character`; `characters`, `@handle` and `lookId` on `generate` and `estimate_cost`; `match` on results, scored lazily by the browser.
+- Sharing groundwork: `visibility` column and the single `canAccessCharacter` check, with no sharing UI.
+- MCP: `list_characters`, `get_character`; `characters`, `@handle` and `lookId` on `generate` and `estimate_cost`; `match` on results, scored by the dedicated scorer container for jobs an agent started (separate from the YouTube importer), with lazy in-browser scoring as the fallback. Agents stay read and reference only.
 
 **Phase 2: more views, more characters, continuity.**
 
@@ -508,11 +528,11 @@ Implementation notes, not done here. `app/docs/mcp/guide.md` states "The server 
 - Runware media UUID cache, then compiling against the vendor `maxImages`.
 - Multi-character with Kling Elements, in edit Mode on the fal.ai Models that declare them, and SkyReels tagged groups once a catalog entry has been read from vendor documentation.
 - Shot chaining, both tiers.
-- MCP: the scorer container; the **Allow changing characters** switch with `add_character_view` and `fill_character_angle`; a chain parameter on `generate` that names the previous job.
+- MCP: the **Allow changing characters** switch with `add_character_view` and `fill_character_angle`; a chain parameter on `generate` that names the previous job.
 
 **Phase 3: voice and ranking.**
 
-- Voice step in the wizard. Seedance 2.5 audio references through `referenceClips`; Kling voices if a vendor reading supports them.
+- Voice step in the wizard, with its own voice consent checkbox. Seedance 2.5 audio references through `referenceClips`; Kling voices if a vendor reading supports them.
 - Per-character Model ranking and the consistency default.
 - MCP: `get_character` returns each Model's average match and run count; `generate` accepts a flag to attach the character's voice.
 
@@ -528,7 +548,7 @@ Not touched: provider adapters' request bodies in Phase 1 (a compiled scene is a
 
 - **Biometric data.** A face image used to compute a similarity is biometric data in several jurisdictions, and a voice sample is too. Mitigations in this design: scoring for UI results stays in the browser, no embedding is ever stored, the cloud holds only images the user chose to save plus numbers, deletion removes provider copies, and real-person use needs explicit consent. Whether that is sufficient is a legal question, not an engineering one, and needs review before launch.
 - **Likeness misuse.** Reusable characters make it easier to put a real person in scenes they did not agree to. The consent checkbox, the Standard filter on every cast scene, and the existing hard floor in `lib/moderation/floors.ts` are the controls. Agents cannot create characters.
-- **Licensing.** The recommended weights are permissively licensed but their training data is not stated. The better-known alternative is non-commercial. A licence change upstream would force a swap; the `scorer` id on every score makes old and new scores distinguishable.
+- **Licensing.** The recommended weights are permissively licensed but their training data is not stated; Simon accepted that on 2026-12-08. The better-known alternative is non-commercial. A licence change upstream would force a swap; the `scorer` id on every score makes old and new scores distinguishable.
 - **Model and Provider changes.** Reference limits, prompt tokens and prices change, and Models retire (`ProviderModel.retirement`). The compiler reads only the catalog, so a catalog edit is the whole fix. A cached provider id can go stale; a failed id falls back to sending the image.
 - **False drift flags.** A turned head, a small face, heavy motion blur or a stylised render can score low on a correct result. Mitigations: median over frames, a lower bar for profile, "not scored" instead of a bad number, and wording that says "check" before it says "drifted". The score never blocks or deletes anything on its own.
 - **False passes.** Two similar-looking people can clear the threshold. The admission threshold is stricter than the drift threshold for this reason, and promotion to an angle also needs a human Great.
@@ -546,21 +566,28 @@ No automated test makes a paid generation.
 - **Compiler** (`tests/characters/`, new): one case per `promptSyntax` (`Image 1`, `@Image1`, `@image_1`, `<<<image_1>>>`) and one for a Model with none; master always first; the round-robin order; capacity with loose references; more characters than slots; prompt length; the description emitted byte for byte; reserved handles; `@Image1` left alone. A catalog-wide case compiles a one-character scene against every Model that declares `videoInputs.reference`, so a new catalog entry is covered without editing the test.
 - **Storage adapters:** the store's logic against an in-memory `CharacterStorage`, as the gallery tests do against `createMemoryGalleryStorage`. The IndexedDB adapter is checked in a browser, since jsdom has none. A test asserts that gallery `clear()` and `planEvictions` cannot reach a character.
 - **Scoring:** fixture images that are synthetic or licensed for the repository, never a real person's photo taken from elsewhere. Same face in two poses passes; two different faces fail; no face gives "not scored"; a two-character frame assigns each face once. The frame schedule is tested as a pure function like `descriptionSampleTimes`. A test pins that admission compares to the master only.
-- **Wizard UI:** testing-library tests with a fake scorer: the meter moves Good, Great, Best as slots fill; each check shows its hint; a rejected angle shows its reason and is not added; every paid button shows a price before it is enabled; the consent checkbox gates saving for photo origins; the footer states the storage location.
+- **Wizard UI:** testing-library tests with a fake scorer: the meter moves Good, Great, Best as slots fill; each check shows its hint; a rejected angle shows its reason and is not added; every paid button shows a price before it is enabled; the consent checkbox gates saving for photo origins, and the Phase 3 voice step's own checkbox gates adding a clip; the footer states the storage location.
 - **Model picker:** a Model without references is disabled with its reason when a cast is present and selectable when it is not; saved selections survive.
-- **Account:** migration and schema parity (the pattern of `cloud/tests/agent-schema.test.ts`), owner isolation, idempotent import by client id, revision conflict, quota refusal, deletion queuing R2 objects.
-- **MCP** (through `cloud/tests/mcp-harness.ts`): `list_characters` and `get_character` shapes; another account's id is `not_found`; `estimate_cost` and `generate` compile identically to the browser for the same input (a shared fixture run through both); `match` is `pending` then `scored`; the Phase 2 tools are absent without the switch and present with it; `cloud/tests/mcp-docs.test.ts` passes with the guide updated.
+- **Account:** migration and schema parity (the pattern of `cloud/tests/agent-schema.test.ts`), owner isolation, idempotent import by client id, revision conflict, quota refusal, deletion queuing R2 objects; `visibility` defaults to `'private'`, and `canAccessCharacter` refuses every non-owner on the account routes and the MCP tools alike.
+- **MCP** (through `cloud/tests/mcp-harness.ts`): `list_characters` and `get_character` shapes; another account's id is `not_found`; `estimate_cost` and `generate` compile identically to the browser for the same input (a shared fixture run through both); `match` is `pending` then `scored` from the scorer container, and the lazy fallback scores it when the container fails; the Phase 2 tools are absent without the switch and present with it; `cloud/tests/mcp-docs.test.ts` passes with the guide updated.
 - **Manual comparison, separate and paid, run once by Simon's decision:** the research note's verification plan, with the match score added. One fixed character pack, the same six-second 720p prompt, three runs per Model across the reference-capable Models he has Connections for. Record match score, latency and returned cost. It picks the default Model per Provider, calibrates the thresholds, and settles the cast-line wording.
 
 ## Open questions for Simon
 
+### Decisions (2026-12-08)
+
+Simon answered six of the eight questions on 2026-12-08. They keep their original numbers; the two still open follow.
+
+2. **Decided: yes to the consent checkboxes for real faces and for voice.** The real-person checkbox is required when a character starts from photos or one image and is stored as `realPersonConsentAt`. The voice sample gets its own checkbox in the Phase 3 voice step, stored as `voiceConsentAt`. (See The character asset, The creation wizard steps 1 and 5.)
+3. **Decided: keep the placeholder thresholds for now.** Drift is flagged below 0.36 raw cosine and a view is admitted at 0.45. The manual comparison replaces them. (See Consistency engine (a) and (b).)
+4. **Decided: no sharing for now, with groundwork for later.** No sharing between users, and no sharing UI. The data model gets an owner (`user_id`) and a `visibility` field that is always `'private'`, and every access check goes through one `canAccessCharacter` function, so sharing can be added later. The account's own connected agents may still read and reference its characters; that is the MCP requirement, not sharing. (See Non-goals, Sharing groundwork, Auth and permission scoping.)
+5. **Decided: agents do not create characters for now.** Agents can list, read and reference characters only. The Phase 2 **Allow changing characters** switch, off by default, stays as written. (See Can agents create or change characters?)
+6. **Decided: server-side scoring of agent (MCP) jobs is approved.** The dedicated scorer container, separate from the YouTube importer, moves into Phase 1 with the MCP character tools, and lazy in-browser scoring stays as its fallback. The consent page states it. (See Where MCP results are scored, Phases.)
+7. **Decided: SFace with unstated training data is fine.** Closed. No licensed alternative is priced. (See Candidate libraries, Risks.)
+
+### Still open
+
 1. **Browser-only or account sync?** Recommendation, updated for the MCP requirement: browser-first for guests, and signed-in characters live in account storage, because agents must be able to reference them. A one-way, explicit "Add to account" replaces sync. Confirm.
-2. **Consent checkbox for real people's faces?** Recommendation: yes. Required when a character starts from photos or one image, stored as a timestamp on the character, not asked for text-described characters. Should the same checkbox cover the voice sample, or should voice get its own?
-3. **The match threshold.** Proposed starting values, in raw cosine similarity for SFace: drift flag below 0.36, which is OpenCV's published same-person threshold on LFW (0.363), and admission at 0.45, deliberately stricter. Both are placeholders until the manual comparison: collect same-character and different-character scores on generated results, then set admission where different-person acceptance is about 1% and drift where correct shots are rarely flagged. Is a stricter-than-published admission bar the right trade, given it will reject some true angles?
-4. **Are characters shareable?** Between users: recommended no for now, since a shared likeness needs its own consent and abuse design. With agents: recommended yes for read and reference, to every connected agent of the account, listed on the consent page. Or should each agent need a per-agent "can see characters" switch?
-5. **Can agents create characters?** Recommended no in every phase here, with angle additions behind an off-by-default switch in Phase 2. Is a text-described character, with no real person involved, an acceptable exception later?
-6. **Server-side scoring for agent jobs.** Is it acceptable that, from Phase 2, results an agent generates are compared to the master image on our servers, stated on the consent page? If not, agents keep the lazy path and see `pending` until you open the studio.
-7. **SFace provenance.** Are Apache 2.0 weights with unstated training data acceptable to ship, or do you want a licensed alternative priced first?
 8. **Deleting a character.** Should saved results keep their match scores afterwards (proposed), or should scores go with the character?
 
 ## Could not verify
