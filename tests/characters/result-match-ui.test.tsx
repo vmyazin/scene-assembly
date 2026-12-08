@@ -114,6 +114,15 @@ describe('ResultMatch', () => {
     });
   });
 
+  it('shows what a reroll costs when the workspace can price it', async () => {
+    const price = vi.fn().mockReturnValue(0.3);
+    useRerollStore.getState().register(vi.fn(), price);
+    await file(0.1);
+    render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+    expect(await screen.findByRole('button', { name: 'Reroll this shot · $0.30' })).toBeInTheDocument();
+    expect(price).toHaveBeenCalledWith(expect.objectContaining({ kind: 'browser', recordId: 'r1', cast: CAST }));
+  });
+
   it('does not offer a reroll that nothing on the page can run, or for a shot that holds', async () => {
     await file(0.1);
     const { unmount } = render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);

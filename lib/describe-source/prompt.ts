@@ -34,6 +34,33 @@ const IMAGE_SYSTEM = VIDEO_SYSTEM.replace(
   'You write an image-generation prompt from source media.'
 );
 
+/**
+ * A character's locked face description (character library wizard, Look
+ * step). Sent word for word in every shot with that character, beside other
+ * people and any outfit, so it describes only what stays the same: the face,
+ * hair and build. Clothing, setting, camera and mood belong to the scene or to
+ * a look, and a description that named them would drag them into every shot.
+ */
+const CHARACTER_SYSTEM = [
+  'You describe one person\'s lasting appearance for reuse in many video',
+  'prompts. The reader will edit your text and then lock it; it is sent word',
+  'for word every time this person appears.',
+  '',
+  'Describe only the face, hair and build of the main person in the image:',
+  'apparent age range, face shape, skin tone, eyes, eyebrows, nose, mouth,',
+  'facial hair, hair colour, length and style, and body build. Use plain,',
+  'neutral, concrete words.',
+  'Do not describe clothing, accessories, jewellery, makeup that would change,',
+  'expression, pose, setting, background, lighting, or camera.',
+  'Do not name or guess who the person is, and do not guess ethnicity,',
+  'nationality, religion or health.',
+  '',
+  'OUTPUT FORMAT:',
+  '- One paragraph, 20-80 words, written in the third person.',
+  '- No title, no markdown, no quotes, no bullet list, no preamble.',
+  INJECTION_GUARD,
+].join('\n');
+
 /** Lines that are chatter, a leaked instruction, or a refusal — never a prompt. */
 const DISCARDED_LINE = [
   /^(here|sure|okay|certainly|of course)\b/i,
@@ -77,10 +104,22 @@ export interface DescribeTaskSpec {
   validate: (raw: string) => string | null;
 }
 
+export type DescribeTarget = 'video' | 'image' | 'character';
+
 export function describeSourceTask(
   parts: DescribePart[],
-  target: 'video' | 'image' = 'video'
+  target: DescribeTarget = 'video'
 ): DescribeTaskSpec {
+  if (target === 'character') {
+    return {
+      system: CHARACTER_SYSTEM,
+      user: 'The attachment is the master image of a character. Describe the face, hair and build of the person in it.',
+      temperature: 0.3,
+      maxTokens: 300,
+      timeoutMs: 25_000,
+      validate: validateCharacterDescription,
+    };
+  }
   return {
     system: target === 'image' ? IMAGE_SYSTEM : VIDEO_SYSTEM,
     user: describeUserBrief(parts),
@@ -113,6 +152,19 @@ function cleanLine(line: string): string {
 }
 
 export function validateDescription(raw: string): string | null {
+  return cleanParagraph(raw, { minWords: 20, maxWords: 180, maxLength: 1600 });
+}
+
+/**
+ * The same cleaning for a character's face description, with its own bounds:
+ * shorter than a scene, and never longer than a character may store
+ * (`MAX_DESCRIPTION_LENGTH` in `lib/characters/rules.ts`, 1,200 characters).
+ */
+export function validateCharacterDescription(raw: string): string | null {
+  return cleanParagraph(raw, { minWords: 12, maxWords: 120, maxLength: 1000 });
+}
+
+function cleanParagraph(raw: string, bounds: { minWords: number; maxWords: number; maxLength: number }): string | null {
   const lines = raw
     .split('\n')
     .map(cleanLine)
@@ -121,6 +173,6 @@ export function validateDescription(raw: string): string | null {
   const text = lines.join(' ').replace(/\s+/g, ' ').trim();
   if (!text || DISCARDED_LINE.some((pattern) => pattern.test(text))) return null;
   const words = text.split(/\s+/).length;
-  if (words < 20 || words > 180 || text.length > 1600) return null;
+  if (words < bounds.minWords || words > bounds.maxWords || text.length > bounds.maxLength) return null;
   return text;
 }

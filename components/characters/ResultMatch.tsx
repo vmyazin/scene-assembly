@@ -60,6 +60,7 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
     target.kind === 'cloud' ? state.assets.find((entry) => entry.id === target.assetId) : undefined
   );
   const reroll = useRerollStore((state) => state.handler);
+  const pricer = useRerollStore((state) => state.price);
   const [rerolling, setRerolling] = useState(false);
 
   const cast = target.kind === 'browser' ? record?.cast : asset?.metadata.cast;
@@ -76,6 +77,7 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
   const entries = matchEntries(cast, match);
   const drifted = hasDrift(entries);
   const request = drifted ? (record ? rerollFromRecord(record) : asset ? rerollFromAsset(asset) : null) : null;
+  const price = request && pricer ? pricer(request) : null;
 
   const run = async () => {
     if (!reroll || !request) return;
@@ -109,7 +111,7 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
       {reroll && request && (
         <button type="button" disabled={rerolling} onClick={() => void run()} className="btn-secondary text-xs">
           <RefreshCw size={14} aria-hidden="true" />
-          Reroll this shot
+          {price !== null && Number.isFinite(price) ? `Reroll this shot · $${price.toFixed(2)}` : 'Reroll this shot'}
         </button>
       )}
     </div>

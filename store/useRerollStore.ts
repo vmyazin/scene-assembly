@@ -12,19 +12,27 @@ import type { RerollRequest } from '@/lib/characters/reroll';
  * does nothing.
  */
 export type RerollHandler = (request: RerollRequest) => void | Promise<void>;
+/**
+ * What resubmitting this request would cost, in US dollars, or null when the
+ * registered workspace cannot price it. The button shows it, because a reroll
+ * is paid for again (spec, Consistency engine (e)).
+ */
+export type RerollPricer = (request: RerollRequest) => number | null;
 
 interface RerollState {
   handler: RerollHandler | null;
+  price: RerollPricer | null;
   /** Returns the function that takes the handler away again (for an effect's cleanup). */
-  register: (handler: RerollHandler) => () => void;
+  register: (handler: RerollHandler, price?: RerollPricer) => () => void;
 }
 
 export const useRerollStore = create<RerollState>((set, get) => ({
   handler: null,
-  register: (handler) => {
-    set({ handler });
+  price: null,
+  register: (handler, price) => {
+    set({ handler, price: price ?? null });
     return () => {
-      if (get().handler === handler) set({ handler: null });
+      if (get().handler === handler) set({ handler: null, price: null });
     };
   },
 }));

@@ -80,3 +80,13 @@ export const MENTION_PATTERN = /(?<![A-Za-z0-9_@])@([A-Za-z0-9_]+)/g;
 export function promptMentions(prompt: string): string[] {
   return [...prompt.matchAll(MENTION_PATTERN)].map((match) => match[1]);
 }
+
+/**
+ * The prompt with every `@handle` for this character replaced by `replacement`
+ * (its name, so the sentence still reads). Used when a character is taken out
+ * of the scene: a typed handle left behind would put it straight back.
+ */
+export function removeMention(prompt: string, handle: string, replacement: string): string {
+  const key = handleKey(handle);
+  return prompt.replace(MENTION_PATTERN, (token, word: string) => (handleKey(word) === key ? replacement : token));
+}

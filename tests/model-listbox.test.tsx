@@ -161,3 +161,59 @@ describe('ModelListbox with no spec column left', () => {
     expect(screen.getByRole('listbox').style.gridTemplateColumns).toBe('18px minmax(0, 1fr)');
   });
 });
+
+describe('ModelListbox with a cast (characters)', () => {
+  const reason = 'No reference images. Remove Mara from the scene to use this Model.';
+  const castRows: ModelListboxRow[] = rows.map((row) =>
+    row.id === 'wan2.7' || row.id === 'veo3.1' ? { ...row, disabledReason: reason } : { ...row, characters: true }
+  );
+
+  function CastHarness({ initial, onChange }: { initial: string; onChange?: (id: string) => void }) {
+    const [value, setValue] = useState(initial);
+    return (
+      <ModelListbox label="Model" accent="video" columns={columns} rows={castRows} value={value} onChange={(id) => { setValue(id); onChange?.(id); }} />
+    );
+  }
+
+  it('marks a Model without reference support as unavailable, with the reason shown and announced', () => {
+    render(<CastHarness initial="sora-2" />);
+    const wan = screen.getByRole('option', { name: 'Wan 2.7' });
+    expect(wan).toHaveAttribute('aria-disabled', 'true');
+    expect(within(wan).getByText(reason)).toBeInTheDocument();
+    expect(wan).toHaveAccessibleDescription(expect.stringContaining(reason));
+    // The tag names the Models that take characters.
+    expect(within(screen.getByRole('option', { name: 'Sora 2' })).getByText('Characters')).toBeInTheDocument();
+    expect(within(wan).queryByText('Characters')).not.toBeInTheDocument();
+  });
+
+  it('ignores a click on a disabled row', () => {
+    const onChange = vi.fn();
+    render(<CastHarness initial="sora-2" onChange={onChange} />);
+    fireEvent.click(screen.getByRole('option', { name: 'Wan 2.7' }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: 'Sora 2' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('steps over disabled rows with the arrow keys', () => {
+    const onChange = vi.fn();
+    render(<CastHarness initial="sora-2" onChange={onChange} />);
+    fireEvent.keyDown(screen.getByRole('option', { name: 'Sora 2' }), { key: 'ArrowDown' });
+    expect(onChange).toHaveBeenLastCalledWith('nano');
+    fireEvent.keyDown(screen.getByRole('option', { name: 'Nano Banana Pro' }), { key: 'ArrowUp' });
+    expect(onChange).toHaveBeenLastCalledWith('sora-2');
+  });
+
+  it('keeps the list reachable by Tab when the selected value is disabled', () => {
+    render(<CastHarness initial="wan2.7" />);
+    expect(screen.getByRole('option', { name: 'Sora 2' })).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('option', { name: 'Wan 2.7' })).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('is fully selectable without a cast', () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    for (const option of screen.getAllByRole('option')) expect(option).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(screen.getByRole('option', { name: 'Veo 3.1' }));
+    expect(onChange).toHaveBeenCalledWith('veo3.1');
+  });
+});
