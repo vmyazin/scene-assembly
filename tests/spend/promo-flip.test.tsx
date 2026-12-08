@@ -35,6 +35,8 @@ import { useSpendStore } from '@/store/useSpendStore';
 
 const HEYGEN_END = Date.parse('2026-11-30T23:00:00Z');
 const ATLAS_END = Date.parse('2026-11-30T15:59:00Z');
+const ATLAS_GIVEBACK_START = Date.parse('2026-12-08T00:00:00Z');
+const ATLAS_GIVEBACK_END = Date.parse('2026-12-31T15:59:00Z');
 
 const priceCell = (cells: ReturnType<typeof providerVideoSpecs>) => {
   const cell = cells[3];
@@ -178,10 +180,13 @@ describe('a screen left open across the end of a sale', () => {
     expect(nextPromotionBoundary(Date.parse('2026-11-23T00:00:00Z'))).toBe(ATLAS_END);
     expect(nextPromotionBoundary(ATLAS_END - 1)).toBe(ATLAS_END);
     expect(nextPromotionBoundary(ATLAS_END)).toBe(HEYGEN_END);
-    // FLUX 3.1 Image's launch sale opens Dec 3 and closes Dec 17 16:00 UTC.
+    // FLUX 3.1 Image's launch sale opens Dec 3 and closes Dec 17 16:00 UTC;
+    // Atlas's Giveback opens Dec 8 and closes Dec 31 15:59 UTC.
     expect(nextPromotionBoundary(HEYGEN_END)).toBe(FLUX_31_IMAGE_PROMOTION.startsAt);
-    expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.startsAt)).toBe(FLUX_31_IMAGE_PROMOTION.endsAt);
-    expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.endsAt)).toBeUndefined();
+    expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.startsAt)).toBe(ATLAS_GIVEBACK_START);
+    expect(nextPromotionBoundary(ATLAS_GIVEBACK_START)).toBe(FLUX_31_IMAGE_PROMOTION.endsAt);
+    expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.endsAt)).toBe(ATLAS_GIVEBACK_END);
+    expect(nextPromotionBoundary(ATLAS_GIVEBACK_END)).toBeUndefined();
     expect(nextPromotionBoundary(KLING_4_FLASH_PROMOTION.startsAt - 1)).toBe(KLING_4_FLASH_PROMOTION.startsAt);
     expect(nextPromotionBoundary(Date.parse('2026-11-10T12:00:00Z'))).toBe(KLING_4_FLASH_PROMOTION.endsAt);
   });

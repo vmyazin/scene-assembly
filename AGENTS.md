@@ -42,7 +42,9 @@
 
 - **Seedream 5.5, or which Seedream is current** → first read
   `docs/claude/specs/2026-11-12-seedream-5-5.md`. It is on Atlas at the
-  calculator's quote, 20% under the page's SKU table. Its edit bills every
+  page's SKU table, which is the calculator's list (`origin_price`); since
+  2026-12-08 its discount is Atlas's dated Giveback window in
+  `model-promotions.ts`, with Seedance 2.5 and Kling 4.0. Its edit bills every
   input image through `inputImageUsd`; 5.0 Pro includes the first through
   `extraInputImageUsd`, and merging the two fields misprices one of them.
   Saved 5.0 Pro selections are never migrated, because no default ever chose it.

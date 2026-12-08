@@ -18,21 +18,23 @@ describe('provider catalog rates', () => {
       'bytedance/seedance-v1-pro-fast/image-to-video': { usd: 0.009, per: 'second' },
       'bytedance/seedream-v5.0-pro/text-to-image': { usd: 0.036, per: 'image' },
       'bytedance/seedream-v5.0-pro/edit': { usd: 0.036, per: 'image', extraInputImageUsd: 0.003 },
-      // Seedream 5.5: calculator quote 2026-11-12, 80% of the $0.02 / $0.035 /
-      // $0.008 SKU table. Every input is billed, so the edit carries
-      // inputImageUsd rather than 5.0 Pro's extraInputImageUsd.
-      'bytedance/seedream-v5.5/text-to-image': { usdByResolution: { '2k': 0.028, '1.5k': 0.016, '1k': 0.016 }, per: 'image' },
-      'bytedance/seedream-v5.5/edit': { usdByResolution: { '2k': 0.028, '1.5k': 0.016, '1k': 0.016 }, per: 'image', inputImageUsd: 0.0064 },
+      // Seedream 5.5: LIST prices, the $0.02 / $0.035 / $0.008 SKU table and
+      // the calculator's origin quote (2026-12-08). The Giveback sale through
+      // Dec 31 is applied at call time, never stored. Every input is billed, so
+      // the edit carries inputImageUsd rather than 5.0 Pro's extraInputImageUsd.
+      'bytedance/seedream-v5.5/text-to-image': { usdByResolution: { '2k': 0.035, '1.5k': 0.02, '1k': 0.02 }, per: 'image' },
+      'bytedance/seedream-v5.5/edit': { usdByResolution: { '2k': 0.035, '1.5k': 0.02, '1k': 0.02 }, per: 'image', inputImageUsd: 0.008 },
       'bytedance/seedance-2.0-mini/text-to-video': { usdByResolution: { '480p': 0.0113, '720p': 0.0242, '1080p-SR': 0.0435 }, per: 'second' },
       'bytedance/seedance-2.0-mini/image-to-video': { usdByResolution: { '480p': 0.0113, '720p': 0.0242, '1080p-SR': 0.0435 }, per: 'second' },
       'bytedance/seedance-2.0-mini/reference-to-video': { usdByResolution: { '480p': 0.0113, '720p': 0.0242, '1080p-SR': 0.0435 }, per: 'second' },
       'bytedance/seedance-2.0-fast/text-to-video': { usdByResolution: { '480p': 0.027, '720p': 0.0581 }, per: 'second' },
       'bytedance/seedance-2.0-fast/image-to-video': { usdByResolution: { '480p': 0.027, '720p': 0.0581 }, per: 'second' },
       'bytedance/seedance-2.0-fast/reference-to-video': { usdByResolution: { '480p': 0.027, '720p': 0.0581 }, per: 'second' },
-      // Atlas quotes 2.5 at one flat rate for every resolution it offers.
-      'bytedance/seedance-2.5/text-to-video': { usd: 0.134, per: 'second' },
-      'bytedance/seedance-2.5/image-to-video': { usd: 0.134, per: 'second' },
-      'bytedance/seedance-2.5/reference-to-video': { usd: 0.134, per: 'second' },
+      // 2.5: LIST prices from the calculator's origin quote for 5 s, 2026-12-08,
+      // one for each size it offers. The page's flat $0.134 is not the rate.
+      'bytedance/seedance-2.5/text-to-video': { usdByResolution: { '480p': 0.1761, '720p': 0.3811, '1080p': 0.9433, '1440p-sr': 1.1148, '4k-esr': 2.6926 }, per: 'second' },
+      'bytedance/seedance-2.5/image-to-video': { usdByResolution: { '480p': 0.1761, '720p': 0.3811, '1080p': 0.9433, '1440p-sr': 1.1148, '4k-esr': 2.6926 }, per: 'second' },
+      'bytedance/seedance-2.5/reference-to-video': { usdByResolution: { '480p': 0.1761, '720p': 0.3811, '1080p': 0.9433, '1440p-sr': 1.1148, '4k-esr': 2.6926 }, per: 'second' },
       // 2.5 Flash: LIST prices from the calculator's origin quote, 2026-11-19.
       // The 35% sale through Nov 30 is applied at call time, never stored.
       'bytedance/seedance-2.5-flash/text-to-video': { usdByResolution: { '480p': 0.113, '720p': 0.2445 }, per: 'second' },
@@ -65,10 +67,11 @@ describe('provider catalog rates', () => {
       'openai/gpt-image-2.5-flare-developer/edit': { usd: 0.03, per: 'image' },
       // The two `-sr` upscales are deliberately absent: Atlas publishes no
       // price for them, and an absent tier must not bill at the cheapest one.
-      // Resolution-specific quotes from Atlas's public calculator, not its headline.
-      'kwaivgi/kling-v4.0/text-to-video': { per: 'second', usdByResolution: { '720p': 0.14287, '1080p': 0.21385, '1080p-esr': 0.182, '2k-esr': 0.273, '4k-esr': 0.364 } },
-      'kwaivgi/kling-v4.0/image-to-video': { per: 'second', usdByResolution: { '720p': 0.14287, '1080p': 0.21385, '1080p-esr': 0.182, '2k-esr': 0.273, '4k-esr': 0.364 } },
-      'kwaivgi/kling-v4.0/reference-to-video': { per: 'second', usdByResolution: { '720p': 0.14287, '1080p': 0.21385, '1080p-esr': 0.182, '2k-esr': 0.273, '4k-esr': 0.364 } },
+      // LIST prices: the origin quote of Atlas's public calculator, 2026-12-08,
+      // not its headline. The Giveback sale is applied at call time.
+      'kwaivgi/kling-v4.0/text-to-video': { per: 'second', usdByResolution: { '720p': 0.2041, '1080p': 0.3055, '1080p-esr': 0.26, '2k-esr': 0.39, '4k-esr': 0.52 } },
+      'kwaivgi/kling-v4.0/image-to-video': { per: 'second', usdByResolution: { '720p': 0.2041, '1080p': 0.3055, '1080p-esr': 0.26, '2k-esr': 0.39, '4k-esr': 0.52 } },
+      'kwaivgi/kling-v4.0/reference-to-video': { per: 'second', usdByResolution: { '720p': 0.2041, '1080p': 0.3055, '1080p-esr': 0.26, '2k-esr': 0.39, '4k-esr': 0.52 } },
       'kwaivgi/kling-v4.0/video-edit': undefined,
       // Kling 4.0 Flash: Atlas's calculator, $0.0857 for every variant
       // (2026-12-07). The home page's $0.094 standard price is not the rate.
@@ -187,16 +190,22 @@ describe('Atlas billing settings', () => {
       .toMatchObject({ costUsd: null, confidence: 'unknown' });
   });
 
-  // 2.5 is quoted flat, so unlike the 2.0 tiers there is no size it cannot
-  // price \u2014 including the upscales, which is the whole reason they are offered.
+  // Every size 2.5 offers has a list rate, unlike the 2.0 tiers \u2014 including
+  // the upscales, which are the whole reason they are offered.
   it.each(['text-to-video', 'image-to-video', 'reference-to-video'])(
     'prices a 5-second Seedance 2.5 %s clip at every size it offers',
     mode => {
       const model = findModel('atlas', `bytedance/seedance-2.5/${mode}`);
+      const expected: Record<string, number> = {
+        '480p': 0.8805, '720p': 1.9055, '1080p': 4.7165, '1440p (upscaled)': 5.574, '4K (upscaled)': 13.463,
+      };
+      expect(model?.sizes?.map(size => size.label)).toEqual(Object.keys(expected));
       for (const size of model?.sizes ?? []) {
-        expect(resolveCatalogRate(model, 5, 1, { size: size.label }))
-          .toMatchObject({ costUsd: 0.67, confidence: 'estimated' });
+        const figure = resolveCatalogRate(model, 5, 1, { size: size.label });
+        expect(figure.confidence).toBe('estimated');
+        expect(figure.costUsd).toBeCloseTo(expected[size.label], 8);
       }
+      expect(resolveCatalogRate(model, 5, 1, { size: '1080p-esr' })).toMatchObject({ costUsd: null, confidence: 'unknown' });
     }
   );
 });
@@ -324,8 +333,8 @@ describe('Runware tiers reach the same resolver as Atlas', () => {
 describe('Atlas Kling 4 calculator estimates', () => {
   it.each(['text-to-video', 'image-to-video', 'reference-to-video'])('prices %s using the quoted native tiers', (mode) => {
     const model = findModel('atlas', `kwaivgi/kling-v4.0/${mode}`);
-    expect(resolveCatalogRate(model, 5, 1, { size: '720p' }).costUsd).toBeCloseTo(0.71435, 8);
-    expect(resolveCatalogRate(model, 10, 1, { size: '1080p' }).costUsd).toBeCloseTo(2.1385, 8);
+    expect(resolveCatalogRate(model, 5, 1, { size: '720p' }).costUsd).toBeCloseTo(1.0205, 8);
+    expect(resolveCatalogRate(model, 10, 1, { size: '1080p' }).costUsd).toBeCloseTo(3.055, 8);
     expect(resolveCatalogRate(model, 5, 1, { size: '4k' }).confidence).toBe('unknown');
     expect(resolveCatalogRate(model, 5, 1, { size: '4K' }).confidence).toBe('unknown');
     expect(resolveCatalogRate(model, 5).confidence).toBe('unknown');
@@ -333,9 +342,9 @@ describe('Atlas Kling 4 calculator estimates', () => {
 
   it('prices the verified upscale tiers by their preset, not a guessed 4K', () => {
     const model = findModel('atlas', 'kwaivgi/kling-v4.0/text-to-video');
-    expect(resolveCatalogRate(model, 5, 1, { size: '4K upscale' }).costUsd).toBeCloseTo(1.82, 8);
-    expect(resolveCatalogRate(model, 5, 1, { size: '2K upscale' }).costUsd).toBeCloseTo(1.365, 8);
-    expect(resolveCatalogRate(model, 5, 1, { size: '1080p upscale' }).costUsd).toBeCloseTo(0.91, 8);
+    expect(resolveCatalogRate(model, 5, 1, { size: '4K upscale' }).costUsd).toBeCloseTo(2.6, 8);
+    expect(resolveCatalogRate(model, 5, 1, { size: '2K upscale' }).costUsd).toBeCloseTo(1.95, 8);
+    expect(resolveCatalogRate(model, 5, 1, { size: '1080p upscale' }).costUsd).toBeCloseTo(1.3, 8);
   });
 
   it('does not treat an edit as an output-only generation price', () => {
