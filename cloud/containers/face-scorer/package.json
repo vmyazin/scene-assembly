@@ -1,0 +1,15 @@
+{
+  "name": "scene-assembly-face-scorer",
+  "private": true,
+  "type": "module",
+  "description": "Face scorer service image. Dependencies are installed inside the Docker build only.",
+  "scripts": {
+    "bundle": "esbuild server.ts --bundle --platform=node --target=node24 --format=esm --external:onnxruntime-node --outfile=dist/server.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.31.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

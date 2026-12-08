@@ -16,7 +16,16 @@ import type { FrameAnchorChoice } from '@/components/FrameAnchorControl';
 import { uploadRunwareMedia, uploadRunwareVideo } from '@/lib/providers/upload-video';
 import ReferenceClipTray, { type AttachedReferenceClip } from '@/components/ReferenceClipTray';
 import { clipToken, fileWithReferenceClipType, referenceClipSetError, referenceClipsFor } from '@/lib/providers/reference-clips';
-import AutoExpandingPrompt from '@/components/AutoExpandingPrompt';
+import CastStrip from '@/components/characters/CastStrip';
+import MentionPrompt from '@/components/characters/MentionPrompt';
+import { useCastableCharacters } from '@/components/characters/useCharacters';
+import { castImageFiles, storedCastOrder } from '@/lib/characters/cast';
+import { castDisabledReason, compileScene, referenceSupport, resolveCast } from '@/lib/characters/compile';
+import { rerollBlocker, type RerollRequest } from '@/lib/characters/reroll';
+import { removeMention } from '@/lib/characters/handle';
+import type { CastMember } from '@/lib/characters/types';
+import { useCastStore } from '@/store/useCastStore';
+import { useRerollStore } from '@/store/useRerollStore';
 import PromptPanel from '@/components/PromptPanel';
 import SavedPromptsButton from '@/components/SavedPromptsButton';
 import DescribeSourceButton from '@/components/DescribeSourceButton';
@@ -240,24 +249,55 @@ export default function ProviderVideoWorkspace({
         ? atlasVideoModel
         : provider === 'piapi' ? piapiVideoModel : cometVideoModel;
 
+  // Characters (spec, "Using characters in a scene"). Text to video and
+  // Character references take a cast; a scene with one runs as a reference job
+  // whatever the Mode says, because the views are reference images.
+  const { characters: castCharacters, rerollable: rerollCharacters } = useCastableCharacters();
+  const castPicks = useCastStore((state) => state.picks);
+  const castPrompt = useDraftStore((state) => state.prompt);
+  const castEnabled = (inputMode === 'text' || inputMode === 'reference') && castCharacters.length > 0;
+  // Picks of characters since deleted, or of looks since removed, fall away
+  // here rather than blocking every run with a message about something gone.
+  const livePicks = useMemo<CastMember[]>(() => castPicks.flatMap((pick) => {
+    const character = castCharacters.find((entry) => entry.id === pick.characterId);
+    if (!character) return [];
+    return [pick.lookId && character.looks.some((look) => look.id === pick.lookId) ? pick : { characterId: pick.characterId }];
+  }), [castPicks, castCharacters]);
+  const castMembers = useMemo(() => {
+    if (!castEnabled) return [];
+    const resolved = resolveCast(castPrompt, livePicks, castCharacters);
+    return resolved.ok ? resolved.members : [];
+  }, [castEnabled, castPrompt, livePicks, castCharacters]);
+  const hasCast = castMembers.length > 0;
+  const castNames = useMemo(() => castMembers.map((member) => member.character.name), [castMembers]);
+  /** The mode the provider is asked for: `reference` whenever characters are in the scene. */
+  const runMode: ProviderMode = hasCast ? 'reference' : inputMode;
+
   // Models that cannot take the current input mode are filtered out rather than
   // failing at the vendor — Runware's Wan 2.6 Flash, for one, is image-only.
+  // With a cast in Text to video, the reference Models join the list: some
+  // (Wan 3.0) only take references, and the cast is what they need.
   const models = useMemo(
-    () => modelsFor(provider, 'video').filter((model) => model.modes.includes(inputMode)),
-    [inputMode, provider]
+    () => modelsFor(provider, 'video').filter((model) =>
+      model.modes.includes(inputMode) || (hasCast && inputMode === 'text' && model.modes.includes('reference'))),
+    [inputMode, provider, hasCast]
   );
   // Draws again when a dated sale opens or closes, so a tab left open across
   // the end of one stops showing the sale price without waiting for a press.
   useSaleClock();
+  const castUsable = (model: ProviderModel) => !hasCast || referenceSupport(provider, model.id) !== null;
+  // A saved Model that cannot take the cast is passed over, not overwritten:
+  // remove the cast and it is selected again.
+  const fallbackModel = models.find((model) => model.id === preference && castUsable(model)) ?? models.find(castUsable) ?? models[0];
   // Same object until the sale closes, so effects keyed on it do not re-run.
-  const selectedModel = withModelSale(models.find((model) => model.id === preference) ?? models[0]);
+  const selectedModel = withModelSale(fallbackModel);
   const modelKey = `${provider}:${inputMode}:${selectedModel?.id ?? 'none'}`;
   const isEdit = inputMode === 'edit';
   const fields = useMemo(() => {
     const draftField = {key: 'draftPreview', label: 'Draft', type: 'boolean' as const, defaultValue: false, description: '480p preview. Finalize the one you like at 1080p.'};
     if (!isEdit || !selectedModel?.videoEdit) {
       // A mode can carry a tighter length ceiling than the model (HeyGen references: 15s).
-      const next = controlFieldsFor(selectedModel && { ...selectedModel, duration: modeDuration(selectedModel, inputMode) });
+      const next = controlFieldsFor(selectedModel && { ...selectedModel, duration: modeDuration(selectedModel, runMode) });
       if (selectedModel?.draftPreview) next.push(draftField);
       return next;
     }
@@ -292,7 +332,7 @@ export default function ProviderVideoWorkspace({
       });
     }
     return fields;
-  }, [selectedModel, isEdit, inputMode]);
+  }, [selectedModel, isEdit, runMode]);
   const epoch = useAccountStore(state => state.epoch);
   const [selectedSource, setSelectedSource] = useState<SourceVideo | null>(null);
   const [anchorById, setAnchorById] = useState<Record<string, { choice: FrameAnchorChoice; timestamp: string }>>({});
@@ -355,7 +395,7 @@ export default function ProviderVideoWorkspace({
     provider,
     modelId: selectedModel?.id ?? '',
     prompt,
-    hasReferences: references.length > 0 || Boolean(source) || clipVideos.length > 0 || clipAudios.length > 0,
+    hasReferences: hasCast || references.length > 0 || Boolean(source) || clipVideos.length > 0 || clipAudios.length > 0,
   });
 
   const [modelSearch, setModelSearch] = useState('');
@@ -400,6 +440,15 @@ export default function ProviderVideoWorkspace({
     : imageReferencesOnly
       ? (inputCapability?.clientMaxImages ?? Math.min(inputCapability?.maxImages ?? 5, 5))
       : (inputCapability?.maxImages ?? selectedModel?.maxInputImages ?? 1);
+  // The person's own references follow the cast's images, and are named after them.
+  const looseReferences = inputMode === 'reference' ? references.length : 0;
+  const compiled = useMemo(
+    () => hasCast && selectedModel
+      ? compileScene({ provider, modelId: selectedModel.id, prompt, cast: livePicks, characters: castCharacters, looseReferences })
+      : null,
+    [hasCast, selectedModel, provider, prompt, livePicks, castCharacters, looseReferences]
+  );
+  const looseOffset = compiled?.ok ? compiled.looseReferenceOffset : 0;
   const referenceToken = (index: number) => clipToken(
     isEdit ? (selectedModel?.videoEdit?.plainReferences ? 'image-index' : selectedModel?.videoEdit?.promptSyntax ?? 'at-image-index') : inputCapability?.promptSyntax,
     'Image', index,
@@ -415,7 +464,7 @@ export default function ProviderVideoWorkspace({
   const patchJob = useProviderJobsStore((state) => state.patchJob);
   const latestJob = allJobs.find(
     (job) =>
-      job.provider === provider && job.inputMode === inputMode
+      job.provider === provider && job.inputMode === runMode
   );
   const resultUrl = latestJob?.state === 'success' ? latestJob.urls[0] : undefined;
 
@@ -466,7 +515,7 @@ export default function ProviderVideoWorkspace({
     selectedModel,
     pricedSeconds,
     1,
-    { inputMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, inputImages: references.length }
+    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, inputImages: (compiled?.ok ? compiled.images.length : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
   );
   // Same clock as the button figure. Null after the sale, and for every other model.
   const editSaleNote = isEdit ? pVideoEditPromotionNote(selectedModel?.id) : null;
@@ -552,6 +601,7 @@ export default function ProviderVideoWorkspace({
               inputMode: job.inputMode,
               controlValues: job.controlValues,
               mimeType: 'video/mp4',
+              ...(job.cast ? { cast: job.cast } : {}),
               ...(task.draftId ? { draftId: task.draftId } : {}),
             },
             task.urls[0]
@@ -575,6 +625,103 @@ export default function ProviderVideoWorkspace({
       patchJob(job.id, { state: 'error', error: message });
     }
   };
+
+  /**
+   * "Reroll this shot" for a drifted result (spec, Consistency engine (e)).
+   * The stored request goes again unchanged: the same compiled prompt, the
+   * same settings and the same views in the same order. Nothing is
+   * recompiled, because that could send different views than the shot had.
+   */
+  const rerollModel = (request: RerollRequest) => {
+    const from = request.kind === 'browser' ? request.provider : request.request.provider;
+    const modelId = request.kind === 'browser' ? request.modelId : request.request.modelId;
+    return from === provider && modelId ? withModelSale(findModel(provider, modelId)) : undefined;
+  };
+  const rerollPrice = (request: RerollRequest): number | null => {
+    const model = rerollModel(request);
+    if (!model) return null;
+    const stored = request.kind === 'browser' ? request.controlValues : request.request.values;
+    const seconds = request.kind === 'browser' ? stored.duration : stored.durationSeconds;
+    return resolveCatalogRate(model, typeof seconds === 'number' ? seconds : undefined, 1, {
+      inputMode: (request.kind === 'browser' ? request.inputMode : request.request.inputMode) ?? 'reference',
+      draft: stored.draft === true || stored.draftPreview === true,
+      size: typeof stored.size === 'string' ? stored.size : undefined,
+      audio: stored.audio === true,
+      inputImages: request.kind === 'browser'
+        ? request.cast.members.reduce((total, member) => total + member.viewIds.length, 0)
+        : request.request.referenceIds.length,
+    }).costUsd;
+  };
+  const rerollShot = async (request: RerollRequest) => {
+    const model = rerollModel(request);
+    if (!model) throw new Error(`This shot was made with a Model ${label} no longer offers here, so it cannot be rerolled as it was.`);
+    if (submitFlight.current) throw new Error('A generation is starting. Try again in a moment.');
+    const cast = request.kind === 'browser' ? request.cast : request.request.cast;
+    const blocker = rerollBlocker(cast, rerollCharacters);
+    if (blocker) throw new Error(blocker);
+    const files = await castImageFiles(storedCastOrder(cast, rerollCharacters), rerollCharacters);
+
+    if (request.kind === 'cloud') {
+      const stored = request.request;
+      if (!cloudWorkspace.cloud) throw new Error('Sign in to reroll a shot saved to your account.');
+      // The account keeps the cast's views, but not the person's own files.
+      if (stored.referenceIds.length !== files.length || stored.sourceVideoId || stored.referenceVideoIds?.length || stored.referenceAudioIds?.length || stored.editReferencePlan) {
+        throw new Error('This shot also used your own reference files, which are not kept for a reroll. Run it again from the workspace.');
+      }
+      const again = { modelId: stored.modelId, mediaType: stored.mediaType, inputMode: stored.inputMode, prompt: stored.prompt, values: stored.values, cast: stored.cast };
+      await cloudWorkspace.submit(again, files, stored.cast.prompt || stored.prompt);
+      toast.success('Reroll queued.');
+      return;
+    }
+
+    if (!apiKey.trim()) {
+      onOpenConnections(provider);
+      throw new Error(`Connect your ${label} key in this browser to reroll this shot.`);
+    }
+    const stored = request.controlValues;
+    const mode = (request.inputMode ?? 'reference') as ProviderMode;
+    const ratio = submittedAspectRatio(model, stored);
+    const taskId = await submitProviderVideo({
+      provider,
+      apiKey,
+      model: model.id,
+      prompt: request.prompt,
+      inputMode: mode,
+      images: await Promise.all(files.map((file) => fileAsDataUrl(file, 'Could not read a character view.'))),
+      durationSeconds: typeof stored.duration === 'number' ? stored.duration : undefined,
+      size: typeof stored.size === 'string' && stored.size ? stored.size : undefined,
+      ...(stored.draft === true ? { draft: true } : {}),
+      ...(model.supportsAudio ? { audio: stored.audio === true } : {}),
+      ...(ratio ? { aspectRatio: ratio } : {}),
+    });
+    const jobId = useProviderJobsStore.getState().startJob({
+      provider,
+      taskId,
+      modelId: model.id,
+      prompt: request.prompt,
+      inputMode: mode,
+      cast,
+      controlValues: stored,
+      state: 'queued',
+      urls: [],
+    });
+    void attachSlug(jobId, cast.prompt || request.prompt);
+    const started = useProviderJobsStore.getState().jobs.find((job) => job.id === jobId);
+    if (started) void pollJob(started);
+    trackGenerationSubmitted({ engine: provider, route: model.id, model: model.label, level: 'standard', media: 'video' });
+    toast.success('Reroll queued.');
+  };
+  const rerollRef = useRef(rerollShot);
+  const rerollPriceRef = useRef(rerollPrice);
+  useEffect(() => {
+    rerollRef.current = rerollShot;
+    rerollPriceRef.current = rerollPrice;
+  });
+  // Registered once; the refs keep it reading this render's keys and characters.
+  useEffect(() => useRerollStore.getState().register(
+    (request) => rerollRef.current(request),
+    (request) => rerollPriceRef.current(request),
+  ), []);
 
   const filenameBase = latestJob
     ? downloadFilenameBase({
@@ -683,7 +830,17 @@ export default function ProviderVideoWorkspace({
     }
     const imageTokenError = isEdit && selectedModel.videoEdit ? editPromptImageTokenError(selectedModel.videoEdit, prompt) : undefined;
     if (imageTokenError) { setError(imageTokenError); return; }
-    if (isReference && references.length === 0) {
+    // The scene compiled for this Model, from what is on screen now. A block
+    // (too many characters, a prompt too long once the cast lines are added)
+    // stops the press with its reason.
+    const scene = hasCast
+      ? compileScene({ provider, modelId: selectedModel.id, prompt, cast: livePicks, characters: castCharacters, looseReferences })
+      : null;
+    if (scene && !scene.ok) {
+      setError(scene.block.message);
+      return;
+    }
+    if (isReference && references.length === 0 && !scene) {
       const clipsStandIn = clipVideos.length > 0 || (clipAudios.length > 0 && Boolean(clipCapability && !clipCapability.audioRequiresVisual));
       if (!clipsStandIn) {
         setError(clipCapability ? 'Add a character view, a reference video, or reference audio.' : 'Add at least one character view.');
@@ -720,15 +877,21 @@ export default function ProviderVideoWorkspace({
     const aspectRatio = isEdit ? listedEditRatio : submittedAspectRatio(selectedModel, values);
     try {
       if (isEdit && source && selectedModel.videoEdit) validateEditSource(source, selectedModel.videoEdit);
+      // Cast images first, then the person's own references (the compiler numbered them that way).
+      const castFiles = scene ? await castImageFiles(scene.images, castCharacters) : [];
+      const sentPrompt = scene ? scene.prompt.trim() : prompt.trim();
+      const looseFiles = inputMode === 'text' ? [] : references.map((reference) => reference.file);
       if (cloudWorkspace.cloud) {
         const submittedSize = typeof values.size === 'string' ? values.size : undefined;
         const libraryPrompt = prompt.trim() || (promptMode === 'absent' ? selectedModel.label : '');
+        // The provider gets the compiled prompt; the library keeps what was typed.
+        const requestPrompt = scene ? sentPrompt : libraryPrompt;
         const editControls = Object.fromEntries((selectedModel.videoEdit?.controls ?? []).flatMap((control) => {
           const value = values[control.key];
           return value === undefined || value === '' ? [] : [[control.key, value]];
         }));
         const audios = [...(clipCapability ? clipAudios.map((clip) => clip.file) : []), ...(packedAudio ? [packedAudio] : [])];
-        await cloudWorkspace.submit({modelId:selectedModel.id, mediaType:'video', inputMode, prompt:libraryPrompt, ...(packedPlan ? { editReferencePlan: packedPlan } : {}), values:{
+        await cloudWorkspace.submit({modelId:selectedModel.id, mediaType:'video', inputMode: runMode, prompt:requestPrompt, ...(scene?.cast ? { cast: scene.cast } : {}), ...(packedPlan ? { editReferencePlan: packedPlan } : {}), values:{
           ...(!isEdit && typeof values.duration === 'number' ? {durationSeconds:values.duration} : {}),
           ...((!isEdit || selectedModel.videoEdit?.sizes.length) && submittedSize ? {size:submittedSize} : {}),
           ...(isEdit && selectedModel.videoEdit?.draftRate ? {draft:values.draft === true} : {}),
@@ -739,7 +902,7 @@ export default function ProviderVideoWorkspace({
           ...(aspectRatio ? { aspectRatio } : {}),
           ...editControls,
           ...relaxed.attach(),
-        }}, editSpec ? packedFiles : (inputMode === 'text' ? [] : references.map(reference => reference.file)), libraryPrompt, isEdit ? source?.file : undefined, (clipCapability || packedAudio) ? { videos: clipVideos.map((clip) => clip.file), audios } : undefined);
+        }}, editSpec ? packedFiles : [...castFiles, ...looseFiles], libraryPrompt, isEdit ? source?.file : undefined, (clipCapability || packedAudio) ? { videos: clipVideos.map((clip) => clip.file), audios } : undefined);
         autoRetry.reset();
         return;
       }
@@ -784,16 +947,16 @@ export default function ProviderVideoWorkspace({
         setUploadProgress(null);
         if (!mountedRef.current || useAccountStore.getState().epoch !== epoch || liveApiKey() !== apiKey) throw new Error('Your session changed. Review the generation before submitting.');
       }
-      const imageFiles = editSpec ? packedFiles : (inputMode === 'text' ? [] : references.map((reference) => reference.file));
-      const images = provider === 'piapi' && inputMode === 'text' ? [] : await Promise.all(imageFiles.map((file) => fileAsDataUrl(file, 'Could not read that image.')));
+      const imageFiles = editSpec ? packedFiles : [...castFiles, ...looseFiles];
+      const images = provider === 'piapi' && runMode === 'text' ? [] : await Promise.all(imageFiles.map((file) => fileAsDataUrl(file, 'Could not read that image.')));
       if (isEdit && (!mountedRef.current || useAccountStore.getState().epoch !== epoch || liveApiKey() !== apiKey)) throw new Error('Your session changed. Review the edit before submitting.');
-      const submittedPrompt = prompt.trim();
+      const submittedPrompt = sentPrompt;
       const taskId = await submitProviderVideo({
         provider,
         apiKey,
         model: selectedModel.id,
         prompt: submittedPrompt,
-        inputMode,
+        inputMode: runMode,
         images,
         sourceVideo,
         ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
@@ -809,7 +972,7 @@ export default function ProviderVideoWorkspace({
         ...(aspectRatio ? { aspectRatio } : {}),
         ...relaxed.attach(),
       });
-      usePromptLibraryStore.getState().remember(submittedPrompt);
+      usePromptLibraryStore.getState().remember(prompt.trim());
       taskStarted = true;
       uploadedClips.current.clear();
       const jobId = useProviderJobsStore.getState().startJob({
@@ -820,7 +983,8 @@ export default function ProviderVideoWorkspace({
         ...(referenceVideos.length > 0 ? { referenceVideoIds: referenceVideos } : {}),
         ...(referenceAudios.length > 0 ? { referenceAudioIds: referenceAudios } : {}),
         prompt: submittedPrompt,
-        inputMode,
+        inputMode: runMode,
+        ...(scene?.cast ? { cast: scene.cast } : {}),
         controlValues: {
           ...values,
           ...relaxed.attach(),
@@ -833,7 +997,7 @@ export default function ProviderVideoWorkspace({
       });
       if (isEdit) uploadedSource.current = null;
       // Runs alongside the generation so the name is ready before the result is.
-      void attachSlug(jobId, submittedPrompt);
+      void attachSlug(jobId, prompt.trim());
       const started = useProviderJobsStore.getState().jobs.find((job) => job.id === jobId);
       if (started) void pollJob(started);
       autoRetry.reset();
@@ -906,7 +1070,10 @@ export default function ProviderVideoWorkspace({
                 label: model.label,
                 deprecated: model.deprecated,
                 retiring: retirementBadge(model, model.retirement?.replacedBy ? findModel(provider, model.retirement.replacedBy)?.label : undefined),
-                cells: providerVideoSpecs(withModelSale(model), inputMode),
+                cells: providerVideoSpecs(withModelSale(model), model.modes.includes(inputMode) ? inputMode : runMode),
+                // The tag says which Models take characters, once there are characters to take.
+                characters: castCharacters.length > 0 && referenceSupport(provider, model.id) !== null,
+                disabledReason: castDisabledReason(provider, model.id, castNames),
               }))}
               value={selectedModel?.id}
               onChange={(id) => {
@@ -979,7 +1146,7 @@ export default function ProviderVideoWorkspace({
                 items={references.map((reference, index) => ({
                   id: reference.id,
                   src: reference.previewUrl,
-                  caption: isKeyframes ? keyframeSlotLabel(index, references.length) : isFrames ? frameSlotLabel(index) : isEdit || isReference ? referenceToken(index) : undefined,
+                  caption: isKeyframes ? keyframeSlotLabel(index, references.length) : isFrames ? frameSlotLabel(index) : isEdit ? referenceToken(index) : isReference ? referenceToken(index + looseOffset) : undefined,
                   alt: isKeyframes
                     ? keyframeSlotLabel(index, references.length)
                     : isFrames
@@ -1087,9 +1254,27 @@ export default function ProviderVideoWorkspace({
             {describeError && (
               <p role="alert" className="text-xs text-red-300">{describeError}</p>
             )}
-            <AutoExpandingPrompt
+            {castEnabled && (
+              <CastStrip
+                characters={castCharacters}
+                members={castMembers}
+                compiled={compiled}
+                disabled={isSubmitting}
+                onAdd={(id) => useCastStore.getState().add(id)}
+                onRemove={(id) => {
+                  const member = castMembers.find((entry) => entry.character.id === id);
+                  useCastStore.getState().remove(id);
+                  // A typed handle would bring the character straight back, so it goes too.
+                  if (member) setPrompt(removeMention(prompt, member.character.handle, member.character.name));
+                }}
+                onLook={(id, lookId) => useCastStore.getState().setLook(id, lookId)}
+              />
+            )}
+            <MentionPrompt
               id="provider-video-prompt"
+              characters={castEnabled ? castCharacters : []}
               value={prompt}
+              onValue={setPrompt}
               onChange={(event) => setPrompt(event.target.value)}
               placeholder={isEdit ? (selectedModel?.videoEdit?.namesSource ? `Describe what to change in ${clipToken(selectedModel.videoEdit.promptSyntax ?? 'at-image-index', 'Video', 0)} and what to keep…` : 'Describe what to change in the source video and what to keep…') : clipCapability ? `Describe the motion. Address clips as ${clipToken(clipSyntax, 'Video', 0)} and ${clipToken(clipSyntax, 'Audio', 0)}.` : "Describe the motion, camera, mood, and scene…"}
             />
@@ -1110,14 +1295,14 @@ export default function ProviderVideoWorkspace({
               providerLabel: label,
               modelLabel: selectedModel?.label ?? provider,
               route: { provider, modelId: selectedModel?.id ?? '' },
-              hasReferences: references.length > 0 || Boolean(source) || clipVideos.length > 0 || clipAudios.length > 0,
+              hasReferences: hasCast || references.length > 0 || Boolean(source) || clipVideos.length > 0 || clipAudios.length > 0,
             }}
             relaxed={relaxed}
             autoRetry={autoRetry}
           />
         }
         results={<>
-          {cloudWorkspace.cloud ? <CloudJobPanel provider={provider} mediaType="video" inputMode={inputMode} onContinueFromFrame={onContinueFromFrame} /> :
+          {cloudWorkspace.cloud ? <CloudJobPanel provider={provider} mediaType="video" inputMode={runMode} onContinueFromFrame={onContinueFromFrame} /> :
           <ResultPanel
             modelLabel={latestJob ? findModel(latestJob.provider, latestJob.modelId)?.label ?? latestJob.modelId : undefined}
             status={latestJob && {

@@ -1,5 +1,5 @@
 // lib/gallery/record-job.ts
-import type { GalleryKind } from '@/lib/gallery/storage';
+import type { GalleryKind, GalleryRecord } from '@/lib/gallery/storage';
 import { useGalleryStore } from '@/store/useGalleryStore';
 
 interface FinishedJob {
@@ -12,6 +12,8 @@ interface FinishedJob {
   controlValues?: Record<string, string | number | boolean>;
   mimeType?: string;
   draftId?: string;
+  /** The scene's characters, when it had any. `prompt` is then the compiled prompt. */
+  cast?: GalleryRecord['cast'];
 }
 
 /**
@@ -41,6 +43,7 @@ export function recordFinishedJob(
     controlValues: job.controlValues ?? {},
     mimeType: job.mimeType ?? (job.mediaType === 'video' ? 'video/mp4' : 'image/png'),
     ...(job.draftId ? { draftId: job.draftId } : {}),
+    ...(job.cast?.members.length ? { cast: job.cast } : {}),
     sourceUrl: resultUrl,
   });
 }

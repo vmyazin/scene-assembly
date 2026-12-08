@@ -7,6 +7,7 @@ import { Download, Loader2, Maximize2 } from 'lucide-react';
 import ImageLightbox from '@/components/ImageLightbox';
 import ResultActions from '@/components/ResultActions';
 import ResultMeta from '@/components/ResultMeta';
+import ResultMatch from '@/components/characters/ResultMatch';
 import ResultRating from '@/components/ResultRating';
 import type { RatingTarget } from '@/lib/results/rating';
 
@@ -267,6 +268,7 @@ export default function ResultStack({
                   picture it describes instead of floating under the buttons.
                   Below the threshold the column is not stretched and it simply
                   follows them. */}
+              {item.rating && <ResultMatch target={item.rating} />}
               {item.rating && <ResultRating target={item.rating} />}
               <ResultMeta
                 provider={item.provider}

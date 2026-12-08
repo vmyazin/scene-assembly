@@ -7,7 +7,9 @@ import { ToolError } from '../errors';
 import { fetchReference } from '../fetch-reference';
 import { defineTool, type ToolContext } from '../tool';
 import { STAGEABLE_INPUT_MIMES } from '../../../../lib/providers/input-mimes';
-import type { ReferenceInput } from './request';
+import type { CompiledImage } from '../../../../lib/characters/compile';
+import { copyCharacterViewToUpload } from '../../characters';
+import { agentActor, characterNotFound, type ReferenceInput } from './request';
 
 const STAGEABLE = STAGEABLE_INPUT_MIMES;
 
@@ -87,6 +89,27 @@ export async function resolveReferences(ctx: ToolContext, references: ReferenceI
     return { referenceIds, referenceVideoIds, referenceAudioIds, ...(sourceVideoId ? { sourceVideoId } : {}), copiedIds };
   } catch (error) {
     if (copiedIds.length) await discardUploads(ctx.env, ctx.agent.user_id, copiedIds);
+    throw error;
+  }
+}
+
+/**
+ * The compiled cast's views as staged job inputs, in send order. Each copy is
+ * read through `canAccessCharacter` (action `reference`). A character or view
+ * removed since the scene was compiled is `not_found`, and every copy this
+ * call made is discarded first.
+ */
+export async function copyCastViews(ctx: ToolContext, images: readonly Pick<CompiledImage, 'characterId' | 'viewId'>[]): Promise<string[]> {
+  const copied: string[] = [];
+  try {
+    for (const image of images) {
+      const id = await copyCharacterViewToUpload(ctx.env, agentActor(ctx), image.characterId, image.viewId);
+      if (!id) throw characterNotFound();
+      copied.push(id);
+    }
+    return copied;
+  } catch (error) {
+    if (copied.length) await discardUploads(ctx.env, ctx.agent.user_id, copied);
     throw error;
   }
 }

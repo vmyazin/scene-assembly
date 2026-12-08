@@ -3,6 +3,7 @@ import { create } from 'zustand';
 
 import { upsertById } from './createJobStore';
 
+import type { GalleryRecord } from '@/lib/gallery/storage';
 import type { ProviderId, ProviderMode, TaskState } from '@/lib/providers/types';
 
 export interface ProviderJob {
@@ -29,6 +30,12 @@ export interface ProviderJob {
   slug?: string;
   /** Controls this ran with, snapshotted so a past run can be read back. */
   controlValues?: Record<string, string | number | boolean>;
+  /**
+   * The characters in the scene, the prompt as written and the exact views
+   * sent. `prompt` above is the compiled one. Carried to the gallery record so
+   * the result can be scored and rerolled.
+   */
+  cast?: GalleryRecord['cast'];
   createdAt: number;
   updatedAt: number;
   pollAttempt: number;

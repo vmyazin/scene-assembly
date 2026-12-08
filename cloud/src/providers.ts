@@ -14,6 +14,8 @@ import { editPromptMode, parseEditReferencePlan } from '../../lib/providers/edit
 import { referenceClipsFor } from '../../lib/providers/reference-clips';
 import type { ProviderId } from '../../lib/providers/types';
 import { inspectPrompt } from '../../lib/moderation/floors';
+import { castOf } from './scoring/scores';
+import type { ResultCast } from '../../lib/characters/types';
 
 export interface ProviderHandle { id: string; protocol?: string; notBefore?:number; sourceMedia?:string; storedMedia?:string[] }
 
@@ -92,6 +94,26 @@ function editPromptMayBeEmpty(r: Partial<CloudJobRequest>): boolean {
   return catalog ? editPromptMode(findModel(catalog, r.modelId)?.videoEdit?.references) !== 'required' : false;
 }
 
+/**
+ * The cast a browser sent with its job, kept so the saved result can be
+ * scored and rerolled. Read through `castOf` and bounded further: it is
+ * stored as given, so nothing in it may grow without limit.
+ */
+function requestCast(r: Partial<CloudJobRequest>): ResultCast | null {
+  const cast = castOf(r);
+  if (!cast) return null;
+  return {
+    prompt: cast.prompt.slice(0, 20000),
+    members: cast.members.map((member) => ({
+      ...member,
+      name: member.name.slice(0, 120),
+      handle: member.handle.slice(0, 64),
+      ...(member.lookId !== undefined ? { lookId: member.lookId.slice(0, 64) } : {}),
+      viewIds: member.viewIds.slice(0, 16).map((id) => id.slice(0, 64)),
+    })),
+  };
+}
+
 export function validateRequest(env:Env,value:unknown):CloudJobRequest {
   if(!value||typeof value!=='object')throw new AccountError('Invalid generation request.',400,'invalid_request');
   const r=value as Partial<CloudJobRequest>;
@@ -120,6 +142,8 @@ export function validateRequest(env:Env,value:unknown):CloudJobRequest {
     catch (error) { throw new AccountError(error instanceof Error ? error.message : 'Invalid edit references.', 400, 'invalid_request'); }
   }
   const request: CloudJobRequest = {provider:r.provider!,modelId:r.modelId!,mediaType:r.mediaType as 'image'|'video',inputMode:r.inputMode as CloudJobRequest['inputMode'],prompt:r.prompt!.trim(),values,referenceIds:r.referenceIds!,...(r.sourceVideoId?{sourceVideoId:r.sourceVideoId}:{}),...(referenceVideoIds.length?{referenceVideoIds}:{}),...(referenceAudioIds.length?{referenceAudioIds}:{}),...(editReferencePlan?{editReferencePlan}:{})};
+  const cast = requestCast(r);
+  if (cast) request.cast = cast;
   // fal, Kie and the synchronous adapters never look at these ids. inputUrls
   // would then hand a clip to them as another image on a paid run. Only a
   // catalog model that declares referenceClips for this mode may carry them.

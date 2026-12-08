@@ -30,7 +30,8 @@ export interface DescribePart {
 
 export interface DescribeRequest {
   apiKey: string;
-  target: 'video' | 'image';
+  /** `character` describes only a face, hair and build, for the character library's locked description. */
+  target: 'video' | 'image' | 'character';
   parts: DescribePart[];
 }
 
@@ -86,7 +87,7 @@ export function parseDescribeRequest(body: unknown): ParseResult {
     });
   }
 
-  const target = body.target === 'image' ? 'image' : 'video';
+  const target = body.target === 'image' || body.target === 'character' ? body.target : 'video';
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   return { ok: true, request: { apiKey, target, parts } };
 }

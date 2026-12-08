@@ -12,6 +12,41 @@ describe('account gateway', () => {
     expect(fetcher.mock.calls[0][1].headers.get('X-Account-Id')).toBe('owner');
     expect(fetcher.mock.calls[0][1].method).toBe('DELETE');
   });
+  it('forwards every character route, and nothing shaped like one that is not', async () => {
+    vi.stubEnv('ACCOUNT_WORKER_ORIGIN', 'https://accounts.test');
+    const fetcher = vi.fn().mockImplementation(async () => Response.json({ ok: true }));
+    vi.stubGlobal('fetch', fetcher);
+    const id = '11111111-1111-4111-8111-111111111111';
+    const call = (path: string, method = 'GET', body?: string) => accountGateway(new Request(`https://app.test/api/account/${path}`, { method, body, headers: { origin: 'https://app.test' } }));
+    for (const [path, method] of [['characters', 'GET'], ['characters', 'POST'], [`characters/${id}`, 'GET'], [`characters/${id}`, 'POST'], [`characters/${id}`, 'DELETE'], [`characters/${id}/views`, 'POST'], [`characters/${id}/views/view_1-a?revision=3`, 'DELETE'], [`characters/${id}/views/view_1-a/access`, 'POST']] as const) {
+      expect((await call(path, method, method === 'POST' ? '{}' : undefined)).status).toBe(200);
+    }
+    expect(String(fetcher.mock.calls[6][0])).toBe(`https://accounts.test/api/account/characters/${id}/views/view_1-a?revision=3`);
+    for (const path of ['characters/not-an-id', `characters/${id}/bytes`, `characters/${id}/views/a/access/more`, `characters/${id}/views/a b`, 'characters-export']) {
+      expect((await call(path)).status).toBe(404);
+    }
+    // A character request is larger than the default body cap, and still bounded.
+    expect((await call('characters', 'POST', JSON.stringify({ description: 'x'.repeat(20_000) }))).status).toBe(200);
+    expect((await call('characters', 'POST', 'x'.repeat(40_000))).status).toBe(413);
+    expect((await call('storage', 'POST', 'x'.repeat(3_000))).status).toBe(413);
+  });
+  it('forwards a browser-scored match for an asset, with room for a full cast and no more', async () => {
+    vi.stubEnv('ACCOUNT_WORKER_ORIGIN', 'https://accounts.test');
+    const fetcher = vi.fn().mockImplementation(async () => Response.json({ ok: true }));
+    vi.stubGlobal('fetch', fetcher);
+    const call = (path: string, body: string) => accountGateway(new Request(`https://app.test/api/account/${path}`, { method: 'POST', body, headers: { origin: 'https://app.test', 'content-type': 'application/json' } }));
+    // Ten characters' scores are 2 KB with UUID ids and more with the longest id allowed, over the default cap for small posts.
+    const matches = Array.from({ length: 10 }, (_, index) => ({ characterId: `${'c'.repeat(63)}${index}`, status: 'scored', cosine: 0.123456789012345, min: 0.123456789012345, minAtSeconds: 12.345678901234567, framesWithFace: 10, framesSampled: 10 }));
+    const body = JSON.stringify({ scorer: 'sface-2021dec-int8@1', matches });
+    expect(body.length).toBeGreaterThan(2048);
+    expect((await call('assets/job-1-0/match', body)).status).toBe(200);
+    expect(String(fetcher.mock.calls[0][0])).toBe('https://accounts.test/api/account/assets/job-1-0/match');
+    expect(fetcher.mock.calls[0][1].body).toBe(body);
+    expect((await call('assets/job-1-0/match', 'x'.repeat(5_000))).status).toBe(413);
+    // The wider cap is for this one path only.
+    expect((await call('assets/job-1-0/rating', 'x'.repeat(3_000))).status).toBe(413);
+    for (const path of ['assets/job-1-0/match/more', 'assets/job-1-0/matches', 'assets/match/job-1-0/x']) expect((await call(path, '{}')).status).toBe(404);
+  });
   it('fails gracefully with no backend and does not require guest authentication', async () => {
     vi.stubEnv('ACCOUNT_WORKER_ORIGIN', '');
     const response=await accountGateway(new Request('https://app.test/api/account/session'));

@@ -60,7 +60,7 @@ describe('library tools', () => {
 describe('the whole tool list', () => {
   it('describes every tool and marks what it can do', () => {
     const names = TOOLS.map(tool => tool.name);
-    expect(names).toEqual(['list_models', 'estimate_cost', 'add_reference', 'generate', 'finalize_draft', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'dismiss_job', 'list_assets', 'view_asset', 'delete_asset', 'get_spend']);
+    expect(names).toEqual(['list_models', 'list_characters', 'get_character', 'estimate_cost', 'add_reference', 'generate', 'finalize_draft', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'dismiss_job', 'list_assets', 'view_asset', 'delete_asset', 'get_spend']);
     for (const tool of TOOLS) {
       expect(tool.description.length, tool.name).toBeGreaterThan(60);
       expect(tool.annotations.readOnlyHint, tool.name).toBe(tool.kind === 'read');

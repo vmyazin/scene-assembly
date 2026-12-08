@@ -260,3 +260,41 @@ export async function convertImageFile(
   const extension = EXTENSION_BY_FORMAT[formatForMime(converted.type) ?? 'png'];
   return new File([converted], `${base}.${extension}`, { type: converted.type });
 }
+
+export interface FittedImage {
+  blob: Blob;
+  width: number;
+  height: number;
+}
+
+/**
+ * Scale an image down so its long edge is at most `maxEdge`, in its own
+ * format, and report its size. Characters cap every view at about 2048 px
+ * (`VIEW_MAX_EDGE`) so a whole character stays a few megabytes.
+ *
+ * The same safety rules as conversion: never upscale, never relabel a format
+ * the browser declined to produce, and on any failure keep the original bytes.
+ * The size is `null` only when the image cannot be decoded at all.
+ */
+export async function fitImageBlob(blob: Blob, maxEdge: number, quality: number = DEFAULT_QUALITY): Promise<FittedImage | null> {
+  let bitmap: ImageBitmap | undefined;
+  try {
+    bitmap = await createImageBitmap(blob);
+    const { width, height } = bitmap;
+    const scale = Math.min(1, maxEdge / Math.max(width, height));
+    if (scale >= 1) return { blob, width, height };
+    const fitted = { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+    const format = formatForMime(blob.type) ?? 'png';
+    const canvas = createCanvas(fitted.width, fitted.height);
+    const context = canvas?.getContext('2d') as CanvasRenderingContext2D | null | undefined;
+    if (!canvas || !context) return { blob, width, height };
+    context.drawImage(bitmap, 0, 0, fitted.width, fitted.height);
+    const encoded = await canvasToBlob(canvas, MIME_BY_FORMAT[format], quality, ENCODE_TIMEOUT_MS);
+    if (!encoded || encoded.type !== MIME_BY_FORMAT[format]) return { blob, width, height };
+    return { blob: encoded, ...fitted };
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+  }
+}

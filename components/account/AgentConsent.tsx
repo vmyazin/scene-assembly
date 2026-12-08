@@ -108,6 +108,8 @@ export default function AgentConsent({ requestId, navigate = url => window.locat
               <li>Cancel, resume or stop tracking jobs, including ones you started in the browser</li>
               <li>Copy files from any web link, including ones it finds itself, into your account’s temporary storage</li>
               <li>See your jobs, library and spend</li>
+              <li>See your characters and use them in scenes. It cannot create, change or delete them</li>
+              <li>Results it makes with a character are compared to that character’s master image on Scene Assembly’s servers to give a match score. Only the score is kept</li>
               <li>Read your providers’ remaining balances with your connected keys</li>
               <li>It cannot see or change your provider keys</li>
             </ul>

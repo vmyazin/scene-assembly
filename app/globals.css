@@ -888,6 +888,34 @@ body::after {
   border-color: hsl(55 100% 65% / 0.3);
 }
 
+/* A Model that takes character reference images: a quiet cyan outline, not a fill, so it never competes with the selected row. */
+.model-listbox-badge[data-tone='characters'] {
+  color: var(--neon-cyan);
+  border-color: rgba(0, 255, 249, 0.28);
+}
+
+/* A row that cannot be chosen while a character is in the scene. It stays in
+   the list, dimmed, with its reason as visible text on a line of its own. */
+.model-listbox-row[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+.model-listbox-row[aria-disabled='true']:hover {
+  background: transparent;
+}
+.model-listbox-row[aria-disabled='true'] .model-listbox-name {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.model-listbox-reason {
+  flex-basis: 100%;
+  font-size: 0.72rem;
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
+  color: var(--foreground-muted);
+}
+
 .model-listbox-cell {
   display: inline-flex;
   align-items: center;

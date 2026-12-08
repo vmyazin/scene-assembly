@@ -27,7 +27,7 @@ function isAbortError(caught: unknown): boolean {
 export async function requestSourceDescription(
   sources: DescribeSourceInput[],
   apiKey: string,
-  options: { signal?: AbortSignal; target?: 'video' | 'image' } = {}
+  options: { signal?: AbortSignal; target?: 'video' | 'image' | 'character' } = {}
 ): Promise<SourceDescription> {
   const prepared = await prepareDescribeParts(sources, { inlineVideo: apiKey.trim().length > 0 });
   let response: Response;

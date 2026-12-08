@@ -1,0 +1,7 @@
+# The build context is the repository root. Send only what the image copies.
+*
+!lib/characters/**
+!cloud/containers/face-scorer/package.json
+!cloud/containers/face-scorer/package-lock.json
+!cloud/containers/face-scorer/server.ts
+!cloud/containers/face-scorer/modules.d.ts

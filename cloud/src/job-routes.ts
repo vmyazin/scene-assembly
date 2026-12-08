@@ -11,6 +11,7 @@ import { isRecoverable, MAX_RESUME_ATTEMPTS } from './failure';
 import { assetView, deleteAsset, getAsset, setAssetRating, type AssetRow } from './assets';
 import { isRating, isRatingFilter } from '../../lib/results/rating';
 import type { CloudJobState, CloudJobView, CloudProvider } from '../../lib/account/contracts';
+import { assetMatches, recordBrowserMatches } from './scoring/scores';
 
 export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
   const path=new URL(request.url).pathname;
@@ -74,9 +75,15 @@ export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
       }
       if(request.method==='POST'&&jobMatch[2]==='/resume')return json({job:jobView(await resumeJob(env,job,account.id))},202);
     }
-    if(path==='/api/account/assets'&&request.method==='GET'){const params=new URL(request.url).searchParams;return json({accountId:account.id,...await listAssets(env,account.id,{kind:params.get('kind'),cursor:params.get('cursor'),temporaryOnly:params.get('temporary')==='1',rating:params.get('rating'),provider:params.get('provider'),modelId:params.get('model')})});}
+    if(path==='/api/account/assets'&&request.method==='GET'){
+      const params=new URL(request.url).searchParams;
+      const page=await listAssets(env,account.id,{kind:params.get('kind'),cursor:params.get('cursor'),temporaryOnly:params.get('temporary')==='1',rating:params.get('rating'),provider:params.get('provider'),modelId:params.get('model')});
+      // `match` is attached here, not inside listAssets, which the agents' list_assets
+      // also returns verbatim: an agent reads scores in its own shape (agentMatches).
+      return json({accountId:account.id,...page,assets:await assetMatches(env,account.id,page.assets)});
+    }
     if(path==='/api/account/model-votes'&&request.method==='GET')return json({accountId:account.id,votes:await modelVotes(env,account.id)});
-    const assetMatch=path.match(/^\/api\/account\/assets\/([a-zA-Z0-9-]+)(\/(?:content|access|rating))?$/);
+    const assetMatch=path.match(/^\/api\/account\/assets\/([a-zA-Z0-9-]+)(\/(?:content|access|rating|match))?$/);
     if(assetMatch){
       const asset=await getAsset(env,assetMatch[1],account.id);if(!asset)return json({error:'Asset not found.'},404);
       if(request.method==='DELETE'&&!assetMatch[2]){await deleteAsset(env,asset.id,account.id);return json({ok:true});}
@@ -85,7 +92,15 @@ export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
         const rating=body?.rating===null?null:isRating(body?.rating)?body.rating:undefined;
         if(rating===undefined)throw new AccountError('Unsupported rating.',400,'invalid_request');
         await setAssetRating(env,asset.id,account.id,rating);
-        return json({asset:assetView({...asset,rating})});
+        return json({asset:(await assetMatches(env,account.id,[assetView({...asset,rating})]))[0]});
+      }
+      // The lazy in-browser scorer's write path: a result the studio started, or
+      // one the scorer container missed, is scored by the browser that shows it.
+      // Numbers only; a row that already has a score keeps it.
+      if(request.method==='POST'&&assetMatch[2]==='/match'){
+        const body=await request.json().catch(()=>{throw new AccountError('Invalid request.',400,'invalid_request');});
+        await recordBrowserMatches(env,account.id,asset.id,body);
+        return json({asset:(await assetMatches(env,account.id,[assetView(asset)]))[0]});
       }
       if(request.method==='POST'&&assetMatch[2]==='/access')return json(await mediaAccess(env,account.id,asset.id,'download'));
       if(request.method==='GET'&&assetMatch[2]==='/content'){

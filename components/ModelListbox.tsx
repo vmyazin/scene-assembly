@@ -21,6 +21,19 @@ export interface ModelListboxRow {
    * hand-written, so a model shows only what its catalog states.
    */
   tags?: ModelListboxTag[];
+  /**
+   * Why this row cannot be chosen right now, or nothing when it can. Shown as
+   * visible text under the name and read as the row's description, because a
+   * greyed row with no reason is a puzzle. Used while a character is in the
+   * scene: "No reference images. Remove Mara from the scene to use this Model."
+   * A disabled row stays visible so people can see what is excluded and why.
+   */
+  disabledReason?: string | null;
+  /**
+   * The Model takes character reference images. A small "Characters" badge,
+   * read out with the specs, so the choice is visible before a cast is added.
+   */
+  characters?: boolean;
 }
 
 export interface ModelListboxTag {
@@ -89,7 +102,8 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
   const [hiddenBelow, setHiddenBelow] = useState(0);
 
   const selectedIndex = rows.findIndex((row) => row.id === value);
-  const tabbableIndex = selectedIndex === -1 ? 0 : selectedIndex;
+  const firstEnabled = Math.max(0, rows.findIndex((row) => !row.disabledReason));
+  const tabbableIndex = selectedIndex === -1 || rows[selectedIndex]?.disabledReason ? firstEnabled : selectedIndex;
 
   // How many rows sit past the fold, so a scrolled list says it is one.
   const measure = () => {
@@ -113,12 +127,17 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
     rowRefs.current[selectedIndex]?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedIndex]);
 
+  // Arrow keys step over disabled rows: landing on one would select nothing.
+  const enabledFrom = (start: number, step: 1 | -1): number | undefined => {
+    for (let index = start; index >= 0 && index < rows.length; index += step) if (!rows[index].disabledReason) return index;
+    return undefined;
+  };
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number | undefined;
-    if (event.key === 'ArrowDown') next = Math.min(rows.length - 1, index + 1);
-    if (event.key === 'ArrowUp') next = Math.max(0, index - 1);
-    if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = rows.length - 1;
+    if (event.key === 'ArrowDown') next = enabledFrom(index + 1, 1);
+    if (event.key === 'ArrowUp') next = enabledFrom(index - 1, -1);
+    if (event.key === 'Home') next = enabledFrom(0, 1);
+    if (event.key === 'End') next = enabledFrom(rows.length - 1, -1);
     if (next === undefined || next === index) return;
     event.preventDefault();
     onChange(rows[next].id);
@@ -154,6 +173,8 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
           const selected = row.id === value;
           const nameId = `${baseId}-${index}-name`;
           const specsId = `${baseId}-${index}-specs`;
+          const reasonId = `${baseId}-${index}-reason`;
+          const disabled = Boolean(row.disabledReason);
           return (
             <button
               key={row.id}
@@ -163,11 +184,14 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
               type="button"
               role="option"
               aria-selected={selected}
+              aria-disabled={disabled || undefined}
               aria-labelledby={nameId}
-              aria-describedby={specsId}
+              aria-describedby={disabled ? `${reasonId} ${specsId}` : specsId}
               tabIndex={index === tabbableIndex ? 0 : -1}
               className="model-listbox-row"
-              onClick={() => onChange(row.id)}
+              onClick={() => {
+                if (!disabled) onChange(row.id);
+              }}
               onKeyDown={(event) => handleKeyDown(event, index)}
             >
               <span className="model-listbox-dot" aria-hidden="true" />
@@ -183,6 +207,16 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
                 {row.retiring && !rail ? (
                   <span className="model-listbox-badge" data-tone="warn" title={row.retiring.title} aria-hidden="true">
                     {row.retiring.label}
+                  </span>
+                ) : null}
+                {row.characters && !rail ? (
+                  <span className="model-listbox-badge" data-tone="characters" aria-hidden="true">
+                    Characters
+                  </span>
+                ) : null}
+                {disabled ? (
+                  <span id={reasonId} className="model-listbox-reason">
+                    {row.disabledReason}
                   </span>
                 ) : null}
                 {rail && row.tags?.length ? (
@@ -203,7 +237,7 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
                   data-column={columns[cellIndex]?.key}
                   id={cellIndex === 0 ? specsId : undefined}
                 >
-                  {cellIndex === 0 && <SpecsSummary cells={row.cells} columns={columns} retiring={row.retiring?.title} />}
+                  {cellIndex === 0 && <SpecsSummary cells={row.cells} columns={columns} retiring={row.retiring?.title} characters={row.characters} />}
                   <SpecCellView cell={cell} />
                 </span>
               ))}
@@ -231,14 +265,14 @@ function perImageDropped(cell: SpecCell): SpecCell {
 }
 
 /** One sentence of the row's specs for assistive tech, since the glyphs say nothing aloud. */
-function SpecsSummary({ cells, columns, retiring }: { cells: SpecCell[]; columns: SpecColumn[]; retiring?: string }) {
+function SpecsSummary({ cells, columns, retiring, characters }: { cells: SpecCell[]; columns: SpecColumn[]; retiring?: string; characters?: boolean }) {
   const parts = cells.map((cell, index) => {
     const name = columns[index]?.label ?? '';
     if (cell.kind === 'text') return `${name} ${cell.value}`;
     if (cell.kind === 'shapes') return `${name} ${cell.ratios.join(', ')}`;
     return cell.on ? cell.label : `no ${cell.label.toLowerCase()}`;
   });
-  return <span className="sr-only">{[...parts, ...(retiring ? [retiring] : [])].join(' · ')}</span>;
+  return <span className="sr-only">{[...parts, ...(characters ? ['Takes characters'] : []), ...(retiring ? [retiring] : [])].join(' · ')}</span>;
 }
 
 function SpecCellView({ cell }: { cell: SpecCell }) {

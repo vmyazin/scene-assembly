@@ -436,6 +436,38 @@
   `/docs/mcp.md`), because agents are told it lists every one; `cloud/tests/mcp-docs.test.ts`
   scans the tool list and the refusal codes and fails on anything the guide leaves out.
 
+- **Characters (the character library, `@handle`, cast, match scores, the face scorer)** →
+  first read `docs/codex/specs/2026-12-08-character-library-design.md` (its Decisions
+  override its body; Phase 1 is built, Phases 2 and 3 are not), then
+  `docs/codex/character-library.md` for the file map, local development and deploy steps.
+  Five rules, each paid for by a failure it prevents:
+  - **One compiler.** Prompt plus cast plus Model goes through `compileScene` in
+    `lib/characters/compile.ts`, in the studio and in MCP `prepareRequest` alike. It
+    uses relative imports so the Worker can load it, because a second copy makes an
+    agent's run differ from what the studio showed.
+  - **One access check.** Every account read or write of a character, from a route, an
+    MCP tool or the scorer, goes through the functions in `cloud/src/characters.ts`.
+    Those call `canAccessCharacter`. Never query `account_characters*` from anywhere
+    else, because sharing will later widen that one function, and a query that skips
+    it would leak a face. Agents get `read` and `reference` only. A foreign id and a
+    missing id give the same `not_found`.
+  - **One set of numbers.** The thresholds (drift below 0.36, admission at 0.45 raw
+    cosine, both placeholders) live only in `lib/characters/thresholds.ts`. Only the
+    raw cosine and the scorer id are stored, so retuning never needs a rescore.
+    Admission compares to the master image only, because comparing to added views
+    lets a character drift away from itself.
+  - **Lazy face models.** `onnxruntime-web` and the YuNet/SFace files load only through
+    a dynamic import of `lib/characters/scorer/browser.ts`, and only when a result or
+    the wizard has a character, because about 25 MB (the 14.8 MB runtime and 10 MB of
+    models) must never reach someone without one. Tests use `tests/characters/scorer/fake-scorer.ts` and never download a model.
+  - **Faces stay put.** Results shown in the UI are scored in the browser. Only jobs an
+    agent started are scored server-side, by `cloud/containers/face-scorer` (its own
+    container, never the YouTube importer's). Nothing stores an embedding.
+
+  Guests keep characters in IndexedDB `scene-assembly-characters`, never in the
+  gallery database, because gallery eviction and "Clear library" must not reach them.
+  "Add to account" is explicit and one-way.
+
 - **Video generation workspace layout** → first read
   `docs/codex/specs/2026-08-30-wan3-reference-video-design.md`, then compose setup,
   Prompt, and Result/Jobs through `components/GenerationWorkspaceLayout.tsx` because

@@ -15,6 +15,7 @@ import { googleAuthorization, googleEnabled, googleIdentity } from './google';
 import { createSession, currentAccount, revokeSession } from './sessions';
 import { cleanupImports, importRoutes, publicImportMedia } from './imports';
 import { youtubeRoutes } from './youtube/routes';
+import { characterRoutes, cleanupCharacters, publicCharacterMedia } from './characters';
 import { applyIngress, cleanupExpiredIngress } from './ingress';
 import { cleanupOrphanCharges } from './mcp/budget';
 import { agentRoutes } from './mcp/agent-routes';
@@ -47,6 +48,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if(mediaResponse)return mediaResponse;
     const importMediaResponse = await publicImportMedia(request,env);
     if(importMediaResponse)return importMediaResponse;
+    const characterMediaResponse = await publicCharacterMedia(request,env);
+    if(characterMediaResponse)return characterMediaResponse;
     const url = new URL(request.url);
     const path = url.pathname;
     // The browser legs of connecting an agent, both GETs the library sends the browser
@@ -67,6 +70,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if(youtubeResponse)return youtubeResponse;
     const importResponse = await importRoutes(request,env);
     if(importResponse)return importResponse;
+    const characterResponse = await characterRoutes(request,env);
+    if(characterResponse)return characterResponse;
     const lifecycleResponse=await lifecycleRoutes(request,env);
     if(lifecycleResponse)return lifecycleResponse;
     const jobResponse = await jobRoutes(request, env);
@@ -145,6 +150,7 @@ export async function runScheduledMaintenance(env:Env) {
     ()=>cleanupUploads(env),
     ()=>cleanupRetainedAssets(env),
     ()=>cleanupImports(env),
+    ()=>cleanupCharacters(env),
     ()=>cleanupTerminalJobObjects(env),
     ()=>cleanupObjects(env),
     ()=>cleanupExpiredIngress(env),

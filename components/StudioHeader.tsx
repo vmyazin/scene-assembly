@@ -21,7 +21,7 @@ import { usePromptLibraryStore } from '@/store/usePromptLibraryStore';
 
 interface StudioHeaderProps {
   /** Which workspace reads as current. */
-  active: 'home' | 'image' | 'video' | 'timeline';
+  active: 'home' | 'image' | 'video' | 'timeline' | 'characters';
   /**
    * How the studio switches workspaces in place. Omitted by routes that reach
    * the studio by navigating instead — the editor has its own page, so its
@@ -242,6 +242,19 @@ export default function StudioHeader({
               ) : (
                 <Link href="/?workspace=video" className={`${pill} ${idle}`}>
                   Video
+                </Link>
+              )}
+
+              {active === 'characters' ? (
+                <span
+                  aria-current="page"
+                  className={`${pill} bg-[var(--neon-cyan)]/15 text-[var(--neon-cyan)]`}
+                >
+                  Characters
+                </span>
+              ) : (
+                <Link href="/characters" title="Reusable characters for your prompts" className={`${pill} ${idle}`}>
+                  Characters
                 </Link>
               )}
 

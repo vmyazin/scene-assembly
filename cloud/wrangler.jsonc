@@ -31,9 +31,23 @@
   // Big Buck Bunny 30.0–60.0 s, amd64 under emulation on Apple Silicon, an upper bound):
   // 1 vCPU 168 s, 2 vCPU 93 s, 4 vCPU 49 s; native arm64 1 vCPU 69 s, 2 vCPU 31 s.
   // standard-2 (1 vCPU) cannot fit and standard-3 is not clearly inside it, so standard-4.
-  "containers": [{ "class_name": "YouTubeImporter", "image": "./containers/youtube/Dockerfile", "max_instances": 3, "instance_type": "standard-4" }],
-  "durable_objects": { "bindings": [{ "name": "YOUTUBE_IMPORTER", "class_name": "YouTubeImporter" }] },
-  "exports": { "YouTubeImporter": { "type": "durable-object", "storage": "sqlite" } },
+  //
+  // Face scorer for results an agent started with a character
+  // (docs/codex/specs/2026-12-08-character-library-design.md, "Where MCP results are scored").
+  // Its own container, not the importer's: scoring must not compete with imports for the
+  // importer's three instances or be rebuilt every time yt-dlp breaks. One Durable Object
+  // per account, so an instance only ever sees one account's faces and max_instances is
+  // the global cap; an account past the cap is not refused anything, its score stays
+  // pending and the owner's browser fills it in. The build context is the repository root
+  // because the image bundles lib/characters/scorer, the same pre- and post-processing the
+  // browser runs. standard-1 is a starting point and has NOT been measured the way the
+  // importer's size was: measure a ten-frame 1080p clip before trusting it.
+  "containers": [
+    { "class_name": "YouTubeImporter", "image": "./containers/youtube/Dockerfile", "max_instances": 3, "instance_type": "standard-4" },
+    { "class_name": "FaceScorerContainer", "image": "./containers/face-scorer/Dockerfile", "image_build_context": "../", "max_instances": 3, "instance_type": "standard-1" }
+  ],
+  "durable_objects": { "bindings": [{ "name": "YOUTUBE_IMPORTER", "class_name": "YouTubeImporter" }, { "name": "FACE_SCORER", "class_name": "FaceScorerContainer" }] },
+  "exports": { "YouTubeImporter": { "type": "durable-object", "storage": "sqlite" }, "FaceScorerContainer": { "type": "durable-object", "storage": "sqlite" } },
   // A disconnecting browser must abort the import's exec(), which reads request.signal.
   "compatibility_flags": ["enable_request_signal"],
   // `pnpm dev` must keep working without Docker; `pnpm dev:containers` turns them on.

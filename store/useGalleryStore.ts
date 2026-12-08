@@ -46,6 +46,8 @@ interface GalleryState {
     id: string,
     dims: { width?: number; height?: number; durationSeconds?: number; fps?: number }
   ) => Promise<void>;
+  /** Stores the face-match scores of a result that has a cast. Never pins or evicts anything. */
+  setMatch: (id: string, match: NonNullable<GalleryRecord['match']>) => Promise<void>;
   remove: (id: string) => Promise<void>;
   clear: () => Promise<void>;
 }
@@ -236,6 +238,22 @@ export const useGalleryStore = create<GalleryState>((set, get) => ({
       await galleryStorage().put(updated);
     } catch {
       // Dimensions are a cache. Failing to persist them must not fail the add.
+      return;
+    }
+    set((state) => ({
+      records: state.records.map((record) => (record.id === id ? updated : record)),
+    }));
+  },
+
+  setMatch: async (id, match) => {
+    const existing = get().records.find((record) => record.id === id);
+    if (!existing) return;
+
+    const updated: GalleryRecord = { ...existing, match };
+    try {
+      await galleryStorage().put(updated);
+    } catch {
+      // A score is recomputable. Failing to persist it must not surface as a storage error.
       return;
     }
     set((state) => ({

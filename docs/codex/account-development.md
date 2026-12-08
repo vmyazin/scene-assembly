@@ -80,6 +80,14 @@ memory; larger clips can use in-browser generation. Production continues to send
 scoped HTTPS input URLs. The local provider copy is removed after a terminal
 result; uncertain submissions retain it because a provider may still be using it.
 
+Characters (`docs/codex/character-library.md`) use the same local stack.
+`/api/account/characters*` creates and edits account characters, and the bytes travel
+over `/character-media/<token>` links, the way `/import-media/` does for imports. The
+scorer container does not run under `pnpm --dir cloud dev`. Set `DEV_FAKE_SCORER=1` in
+`cloud/.dev.vars` so a job an agent starts with a character gets a deterministic fake
+score (scorer id `dev-fake@1`). Without it, the score stays `pending` until the studio
+scores it and posts the numbers to `POST /api/account/assets/:id/match`.
+
 ## Real Google sign-in for local development
 
 Verified on 2026-09-05 using the Google Cloud project

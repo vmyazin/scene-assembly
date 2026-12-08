@@ -5,6 +5,7 @@ import { Download, Loader2, Video } from 'lucide-react';
 import JobElapsed from '@/components/JobElapsed';
 import LastFrameActions from '@/components/LastFrameActions';
 import VideoPlayer from '@/components/video/VideoPlayer';
+import ResultMatch from '@/components/characters/ResultMatch';
 import ResultRating from '@/components/ResultRating';
 import type { RatingTarget } from '@/lib/results/rating';
 
@@ -123,6 +124,7 @@ export function FinishedVideoActions({
 }) {
   return (
     <>
+      {rating && <ResultMatch target={rating} />}
       {rating && <ResultRating target={rating} />}
       <VideoDownloadLink href={url} filename={`${filenameBase}.${extension}`} busy={busy} label={label} onDownload={onDownload} />
       {children}
