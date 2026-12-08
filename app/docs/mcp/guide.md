@@ -63,7 +63,9 @@ A connection lasts 30 days from the day you approve it and is not extended by us
 
 ## What you approve
 
-The consent page shows the name the client gave itself, marked unverified, and the address it returns to. It lists what the agent will be able to do: start image and video jobs with your connected keys; cancel, resume or stop tracking jobs, including ones you started in the browser; copy files from any web link into your account's temporary storage; see your jobs, library and spend; and read your providers' remaining balances. It cannot see or change your provider keys.
+The consent page shows the name the client gave itself, marked unverified, and the address it returns to. It lists what the agent will be able to do: start image and video jobs with your connected keys; cancel, resume or stop tracking jobs, including ones you started in the browser; copy files from any web link into your account's temporary storage; see your jobs, library and spend; see your characters and use them in scenes; and read your providers' remaining balances. It cannot see or change your provider keys, and it cannot create, change or delete characters.
+
+Results an agent makes with one of your characters are compared to that character's master image on Scene Assembly's servers, to give each result a match score. Only the score is kept. Results you make in the browser are still scored in your browser.
 
 You choose three things:
 
@@ -169,6 +171,33 @@ A different type or byte count is refused by the upload link itself with an HTTP
 
 References go in order. `list_models` gives each mode's minimum and maximum count, and whether that mode accepts reference video or audio. In edit mode, pass the clip as `sourceVideo` instead of in `references`. Reference video and audio are separate arrays, not extra images. A reference video is MP4 or MOV. WebM is an edit source only. A Seedance draft may include them; `finalize_draft` does not resend them. An account can hold up to 32 staged references, 256 MB in all, across the browser and every agent.
 
+## Characters
+
+Characters are reusable people you set up in the Scene Assembly studio: a locked face description, a master image, up to four angle views, and optional looks (outfits). An agent can list them, read them and put them in a scene. It cannot create, change or delete them; that happens in the studio only. Only characters saved to your account are visible to agents. A character kept only in your browser is not.
+
+1. **Find one.** `list_characters` returns each character's `characterId`, `name`, `handle`, `description`, `looks` (`lookId` and `label`), how many `views` it has, its `strength` (`good`, `great` or `best`), and `master` with a short-lived `thumbnailUrl` to a 256 px image. `get_character` returns one in full: each look's outfit description, its view slots, the master inline as a small WebP, and `models`, every model on a connected provider that can take it, with `referenceCapacity` and `viewsSent` (how many of its images that model is sent when it is the only character in the scene).
+
+   ```json
+   { "handle": "Mara" }
+   ```
+
+2. **Price the scene.** Pass `characters` to `estimate_cost`, or write `@handle` in the prompt; both give the same result. Each entry is `{ "characterId": … }` or `{ "handle": … }`, with an optional `lookId`. The run must use `inputMode: "reference"` on a model `get_character` lists. The response has `compiled`: the prompt that will be sent, which view of which character sits in which reference slot (`slots`), how many views each character gets (`characters`), anything that did not fit (`dropped`), warnings, and `referencesStartAt`, where your own `references` begin.
+
+   ```json
+   { "provider": "runware", "modelId": "alibaba:wan@3.0", "mediaType": "video", "inputMode": "reference", "prompt": "@Mara hands @Tomas the umbrella outside the station.", "characters": [{ "characterId": "<from list_characters>", "lookId": "<from list_characters>" }] }
+   ```
+
+3. **Generate it** with the same fields and an `idempotencyKey`. The character images are copied into the job when it is accepted, so the job is not affected if the character changes later.
+
+How a scene is compiled, the same way the studio does it:
+
+- Each character's master image goes first, in cast order, then the image of each chosen look, then the angle views, one per character in turn, until the model's reference slots are full. Your own `references` take slots too and come after the character images.
+- The prompt starts with one line per character naming the image tokens that show them, followed by the locked face description and the look's outfit description, word for word. Each `@handle` in your prompt becomes the name and its master image token. An `@word` that names no character, such as `@Image1`, is left as written.
+- If a model cannot take the scene, the call is refused with `invalid_field` before anything is charged: a model without reference images (the message is the same one the studio shows), a mode other than `reference`, more characters than reference slots, or a prompt too long once the character lines are added. `field` says which argument to change. An unknown `characterId`, `handle` or one from another account is `not_found`.
+- A model with no image-token syntax gets plain `Image 1` wording. With more than one character it may not be able to tell which image is which person, and `compiled.warnings` says so.
+
+**Match scores.** A saved result made with characters has `match` in `get_job` outputs, `list_assets` and `view_asset`: one entry per character with `characterId`, `name`, `score` (0 to 100), `drifted`, `status` and, for video, `weakestAtSeconds`. `status` is `pending` until the result has been scored, `scored` once it has a number, and `unavailable` when it cannot be scored (no face was found, or the character has been deleted). `drifted` means the face may not be the character's: look at the shot before using it, and generate again if it is wrong. For a job that is already saved, `get_job` with `waitSeconds` waits for a pending score instead of returning straight away. If the server cannot score a result, it stays `pending` until you next open that result in the studio, which scores it in the browser.
+
 ## Budget
 
 - **The window rolls.** The limit covers the last 24 hours, counted back from each call, not a calendar day.
@@ -180,21 +209,23 @@ References go in order. `list_models` gives each mode's minimum and maximum coun
 
 ## Tools
 
-The server offers 14 tools. `delete_asset` is offered only when you allowed the agent to delete files.
+The server offers 16 tools. `delete_asset` is offered only when you allowed the agent to delete files. No tool creates, changes or deletes a character.
 
 | Tool | What it does | Key inputs |
 | --- | --- | --- |
 | `list_models` | Models your connected providers can run. Filter by provider or model to get each mode's settings. | `provider`, `modelId`, `mediaType`, `inputMode` (all optional) |
-| `estimate_cost` | Prices a request and checks it against the agent's limit, without running it. | The same fields as `generate` |
+| `list_characters` | The account's characters, with handles, looks, how many views each has, and a short-lived thumbnail link. | None |
+| `get_character` | One character in full, its master inline, and the connected models that can take it. | `characterId` or `handle` |
+| `estimate_cost` | Prices a request and checks it against the agent's limit, without running it. With characters, also returns the compiled prompt and which image goes in which slot. | The same fields as `generate` |
 | `add_reference` | Stages a reference image, reference video, reference audio, or a source video for edit mode (from a file, a link, or a section of a YouTube video), and returns an `uploadId`. | `url`, `upload` with `mimeType` and `bytes`, or `youtube` with `url`, `startSeconds` and `endSeconds` |
-| `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider`, `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `idempotencyKey` |
+| `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider`, `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `characters`, `idempotencyKey` |
 | `finalize_draft` | Renders one Seedance 2.5 draft at 1080p. A new job and a separate charge. Do not resend the prompt or media. The length is the one saved on that draft; a different `durationSeconds` is refused. | `jobId` or `draftId`, `idempotencyKey` |
-| `get_job` | A job's state and, once saved, its outputs with download links. A Seedance draft includes `draftId`. Can wait for a change. | `jobId`, `waitSeconds` (0 to 25) |
+| `get_job` | A job's state and, once saved, its outputs with download links and, for a scene with characters, `match`. A Seedance draft includes `draftId`. Can wait for a change, including a pending match score. | `jobId`, `waitSeconds` (0 to 25) |
 | `list_jobs` | The account's recent jobs, newest first, including ones started in the browser. | `state` (`active`, `needs_attention`, `finished` or `all`), `limit` (up to 100) |
 | `cancel_job` | Cancels a job that is still queued and releases its charge. | `jobId` |
 | `resume_job` | Tries again on a job that needs attention, when its `failureReason` can be fixed by trying again. At most three times. | `jobId` |
 | `dismiss_job` | Stops tracking a job that needs attention. The provider may still finish it and charge for it. | `jobId`, `remove` (also takes it off the list) |
-| `list_assets` | The library's saved images and videos, newest first, 50 at a time, with the prompt, provider and model that made each one. | `kind`, `temporaryOnly`, `cursor` |
+| `list_assets` | The library's saved images and videos, newest first, 50 at a time, with the prompt, provider and model that made each one, and `match` for results made with characters. | `kind`, `temporaryOnly`, `cursor` |
 | `view_asset` | One saved file: an image inline as a WebP up to 1024 px plus a download link, or a video's download link. | `assetId` |
 | `delete_asset` | Permanently deletes a file from the library. Hidden unless you allowed it. | `assetId` |
 | `get_spend` | Account spend totals, this agent's limit and what is left, and optionally ledger entries and provider balances. | `entries` (up to 50), `balances` |
@@ -225,7 +256,7 @@ An HTTP 401 from the server is not a refusal. It means the connection was discon
 | `invalid_request` | No | The request was malformed, for example a `cursor` that did not come from `list_assets`. |
 | `invalid_references` | No | The same reference was passed twice, or a file is in the wrong role: images go in `references`, reference videos in `referenceVideos`, reference audio in `referenceAudios`, and an edit source in `sourceVideo`. WebM passed as a reference video is refused: it is an edit source. A clip over that model's own size or length is refused before the job is reserved. |
 | `invalid_token` | No | Scene Assembly built an invalid submission token. This should not happen; report it. |
-| `not_found` | No | No job or file with that id on this account. |
+| `not_found` | No | No job, file or character with that id on this account. A character from another account is `not_found` too. For a character in `generate`, it can also mean the character or one of its images was removed after `estimate_cost`: call `list_characters` again. |
 | `draft_unavailable` | No | That job is not a Seedance 2.5 draft, or it has no `draftId` yet. Generate a 480p draft and wait until `get_job` returns one. |
 | `local_fixture_mode` | No | Only on a local development server with fake generation switched on, which runs image jobs and edits only. |
 
@@ -287,6 +318,8 @@ An HTTP 401 from the server is not a refusal. It means the connection was discon
 - **Sign-in is OAuth 2.1.** Your client gets its own access token, valid for an hour and refreshed for up to 30 days. It is tied to your account and to this one connection, and disconnecting stops it on the next call.
 - **Keys stay on the server.** Jobs run with the provider keys stored on your account. No tool returns a key, and an agent cannot add, read or change one.
 - **Download links are short-lived and open.** A link from `get_job` or `view_asset` expires after ten minutes, and anyone holding it can download the file until then. Do not paste links anywhere public; call the tool again for a fresh one.
+- **Character thumbnails show a face.** A `thumbnailUrl` from `list_characters` or `get_character` is a 256 px copy of the master image, expires after ten minutes and works for whoever holds it. Never share one. The full-size images are never given to an agent; they are only copied into the jobs it starts.
+- **Agent results are scored on the server.** A result an agent makes with a character is compared to that character's master image by Scene Assembly's own scoring service, which reads both through short-lived links and keeps nothing. Only the numbers are stored; no face data is.
 - **Upload links are credentials too.** A `putUrl` accepts one file for 15 minutes from whoever holds it.
 - **Links you pass are fetched by Scene Assembly's server**, with no cookies or credentials of yours, and never from Scene Assembly's own addresses.
-- **An agent sees the whole account's work:** your jobs, prompts, library and spend, including what you made in the browser.
+- **An agent sees the whole account's work:** your jobs, prompts, library, spend and characters, including what you made in the browser.

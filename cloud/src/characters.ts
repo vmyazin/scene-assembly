@@ -35,6 +35,7 @@ import { deleteQueuedObject } from './cleanup';
 import { AccountError } from './jobs';
 import { mediaCors, mediaOrigin, serveObject } from './media';
 import { currentAccount } from './sessions';
+import { storeUpload } from './uploads';
 import { hash, json, randomToken, type Env } from './security';
 
 /** A character request is a description, five views' worth of numbers and a few looks. */
@@ -47,6 +48,8 @@ const VIEW_LINK_TTL_MS = 600_000;
 const STALE_CLAIM_MS = 300_000;
 const UPLOAD_PURPOSE = 'character-upload';
 const VIEW_PURPOSE = 'character-view';
+/** A reduced master for a connected agent (`list_characters`, `get_character`). */
+const THUMBNAIL_PURPOSE = 'character-thumbnail';
 
 // ---------------------------------------------------------------------------
 // Access
@@ -220,6 +223,73 @@ export async function characterViewObjects(env: Env, actor: CharacterActor, char
 }
 
 // ---------------------------------------------------------------------------
+// For connected agents (cloud/src/mcp/tools/characters.ts and request.ts)
+//
+// These answer null instead of throwing, so an MCP tool turns "missing",
+// "another account's" and "removed since" into its one `not_found`, and no
+// account-route error code leaks to an agent.
+
+/** Long edge of the reduced master an agent sees. A face is more sensitive than a generated image. */
+export const CHARACTER_THUMBNAIL_EDGE = 256;
+
+/** One ready view of a character this actor may `action`, with where its bytes are. Null otherwise. */
+export async function characterViewObject(env: Env, actor: CharacterActor, characterId: string, viewId: string, action: 'read' | 'reference') {
+  const row = await loadCharacter(env, actor, characterId, action);
+  if (!row) return null;
+  const view = await env.DB.prepare("SELECT * FROM account_character_views WHERE character_id=? AND view_id=? AND deleted=0 AND state='ready'").bind(row.id, viewId).first<CharacterViewRow>();
+  return view ? { character: row, view } : null;
+}
+
+/**
+ * A ten-minute link to a reduced WebP of the master (CHARACTER_THUMBNAIL_EDGE),
+ * never the original. Usable by whoever holds it, like a library download
+ * link, and checked again when it is used. Null when the actor may not read it.
+ */
+export async function characterThumbnailAccess(env: Env, actor: CharacterActor, characterId: string) {
+  const row = await loadCharacter(env, actor, characterId, 'read');
+  if (!row) return null;
+  const found = await characterViewObject(env, actor, characterId, row.master_view_id, 'read');
+  return found ? mint(env, actor.userId, found.view.id, THUMBNAIL_PURPOSE, VIEW_LINK_TTL_MS) : null;
+}
+
+/**
+ * Copies one view into the owner's staged job inputs, the way
+ * `copyAssetToUpload` copies a library file, so an accepted job keeps its
+ * images however the character changes later. Null when the character or view
+ * is gone or this actor may not reference it.
+ */
+export async function copyCharacterViewToUpload(env: Env, actor: CharacterActor, characterId: string, viewId: string): Promise<string | null> {
+  const found = await characterViewObject(env, actor, characterId, viewId, 'reference');
+  if (!found) return null;
+  const object = await env.ASSETS?.get(found.view.object_key);
+  if (!object) return null;
+  try {
+    return (await storeUpload(env, actor.userId, object.body, found.view.bytes, found.view.mime_type)).id;
+  } catch (error) {
+    await object.body.cancel().catch(() => {});
+    throw error;
+  }
+}
+
+/** The reduced master behind a thumbnail link. Never the original bytes: no resizer means no thumbnail. */
+async function serveThumbnail(request: Request, env: Env, view: CharacterViewRow): Promise<Response> {
+  const unavailable = () => json({ error: 'The thumbnail is temporarily unavailable.' }, 503);
+  if (!env.IMAGES || !env.ASSETS) return unavailable();
+  try {
+    const object = await env.ASSETS.get(view.object_key);
+    if (!object) return unavailable();
+    const result = await env.IMAGES.input(object.body)
+      .transform({ width: CHARACTER_THUMBNAIL_EDGE, height: CHARACTER_THUMBNAIL_EDGE, fit: 'scale-down' })
+      .output({ format: 'image/webp', quality: 80 });
+    const bytes = await result.response().arrayBuffer();
+    const headers = new Headers({ 'Cache-Control': 'private, no-store', 'Content-Type': 'image/webp', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Length': String(bytes.byteLength) });
+    return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers });
+  } catch {
+    return unavailable();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Writes
 
 function ruleStatus(error: CharacterRuleError) {
@@ -321,7 +391,7 @@ function retireViews(env: Env, owner: string, now: number, where: string, binds:
         used_bytes=MAX(used_bytes-COALESCE((SELECT SUM(v.bytes) FROM account_character_views v WHERE v.deleted=0 AND v.state='ready' AND ${where}),0),0),
         reserved_bytes=MAX(reserved_bytes-COALESCE((SELECT SUM(v.bytes) FROM account_character_views v WHERE v.deleted=0 AND v.state!='ready' AND ${where}),0),0)
       WHERE user_id=?`).bind(...binds, ...binds, owner),
-    env.DB.prepare(`DELETE FROM account_media_tokens WHERE purpose IN ('${UPLOAD_PURPOSE}','${VIEW_PURPOSE}') AND resource_id IN (SELECT v.id FROM account_character_views v WHERE v.deleted=0 AND ${where})`).bind(...binds),
+    env.DB.prepare(`DELETE FROM account_media_tokens WHERE purpose IN ('${UPLOAD_PURPOSE}','${VIEW_PURPOSE}','${THUMBNAIL_PURPOSE}') AND resource_id IN (SELECT v.id FROM account_character_views v WHERE v.deleted=0 AND ${where})`).bind(...binds),
     env.DB.prepare(`UPDATE account_character_views AS v SET deleted=1 WHERE v.deleted=0 AND ${where}`).bind(...binds),
   ];
 }
@@ -504,7 +574,7 @@ export async function publicCharacterMedia(request: Request, env: Env): Promise<
   const match = path.match(/^\/character-media\/([A-Za-z0-9_-]{43})$/);
   if (!match) return expired();
   const tokenHash = await hash(match[1]);
-  const token = await env.DB.prepare(`SELECT user_id,resource_id,purpose FROM account_media_tokens WHERE token_hash=? AND purpose IN ('${UPLOAD_PURPOSE}','${VIEW_PURPOSE}') AND expires_at>?`)
+  const token = await env.DB.prepare(`SELECT user_id,resource_id,purpose FROM account_media_tokens WHERE token_hash=? AND purpose IN ('${UPLOAD_PURPOSE}','${VIEW_PURPOSE}','${THUMBNAIL_PURPOSE}') AND expires_at>?`)
     .bind(tokenHash, Date.now()).first<{ user_id: string; resource_id: string; purpose: string }>();
   if (!token) return expired();
   const view = await env.DB.prepare(`SELECT v.*, c.user_id AS owner_id, c.visibility FROM account_character_views v JOIN account_characters c ON c.id=v.character_id
@@ -517,6 +587,7 @@ export async function publicCharacterMedia(request: Request, env: Env): Promise<
   if (!uploading) {
     if (!['GET', 'HEAD'].includes(request.method)) return respond(json({ error: 'Method not allowed.' }, 405));
     if (view.state !== 'ready') return expired();
+    if (token.purpose === THUMBNAIL_PURPOSE) return respond(await serveThumbnail(request, env, view));
     return respond(await serveObject(request, env, view.object_key, view.mime_type, view.bytes));
   }
 

@@ -59,6 +59,8 @@ describe('agent consent page', () => {
       'Cancel, resume or stop tracking jobs, including ones you started in the browser',
       'Copy files from any web link, including ones it finds itself, into your account’s temporary storage',
       'Read your providers’ remaining balances with your connected keys',
+      'See your characters and use them in scenes. It cannot create, change or delete them',
+      'Results it makes with a character are compared to that character’s master image on Scene Assembly’s servers to give a match score. Only the score is kept',
     ]));
     expect(screen.getByText(UNPRICED_MODELS_HINT)).toBeInTheDocument();
   });

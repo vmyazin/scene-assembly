@@ -4,7 +4,7 @@ import { estimateCloudJob } from '../../../../lib/spend/estimate';
 import { CLOUD_PROVIDERS, enabledProviders } from '../../providers';
 import { previewCharge } from '../budget';
 import { defineTool } from '../tool';
-import { connectedProviders, describeEstimate, prepareRequest, requestShape } from './request';
+import { compiledSummary, compiledView, connectedProviders, describeEstimate, prepareRequest, requestShape } from './request';
 import { priceEditSource } from './source-duration';
 
 export const listModels = defineTool({
@@ -45,7 +45,7 @@ export const listModels = defineTool({
 export const estimateCost = defineTool({
   name: 'estimate_cost',
   title: 'Estimate cost',
-  description: 'Price a generate request before running it, and check it against this agent\'s 24-hour spend limit. Takes the same fields as generate. Settings left out are filled with the model\'s defaults exactly as generate will fill them, and the response echoes them in values.',
+  description: 'Price a generate request before running it, and check it against this agent\'s 24-hour spend limit. Takes the same fields as generate. Settings left out are filled with the model\'s defaults exactly as generate will fill them, and the response echoes them in values. With characters (or an @handle in the prompt) the response also has compiled: the prompt that will be sent, which view of which character sits in which reference slot, and any views that did not fit.',
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object(requestShape),
@@ -57,10 +57,10 @@ export const estimateCost = defineTool({
     return {
       structured: {
         costUsd: figure.costUsd, confidence: figure.confidence, ...(figure.note ? { note: figure.note } : {}),
-        values: request.values, budget: outcome.status, allowed: outcome.ok,
+        values: request.values, ...(prepared.scene ? { compiled: compiledView(prepared.scene) } : {}), budget: outcome.status, allowed: outcome.ok,
         ...(outcome.ok ? {} : { refusal: outcome.code, ...(outcome.code === 'budget_exceeded' ? { roomAt: outcome.roomAt } : {}) }),
       },
-      text: describeEstimate(figure, outcome),
+      text: `${describeEstimate(figure, outcome)}${prepared.scene ? ` ${compiledSummary(prepared.scene)}` : ''}`,
     };
   },
 });

@@ -20,7 +20,9 @@ export function serverInstructions(env: Env): string {
     'To edit part of a YouTube video, stage it with add_reference({ youtube: { url, startSeconds, endSeconds, provider, modelId } }) and pass the uploadId as sourceVideo; tell the person if an import is refused rather than retrying before retryAfterSeconds.',
     'Seedance 2.5 drafts are off unless you set values.draft to true, which renders a 480p preview. An edit draft is priced from the source clip\'s length, read from the file. When get_job returns a draftId, call finalize_draft with that jobId: the length is taken from the draft. Finalize is its own charge.',
     'Every job is charged against a spend limit the person set for this agent. A budget_exceeded refusal includes roomAt, when enough room frees up: tell the person rather than retrying sooner.',
-    'Download links expire after a few minutes and work for anyone holding them. Do not share them.',
+    'To put one of the person\'s characters in a scene, find it with list_characters (get_character lists the models that take it), then pass characters: [{ characterId, lookId }] to estimate_cost and generate with inputMode "reference", or write @handle in the prompt. estimate_cost shows the compiled prompt. You can read and use characters but not create, change or delete them.',
+    'A result made with characters has match: a 0 to 100 score per character, compared to its master image on Scene Assembly\'s servers. pending means the score is not ready yet; get_job with waitSeconds waits for it. drifted means check the shot before using it.',
+    'Download links and character thumbnails expire after a few minutes and work for anyone holding them. Do not share them: a thumbnail shows a real person\'s face.',
     ...(guide ? [`Setup, every tool and every refusal code: ${guide}`] : []),
   ].join('\n');
 }
