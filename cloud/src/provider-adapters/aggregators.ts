@@ -23,6 +23,15 @@ import { moderationValueError } from '../../../lib/moderation/values';
 import { moderationCapability } from '../../../lib/moderation/capabilities';
 import type { ModerationLevel } from '../../../lib/moderation/level';
 
+/**
+ * Reference images an aggregator image job may carry, before the model's own
+ * `maxInputImages`. Atlas's editors take 16 (GPT Image 2.5 Edit), PiAPI's
+ * Nano Banana 2 and Runware's and Comet's Nano Banana 3 take 14. Comet's other
+ * image models are text-only, so their entries (no `maxInputImages`) still
+ * stop at one. 16 is the ceiling `validateCloudJobRequest` puts on `referenceIds`.
+ */
+export const AGGREGATOR_IMAGE_CAP: Record<ProviderId, number> = { piapi: 14, atlas: 16, runware: 14, comet: 14 };
+
 /** Each rejection names what was wrong. One shared sentence hid which of a
  *  dozen checks fired, which sent people hunting through the wrong settings —
  *  a first-and-last-frame job read as an image-format problem. */
@@ -96,7 +105,9 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
     // as the `images` array the endpoints document. Capping Atlas at one here
     // would make the limit on the model card a lie in cloud mode. 16 is the
     // ceiling `validateCloudJobRequest` already puts on `referenceIds`.
-    const maxImages = Math.min(model.maxInputImages ?? 1, r.provider === 'piapi' ? 14 : r.provider === 'atlas' ? 16 : r.provider === 'runware' ? 10 : 1);
+    // Runware and Comet reach 14 for Nano Banana 3; their other image models
+    // list fewer (or none, which is one) and stay held to that.
+    const maxImages = Math.min(model.maxInputImages ?? 1, AGGREGATOR_IMAGE_CAP[r.provider]);
     if (count > maxImages) return invalid(`${model.label} takes up to ${maxImages} input image${maxImages === 1 ? '' : 's'} in a background job. Remove ${count - maxImages}.`);
   } else if (r.inputMode !== 'text') {
     const capability = resolveVideoInput(r.provider, r.modelId, r.inputMode);
@@ -119,10 +130,12 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
   // Only some Atlas image models publish a tier, so the catalog entry is what
   // says whether one is accepted and which labels are real.
   if (r.provider === 'atlas' && resolution !== undefined && (r.mediaType !== 'image' || !model.sizes?.some(s => s.label === String(resolution)))) return invalid(`"${String(resolution)}" is not a resolution ${model.label} publishes. Pick one from the list.`);
-  // A Runware image model takes a tier or a quality only when its catalog
-  // entry lists them (Ideogram 4.6), and very low stops at 2K there.
+  // A Runware or Comet image model takes a tier or a quality only when its
+  // catalog entry lists them (Ideogram 4.6, Nano Banana 3), and very low
+  // stops at 2K there.
   const runwareImage = r.provider === 'runware' && r.mediaType === 'image';
-  if (runwareImage && resolution !== undefined && !model.sizes?.some(s => s.label === String(resolution))) return invalid(`"${String(resolution)}" is not a resolution ${model.label} publishes. Pick one from the list.`);
+  const tieredImage = (r.provider === 'runware' || r.provider === 'comet') && r.mediaType === 'image';
+  if (tieredImage && resolution !== undefined && !model.sizes?.some(s => s.label === String(resolution))) return invalid(`"${String(resolution)}" is not a resolution ${model.label} publishes. Pick one from the list.`);
   const quality = r.values.quality;
   if (quality !== undefined && !model.qualities?.options.some(option => option.value === quality)) return invalid(`"${String(quality)}" is not a quality ${model.label} publishes. Pick one from the list.`);
   const qualitySizes = model.qualities?.options.find(option => option.value === resolveImageQuality(model, quality))?.sizes;
@@ -136,7 +149,7 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
   const accepted = r.provider === 'piapi'
     ? ['aspectRatio','size','durationSeconds','resolution','audio']
     : r.provider === 'atlas' ? ['aspectRatio','size','durationSeconds','resolution', ...(model.backgrounds?.length ? ['background'] : [])]
-      : ['aspectRatio','size','durationSeconds', ...(runwareImage && model.sizes?.length ? ['resolution'] : [])];
+      : ['aspectRatio','size','durationSeconds', ...(tieredImage && model.sizes?.length ? ['resolution'] : []), ...(runwareImage && model.backgrounds?.length ? ['background'] : [])];
   if (model.qualities) accepted.push('quality');
   if (model.draftPreview) accepted.push('draft');
   if (relaxable) accepted.push('moderation');
@@ -172,7 +185,7 @@ export const aggregatorAdapter: GenerationAdapter = {
     };
     if (r.mediaType === 'image') {
       if (provider === 'comet') {
-        const result = await cometGenerateImage(common);
+        const result = await cometGenerateImage({...common, ...(typeof r.values.resolution === 'string' ? {resolution: r.values.resolution} : {})});
         if (result.base64) return {result:await stageImage(env,job,result.base64,result.mimeType || 'image/png')};
         if (result.url) return {result:{sources:[{url:result.url}]}};
         throw new Error('Missing output');
@@ -184,7 +197,7 @@ export const aggregatorAdapter: GenerationAdapter = {
         imageInput: model.imageInput,
         ...(provider === 'piapi' || provider === 'atlas' || provider === 'runware' ? {resolution: r.values.resolution as string | undefined} : {}),
         ...(typeof r.values.quality === 'string' ? { quality: r.values.quality } : {}),
-        ...(provider === 'atlas' && (background === 'auto' || background === 'opaque' || background === 'transparent') ? { background } : {}),
+        ...((provider === 'atlas' || provider === 'runware') && (background === 'auto' || background === 'opaque' || background === 'transparent') ? { background } : {}),
       });
       return {handle: {id: result.taskId}};
     }

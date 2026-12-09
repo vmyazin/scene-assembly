@@ -9,8 +9,8 @@ import {
 } from '../../lib/kie/catalog';
 
 describe('Kie model catalog', () => {
-  it('contains nine image and seven video model families (GPT Image 2.6 is two: Sunburst and Flare)', () => {
-    expect(KIE_MODELS.filter((model) => model.mediaType === 'image')).toHaveLength(9);
+  it('contains ten image and seven video model families (GPT Image 2.6 is two: Sunburst and Flare)', () => {
+    expect(KIE_MODELS.filter((model) => model.mediaType === 'image')).toHaveLength(10);
     expect(KIE_MODELS.filter((model) => model.mediaType === 'video')).toHaveLength(7);
   });
 

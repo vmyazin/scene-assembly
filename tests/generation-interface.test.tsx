@@ -300,19 +300,21 @@ describe('GenerationInterface engine selection', () => {
   });
 
   it('offers every Gemini image model with its price, and prices the press', () => {
-    // One Google AI Studio key runs Nano Banana 2.1, Pro and Lite. The rack is
-    // the same one every aggregator engine has.
+    // One Google AI Studio key runs Nano Banana 2.1, 3, Pro and Lite. The rack
+    // is the same one every aggregator engine has.
     useAppStore.setState({ engine: 'gemini', geminiImageModel: 'gemini-3-pro-image-preview' });
     renderInterface(textToImage);
 
     const rack = screen.getByRole('listbox', { name: 'Model' });
     expect(within(rack).getAllByRole('option').map((row) => row.textContent)).toEqual([
       expect.stringContaining('Nano Banana 2.1'),
+      expect.stringContaining('Nano Banana 3'),
       expect.stringContaining('Gemini 3 Pro Image'),
       expect.stringContaining('Gemini 3.1 Flash Lite Image'),
     ]);
     expect(within(rack).getByRole('option', { name: 'Nano Banana 2.1' }).textContent).toContain('$0.034');
     expect(within(rack).getByRole('option', { name: 'Gemini 3.1 Flash Lite Image' }).textContent).toContain('$0.034');
+    expect(within(rack).getByRole('option', { name: 'Nano Banana 3' }).textContent).toContain('8K');
     expect(screen.getByText(/Est\. ≈ \$0\.134 \/ image · Gemini 3 Pro Image/)).toBeTruthy();
 
     fireEvent.click(within(rack).getByRole('option', { name: 'Gemini 3.1 Flash Lite Image' }));
@@ -1853,6 +1855,47 @@ describe('MAI-Image-2.7 on fal', () => {
   });
 });
 
+describe('Nano Banana 3 on fal', () => {
+  beforeEach(() => {
+    useDraftStore.getState().reset();
+    mockedRunFalImage.mockReset();
+    mockedRunFalImage.mockResolvedValue({ url: 'https://v3b.fal.media/files/a.png', mimeType: 'image/png' });
+    useAppStore.setState({ engine: 'fal', falApiKey: 'fal_id:fal_secret', falImageModel: 'nano-banana-3' });
+  });
+
+  it('offers 8K and a background, and sends both with no seed', async () => {
+    renderInterface(textToImage);
+    openChip(/^Size/);
+    expect(within(screen.getByRole('radiogroup', { name: 'Resolution' })).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['1K', '2K', '4K', '8K']);
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Resolution' })).getByRole('radio', { name: '8K' }));
+    expect(screen.getByText('Est. ≈ $0.400 / image · Nano Banana 3')).toBeInTheDocument();
+    openChip(/^Background/);
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Background' })).getByRole('radio', { name: 'Transparent' }));
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'A glass banana' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
+    await waitFor(() => expect(mockedRunFalImage).toHaveBeenCalled());
+    const [args] = mockedRunFalImage.mock.calls[0];
+    expect(args.modelId).toBe('nano-banana-3');
+    expect(args.values).toMatchObject({ resolution: '8K', background: 'transparent' });
+    expect(args.values).not.toHaveProperty('seed');
+  });
+
+  it('narrows a leftover 8K to 4K on Nano Banana 2.1 and shows no background there', async () => {
+    useDraftStore.getState().rememberControlValues({ resolution: '8K' });
+    useAppStore.setState({ falImageModel: 'nano-banana-2.1' });
+    renderInterface(textToImage);
+    expect(screen.queryByRole('button', { name: /^Background/ })).toBeNull();
+    openChip(/^Size/);
+    expect(within(screen.getByRole('radiogroup', { name: 'Resolution' })).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['1K', '2K', '4K']);
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'A glass banana' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
+    await waitFor(() => expect(mockedRunFalImage).toHaveBeenCalled());
+    const [args] = mockedRunFalImage.mock.calls[0];
+    expect(args.values.resolution).toBe('4K');
+    expect(args.values).not.toHaveProperty('background');
+  });
+});
+
 describe('FLUX 3.1 Image on Runware', () => {
   const DURING = Date.parse('2026-12-10T12:00:00Z');
   const SALE_END = Date.parse('2026-12-17T16:00:00Z');
@@ -1922,7 +1965,7 @@ describe('Ideogram 4.6 on Runware', () => {
 
     const rack = screen.getByRole('listbox', { name: 'Model' });
     const rows = within(rack).getAllByRole('option').map((row) => row.textContent);
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(8);
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6 Precise Edit' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' })).toHaveAttribute('aria-selected', 'true');

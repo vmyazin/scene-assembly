@@ -200,6 +200,31 @@ const NANO_21_FIELDS = [
   selectField('thinking_level', 'Thinking', 'medium', ['minimal', 'medium', 'high']),
 ];
 
+/**
+ * Nano Banana 3 on fal, read 2026-12-09 from
+ * https://fal.ai/models/google/nano-banana-3/llms.txt, `/edit/llms.txt` and
+ * the queue OpenAPI documents
+ * (https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=google/nano-banana-3
+ * and `…/edit`). Text is `google/nano-banana-3`; references are
+ * `google/nano-banana-3/edit` (up to 14 `image_urls`, Google's limit; fal's
+ * schema states none). Same aspect enum as 2.1, resolution adds 8K, and
+ * `background` is auto / transparent / opaque. Transparent needs PNG, which is
+ * fal's `output_format` default and is never overridden here.
+ *
+ * Not offered: `seed` (Google rejects it on NB3 with a 400, and whether fal
+ * drops it first is unverified), `mask_url`, `video_url`, `pdf_url`,
+ * `enable_image_search`, `system_prompt`, and the `/upsample`, `/segment`,
+ * `/layer-decomposition`, `/svg-layering`, `/dense-perception` and
+ * `/video-to-image` endpoints.
+ */
+const NANO_3_FIELDS = [
+  selectField('aspect_ratio', 'Aspect ratio', 'auto', NANO_ASPECT_RATIOS),
+  selectField('resolution', 'Resolution', '1K', ['1K', '2K', '4K', '8K']),
+  booleanField('enable_web_search', 'Enable web search', false),
+  selectField('thinking_level', 'Thinking', 'medium', ['minimal', 'medium', 'high']),
+  selectField('background', 'Background', 'auto', ['auto', 'transparent', 'opaque']),
+];
+
 const nanoBananaImageModel = (
   id: string,
   label: string,
@@ -294,6 +319,16 @@ export const FAL_IMAGE_MODELS: FalModelDefinition[] = [
     'google/nano-banana-2.1/edit',
     NANO_21_FIELDS
   ),
+  // Second, so 2.1 stays `FAL_IMAGE_MODELS[0]`, the default.
+  nanoBananaImageModel(
+    'nano-banana-3',
+    'Nano Banana 3',
+    'nano-banana-3',
+    'Nano Banana 3. Text and multi-image editing at 1K, 2K, 4K or 8K, with optional web search, thinking and a transparent background.',
+    'google/nano-banana-3',
+    'google/nano-banana-3/edit',
+    NANO_3_FIELDS
+  ),
   maiImageModel(),
   nanoBananaImageModel(
     'nano-banana-2',
@@ -306,6 +341,24 @@ export const FAL_IMAGE_MODELS: FalModelDefinition[] = [
     'nano-banana-2.1'
   ),
 ];
+
+/** Size tiers smallest first, for narrowing a tier a model does not publish. */
+const FAL_TIER_ORDER = ['1K', '2K', '4K', '8K'];
+
+/**
+ * The resolution a fal model actually takes: the asked-for tier when the
+ * model lists it, else the largest listed tier below it, else the first. An
+ * 8K left over from Nano Banana 3 is sent to 2.1 as 4K and to MAI as 2K,
+ * rather than as an enum the endpoint rejects after the run is queued.
+ */
+export function falResolution(model: FalModelDefinition, requested: string | undefined): string {
+  const options = (model.variants[0]?.fields.find((field) => field.key === 'resolution')?.options ?? []).map((option) => String(option.value));
+  if (options.length === 0) return requested ?? '1K';
+  if (requested && options.includes(requested)) return requested;
+  const rank = FAL_TIER_ORDER.indexOf(requested ?? '');
+  const below = options.filter((option) => FAL_TIER_ORDER.indexOf(option) !== -1 && FAL_TIER_ORDER.indexOf(option) <= rank);
+  return below.at(-1) ?? options[0];
+}
 
 /** The image model a fal run uses when nobody has chosen. */
 export const FAL_IMAGE_MODEL: FalModelDefinition = FAL_IMAGE_MODELS[0];

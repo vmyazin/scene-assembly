@@ -70,7 +70,7 @@ export const ENGINES: EngineMeta[] = [
   {
     id: 'gemini',
     label: PROVIDER_LABELS.gemini,
-    blurb: 'Nano Banana 2.1 — every mode, your API key',
+    blurb: 'Nano Banana 2.1 and 3 — every mode, your API key',
     requiresApiKey: true,
     supportsInputImages: true,
     supportsGoogleSearch: true,
@@ -104,7 +104,7 @@ export const ENGINES: EngineMeta[] = [
   {
     id: 'fal',
     label: PROVIDER_LABELS.fal,
-    blurb: 'Nano Banana 2.1, on your own fal key',
+    blurb: 'Nano Banana 2.1 and 3, on your own fal key',
     requiresApiKey: true,
     supportsInputImages: true,
     supportsGoogleSearch: true,

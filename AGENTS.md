@@ -42,7 +42,9 @@
 
 - **Seedream 5.5, or which Seedream is current** → first read
   `docs/claude/specs/2026-11-12-seedream-5-5.md`. It is on Atlas at the
-  calculator's quote, 20% under the page's SKU table. Its edit bills every
+  page's SKU table, which is the calculator's list (`origin_price`); since
+  2026-12-08 its discount is Atlas's dated Giveback window in
+  `model-promotions.ts`, with Seedance 2.5 and Kling 4.0. Its edit bills every
   input image through `inputImageUsd`; 5.0 Pro includes the first through
   `extraInputImageUsd`, and merging the two fields misprices one of them.
   Saved 5.0 Pro selections are never migrated, because no default ever chose it.
@@ -81,6 +83,17 @@
   draws "Retiring <date>" and hides the model after the instant unless it is
   selected; it is not `deprecated`, because the model still runs. fal MAI 2K is
   an estimate (the page publishes 1K only).
+
+- **Nano Banana 3, 8K, or Comet's Gemini route** → first read
+  `docs/claude/specs/2026-12-09-nano-banana-3.md`. NB3 sits beside 2.1 on
+  Gemini, fal, Kie, Runware and Comet; 2.1 stays the default and is not
+  retired. Never send `temperature`, `topP`, `topK` or `seed` to it (Google
+  answers 400). 8K lives only in NB3's own size lists, and each engine narrows
+  a remembered size to its model. Runware sends the page's exact width/height
+  pair, never `resolution`, so the Shape chip decides the ratio. Comet's NB3
+  is `/v1beta/models/{model}:generateContent` (`comet-gemini.ts`), not the
+  OpenAI image route, and its `thought` image parts are drafts. fal prices
+  are derived from token rates, not quoted.
 
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).

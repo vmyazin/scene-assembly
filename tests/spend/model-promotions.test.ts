@@ -12,8 +12,14 @@ import {
 } from '@/lib/providers/catalog';
 import { KLING_4_FLASH_MODEL, KLING_4_FLASH_PROMOTION } from '@/lib/providers/kling-4-flash-promo';
 import {
+  ATLAS_KLING_40_GIVEBACK_PROMOTION,
+  ATLAS_KLING_40_MODELS,
   ATLAS_SEEDANCE_25_FLASH_MODELS,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
+  ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
+  ATLAS_SEEDANCE_25_MODELS,
+  ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION,
+  ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,
   HEYGEN_VIDEO_MODEL,
   HEYGEN_VIDEO_PROMOTION,
   MODEL_PROMOTIONS,
@@ -144,7 +150,9 @@ describe('list prices stored in the catalog', () => {
       expect(resolveCatalogRate(model, 10, 1, { size: '720p' }).costUsd).toBeCloseTo(0.857, 8);
       expect(resolveCatalogRate(model, 20, 1, { size: '720p' }).costUsd).toBeCloseTo(1.714, 8);
     }
-    expect(MODEL_PROMOTIONS.some((promotion) => promotion.modelIds.some((id) => id.includes('kling')))).toBe(false);
+    // Full Kling 4.0 is in Atlas's Giveback; Flash is not, nor is Kling Image 4.0.
+    const onSale = MODEL_PROMOTIONS.flatMap((promotion) => [...promotion.modelIds]);
+    for (const id of [...ATLAS_KLING_FLASH, KLING_IMAGE]) expect(onSale).not.toContain(id);
   });
 
   it('stores Kling Image 4.0 at list and prices the size and reference count sent', () => {
@@ -229,8 +237,10 @@ describe('Atlas Seedance 2.5 Flash sale', () => {
       expect(modelPromotionAt(id, endsAt - 1)).toBe(ATLAS_SEEDANCE_25_FLASH_PROMOTION);
       expect(modelPromotionAt(id, endsAt)).toBeUndefined();
     }
-    // The full Seedance 2.5 is a different id and has no dated offer.
+    // The full Seedance 2.5 is a different id. Its own offer, Atlas's
+    // Giveback, opens on Dec 8, after this window closed.
     expect(modelPromotionAt('bytedance/seedance-2.5/text-to-video', endsAt - 1)).toBeUndefined();
+    expect(modelPromotionAt('bytedance/seedance-2.5/text-to-video', endsAt)).toBeUndefined();
   });
 
   it('is 35% under list, as the calculator quotes', () => {
@@ -261,6 +271,142 @@ describe('Atlas Seedance 2.5 Flash sale', () => {
     expect(entry(endsAt + 60_000, endsAt - 1)?.costUsd).toBeCloseTo(0.1589 * 8, 8);
     expect(entry(endsAt + 60_000, endsAt)?.costUsd).toBeCloseTo(0.2445 * 8, 8);
     expect(entry(endsAt + 60_000)?.costUsd).toBeCloseTo(0.2445 * 8, 8);
+  });
+});
+
+describe('Atlas’s $1M AI Giveback', () => {
+  const GIVEBACK = [
+    ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
+    ATLAS_KLING_40_GIVEBACK_PROMOTION,
+    ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,
+    ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION,
+  ];
+  const { startsAt, endsAt } = ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION;
+
+  it('runs from the day it was read to 23:59 on Dec 31 in UTC+8, Atlas’s usual cutoff', () => {
+    for (const promotion of GIVEBACK) {
+      expect(MODEL_PROMOTIONS).toContain(promotion);
+      expect(new Date(promotion.startsAt).toISOString()).toBe('2026-12-08T00:00:00.000Z');
+      expect(new Date(promotion.endsAt).toISOString()).toBe('2026-12-31T15:59:00.000Z');
+      for (const id of promotion.modelIds) {
+        expect(findModel('atlas', id)).toBeDefined();
+        expect(modelPromotionAt(id, startsAt - 1)).toBeUndefined();
+        expect(modelPromotionAt(id, startsAt)).toBe(promotion);
+        expect(modelPromotionAt(id, endsAt - 1)).toBe(promotion);
+        expect(modelPromotionAt(id, endsAt)).toBeUndefined();
+      }
+    }
+  });
+
+  it('covers text, image and reference of Seedance 2.5 and Kling 4.0, and not Kling 4.0 Edit, Flash or Seedance 2.0', () => {
+    expect([...ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION.modelIds]).toEqual(['text', 'image', 'reference'].map((mode) => `bytedance/seedance-2.5/${mode}-to-video`));
+    expect([...ATLAS_KLING_40_GIVEBACK_PROMOTION.modelIds]).toEqual(['text', 'image', 'reference'].map((mode) => `kwaivgi/kling-v4.0/${mode}-to-video`));
+    const inside = startsAt + 1;
+    for (const id of ['kwaivgi/kling-v4.0/video-edit', ...ATLAS_KLING_FLASH, ...ATLAS_SEEDANCE_25_FLASH_MODELS]) {
+      expect(modelPromotionAt(id, inside)).toBeUndefined();
+    }
+    const seedance20 = PROVIDER_MODELS.atlas.filter((model) => model.id.startsWith('bytedance/seedance-2.0'));
+    expect(seedance20.length).toBeGreaterThan(0);
+    for (const model of seedance20) expect(withModelSale(model, inside)).toBe(model);
+    expect(findModel('atlas', 'kwaivgi/kling-v4.0/video-edit')!.price).toBe('price unknown');
+  });
+
+  // 5 s at each size: list from the calculator's `origin_price`, sale from
+  // its `price`, 2026-12-08. Seedance 2.5 is token-metered; the per-second
+  // rates are its 5-second figures.
+  describe.each(ATLAS_SEEDANCE_25_MODELS)('Seedance 2.5 %s', (id) => {
+    const model = findModel('atlas', id)!;
+    const cost = (at: number, size: string) => resolveCatalogRate(withModelSale(model, at), 5, 1, { size, inputImages: 0 }).costUsd;
+
+    it.each([
+      ['480p', 0.1761, 0.1180],
+      ['720p', 0.3811, 0.2553],
+      ['1080p', 0.9433, 0.6320],
+      ['1440p (upscaled)', 1.1148, 0.7469],
+      ['4K (upscaled)', 2.6926, 1.8041],
+    ])('prices %s at list before and after the window and on sale inside it', (size, list, sale) => {
+      expect(cost(startsAt - 1, size)).toBeCloseTo(list * 5, 8);
+      expect(cost(startsAt, size)).toBeCloseTo(sale * 5, 8);
+      expect(cost(endsAt - 1, size)).toBeCloseTo(sale * 5, 8);
+      expect(cost(endsAt, size)).toBeCloseTo(list * 5, 8);
+      expect(cost(Date.parse('2027-01-15T00:00:00Z'), size)).toBeCloseTo(list * 5, 8);
+    });
+
+    it('matches the calculator’s live 5-second 720p quote, to the cent', () => {
+      expect(cost(startsAt - 1, '720p')).toBeCloseTo(1.905427, 2);
+      expect(cost(startsAt, '720p')).toBeCloseTo(1.276636, 2);
+    });
+
+    it('shows the sale in the picker, the price and the note only inside the window', () => {
+      expect(providerVideoSpecs(withModelSale(model, startsAt)).map(textOf)[3]).toBe('$0.118/s');
+      expect(providerVideoSpecs(withModelSale(model, endsAt)).map(textOf)[3]).toBe('$0.1761/s');
+      expect(withModelSale(model, startsAt).price).toMatch(/^\$0\.118 \/ s @ 480p/);
+      expect(withModelSale(model, startsAt).note).toMatch(/Giveback, 33% off through Dec 31/);
+      expect(withModelSale(model, endsAt).note).not.toMatch(/Giveback/);
+      expect(withModelSale(model, endsAt)).toBe(model);
+    });
+  });
+
+  describe.each(ATLAS_KLING_40_MODELS)('Kling 4.0 %s', (id) => {
+    const model = findModel('atlas', id)!;
+    const cost = (at: number, size: string, seconds = 5) => resolveCatalogRate(withModelSale(model, at), seconds, 1, { size, inputImages: 0 }).costUsd;
+
+    it.each([
+      ['720p', 0.2041, 0.1184],
+      ['1080p', 0.3055, 0.1772],
+      ['1080p upscale', 0.26, 0.1508],
+      ['2K upscale', 0.39, 0.2262],
+      ['4K upscale', 0.52, 0.3016],
+    ])('prices %s at list before and after the window and on sale inside it', (size, list, sale) => {
+      expect(cost(startsAt - 1, size)).toBeCloseTo(list * 5, 8);
+      expect(cost(startsAt, size)).toBeCloseTo(sale * 5, 8);
+      expect(cost(endsAt - 1, size, 10)).toBeCloseTo(sale * 10, 8);
+      expect(cost(endsAt, size)).toBeCloseTo(list * 5, 8);
+    });
+
+    it('shows the sale in the picker, the price and the note only inside the window', () => {
+      expect(providerVideoSpecs(withModelSale(model, startsAt)).map(textOf)[3]).toBe('$0.1184/s');
+      expect(providerVideoSpecs(withModelSale(model, endsAt)).map(textOf)[3]).toBe('$0.2041/s');
+      expect(withModelSale(model, startsAt).note).toMatch(/Giveback, 42% off through Dec 31/);
+      expect(withModelSale(model, endsAt).note ?? '').not.toMatch(/Giveback|30% off|no end date/);
+    });
+  });
+
+  it('no longer quotes the old Kling 4.0 discount as its list price', () => {
+    for (const id of ATLAS_KLING_40_MODELS) {
+      const model = findModel('atlas', id)!;
+      expect(`${model.price} ${model.note}`).not.toMatch(/0\.14287|0\.21385|30% off|no end date/);
+    }
+  });
+
+  it('prices a saved Seedance 2.5 or Kling 4.0 account job from its submission time, not its finish time', () => {
+    const entry = (modelId: string, size: string, at: number, pricedAt?: number) => buildAccountSpendEntry({
+      jobId: 'job',
+      request: {
+        provider: 'atlas', modelId, mediaType: 'video', inputMode: 'text',
+        prompt: 'A lighthouse', values: { size, durationSeconds: 8 }, referenceIds: [],
+      },
+      result: { sources: [{}] },
+      at,
+      ...(pricedAt === undefined ? {} : { pricedAt }),
+    });
+    const after = endsAt + 60_000;
+    expect(entry(ATLAS_SEEDANCE_25_MODELS[0], '1080p', after, endsAt - 1)?.costUsd).toBeCloseTo(0.632 * 8, 8);
+    expect(entry(ATLAS_SEEDANCE_25_MODELS[0], '1080p', after, endsAt)?.costUsd).toBeCloseTo(0.9433 * 8, 8);
+    expect(entry(ATLAS_SEEDANCE_25_MODELS[0], '1080p', after)?.costUsd).toBeCloseTo(0.9433 * 8, 8);
+    expect(entry(ATLAS_KLING_40_MODELS[0], '720p', after, startsAt)?.costUsd).toBeCloseTo(0.1184 * 8, 8);
+    expect(entry(ATLAS_KLING_40_MODELS[0], '720p', after, startsAt - 1)?.costUsd).toBeCloseTo(0.2041 * 8, 8);
+    // A job that finished inside the window with no pricedAt prices at `at`.
+    expect(entry(ATLAS_KLING_40_MODELS[0], '720p', startsAt + 1)?.costUsd).toBeCloseTo(0.1184 * 8, 8);
+  });
+
+  it('tells an agent the sale price while it runs and list once it ends', () => {
+    const listed = () => describeModels(['atlas']).find((entry) => entry.modelId === ATLAS_KLING_40_MODELS[0])!;
+    vi.spyOn(Date, 'now').mockReturnValue(endsAt - 1);
+    expect(JSON.stringify(listed())).toContain('0.1184');
+    vi.mocked(Date.now).mockReturnValue(endsAt);
+    expect(JSON.stringify(listed())).not.toContain('0.1184');
+    expect(JSON.stringify(listed())).toContain('0.2041');
   });
 });
 

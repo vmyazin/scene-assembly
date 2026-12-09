@@ -73,7 +73,7 @@ export interface ImageResultCapture {
   falApiKey?: string;
   /** fal only: whether web search ran, which fal charges extra for. */
   webSearch?: boolean;
-  /** fal Nano Banana 2.1 `thinking_level`, when this run sent one. */
+  /** fal Nano Banana 2.1 or 3 `thinking_level`, when this run sent one. */
   thinkingLevel?: string;
 }
 
@@ -107,15 +107,18 @@ export function captureImageResult(args: ImageResultCapture): void {
       case 'piapi':
       case 'atlas':
       case 'comet':
+        // Through withModelSale at the run's time, so a dated sale (Atlas
+        // Seedream 5.5's Giveback) is recorded at the price that was charged.
         file(withFigure(base, resolveCatalogRate(
-          args.modelId ? findModel(args.engine, args.modelId) : undefined,
+          args.modelId ? withModelSale(findModel(args.engine, args.modelId), at) : undefined,
           undefined,
           1,
           {
             inputImages: args.inputImages,
             ...(args.engine === 'piapi' ? { size: args.resolution ?? '1K' } : {}),
-            // Atlas image tiers key off the same resolution label the control shows.
-            ...(args.engine === 'atlas' && args.resolution ? { size: args.resolution } : {}),
+            // Atlas and Comet (Nano Banana 3) image tiers key off the same
+            // resolution label the control shows.
+            ...((args.engine === 'atlas' || args.engine === 'comet') && args.resolution ? { size: args.resolution } : {}),
           }
         )));
         return;

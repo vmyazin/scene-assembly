@@ -171,7 +171,10 @@ export function buildAccountSpendEntry(args: BuildAccountSpendEntryArgs): Accoun
   // Atlas renders its first published size when a tiered request omits one,
   // the same way PiAPI renders 1K. Leaving the size blank prices that render
   // as unknown.
-  const imageResolution = request.mediaType === 'image' && (request.provider === 'piapi' || request.provider === 'atlas')
+  // Comet's Nano Banana 3 lists tiers the same way; its other image models
+  // list none and keep their unpriced `metered` entry.
+  const tieredComet = request.provider === 'comet' && Boolean(model?.sizes?.length);
+  const imageResolution = request.mediaType === 'image' && (request.provider === 'piapi' || request.provider === 'atlas' || tieredComet)
     ? (typeof request.values.resolution === 'string'
       ? request.values.resolution
       : request.provider === 'piapi' ? '1K' : model?.sizes?.[0]?.label)

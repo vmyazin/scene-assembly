@@ -20,11 +20,11 @@ const text = resolveFalVariant('mai-image-2.7', 'image', 'text');
 const edit = resolveFalVariant('mai-image-2.7', 'image', 'image');
 
 describe('MAI-Image-2.7 on fal', () => {
-  it('is in the fal image list after Nano Banana 2.1 and is not the default or deprecated', () => {
+  it('is in the fal image list after Nano Banana 2.1 and 3 and is not the default or deprecated', () => {
     expect(model).toMatchObject({ label: 'MAI-Image-2.7', fileCode: 'mai-image-2_7', provider: 'Microsoft', mediaType: 'image' });
     expect(model.deprecated).toBeUndefined();
     expect(FAL_IMAGE_MODEL.id).toBe('nano-banana-2.1');
-    expect(FAL_IMAGE_MODELS[1]).toBe(model);
+    expect(FAL_IMAGE_MODELS[2]).toBe(model);
   });
 
   it('uses fal’s endpoint ids verbatim, with image_urls for the edit', () => {

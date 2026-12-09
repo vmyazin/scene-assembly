@@ -15,6 +15,12 @@
  * Capabilities are Google's, not ours:
  * https://ai.google.dev/gemini-api/docs/image-generation and
  * https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-2.1, read 2026-10-15.
+ * Nano Banana 3 from
+ * https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3 and the
+ * same image-generation page, read 2026-12-09: GA on 2026-12-08, `imageSize`
+ * 1K/2K/4K/8K, 14 references, Google Search grounding. It refuses
+ * `temperature`, `topP`, `topK` and `seed` (HTTP 400 on Google Cloud), which
+ * the image request in `gemini.ts` never sends.
  * Prices live beside them in `lib/spend/rates.ts`, keyed by the ids here.
  */
 
@@ -55,6 +61,18 @@ export const GEMINI_IMAGE_MODELS: GeminiImageModel[] = [
     supportsGoogleSearch: true,
     maxInputImages: 14,
     note: 'Gemini Nano Banana 2.1 (gemini-nano-banana-2.1). High-efficiency image generation and editing at 1K, 2K and 4K, with Google Search grounding. The default.',
+  },
+  {
+    // Second, not first: 2.1 stays the default (`GEMINI_IMAGE_MODELS[0]`), and
+    // Google has announced no shutdown or replacement for it. NB3 is the same
+    // price as 2.1 at 1K–4K and adds 8K ($0.3402 an image).
+    id: 'gemini-nano-banana-3',
+    label: 'Nano Banana 3',
+    fileCode: 'nano-banana-3',
+    sizes: ['1K', '2K', '4K', '8K'],
+    supportsGoogleSearch: true,
+    maxInputImages: 14,
+    note: 'Gemini Nano Banana 3 (gemini-nano-banana-3). Google’s newest image generation and editing model, at 1K, 2K, 4K or 8K, with Google Search grounding. Same price as 2.1 up to 4K; 8K is $0.34 an image and can take several minutes.',
   },
   {
     id: 'gemini-3.1-flash-image',
