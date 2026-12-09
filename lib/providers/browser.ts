@@ -53,6 +53,11 @@ export async function submitProviderVideo(args: {
   frameAnchors?: string;
   keepOriginalSound?: boolean;
   sourceDurationSeconds?: number;
+  /**
+   * Shot chaining tier 2: a data URI sent as the first frame of a reference
+   * run, beside `images`. Only Models whose catalog entry `combinesWithFrames`.
+   */
+  firstFrame?: string;
 }): Promise<string> {
   const data = await post({ operation: 'create', ...args });
   if (!data.taskId) throw new Error('The provider did not return a task ID.');

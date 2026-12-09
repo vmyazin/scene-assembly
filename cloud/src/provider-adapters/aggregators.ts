@@ -287,6 +287,15 @@ export const aggregatorAdapter: GenerationAdapter = {
     let referenceVideos = provider === 'comet' ? [] : common.images.slice(r.referenceIds.length, r.referenceIds.length + videoIds.length);
     let referenceAudios = provider === 'comet' ? [] : common.images.slice(r.referenceIds.length + videoIds.length, r.referenceIds.length + videoIds.length + audioIds.length);
     common.images = common.images.slice(0, r.referenceIds.length);
+    // Shot chaining tier 2: the earlier shot's frame sits right after the cast's
+    // images (`ResultChain`) and goes as the first frame, beside the references.
+    // validateRequest allowed it only where the catalog `combinesWithFrames`.
+    let firstFrame: string | undefined;
+    if (provider === 'runware' && r.cast?.chain?.tier === 'first-frame') {
+      const at = r.cast.members.reduce((total, member) => total + member.viewIds.length, 0);
+      firstFrame = common.images[at];
+      common.images = [...common.images.slice(0, at), ...common.images.slice(at + 1)];
+    }
     const storedMedia: string[] = [];
     try {
       if (provider === 'runware' && isLocal(env) && (videoIds.length > 0 || audioIds.length > 0)) {
@@ -304,7 +313,7 @@ export const aggregatorAdapter: GenerationAdapter = {
       // A Runware cast goes by cached media id where the Model's page documents
       // one (cloud/src/character-media.ts); anything else is sent unchanged.
       const sent = await submitCastWithMediaCache(env, job, r, common.apiKey, common.images, images => create({
-        ...common, images, inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
+        ...common, images, ...(firstFrame ? {firstFrame} : {}), inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
         inputField: resolveVideoInput(provider, r.modelId, r.inputMode)?.field,
         durationSeconds: resolveDuration(provider, r.modelId, r.values.durationSeconds as number | undefined, r.inputMode),
         width: size?.width, height: size?.height, resolution: size?.preset,

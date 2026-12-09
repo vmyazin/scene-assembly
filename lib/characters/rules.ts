@@ -133,6 +133,11 @@ export function assertViewJoins(view: ViewShape, existing: readonly Pick<Charact
   if (view.slot === 'master') fail('The master image is locked. A different face is a different character.', 'master_locked');
   if (view.slot === 'look') return;
   if (existing.some((item) => item.slot === view.slot)) fail('That angle already has an image. Remove it first.', 'slot_taken');
+  // A generated angle or a promoted result frame has only its score to guard
+  // against drift creep, so it joins only with one (lib/characters/admission.ts).
+  if (view.match === null && (view.origin === 'ai-fill' || view.origin === 'result-frame')) {
+    fail('A generated or promoted view joins only with a match score against the master image.', 'below_admission');
+  }
   if (view.match !== null && !admitsView(view.match, view.slot)) {
     fail(
       `This image does not look enough like the master image (match ${view.match.toFixed(2)}, needs ${admissionThreshold(view.slot).toFixed(2)}).`,

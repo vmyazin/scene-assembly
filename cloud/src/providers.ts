@@ -9,7 +9,7 @@ import { isLocal, type Env } from './security';
 import { writeOutput, type ProviderResult } from './assets';
 import { resolveFalVariant } from '../../lib/fal/catalog';
 import { resolveKieVariant } from '../../lib/kie/catalog';
-import { findModel } from '../../lib/providers/catalog';
+import { findModel, resolveVideoInput } from '../../lib/providers/catalog';
 import { editPromptMode, parseEditReferencePlan } from '../../lib/providers/edit-references';
 import { referenceClipsFor } from '../../lib/providers/reference-clips';
 import type { ProviderId } from '../../lib/providers/types';
@@ -115,7 +115,28 @@ function requestCast(r: Partial<CloudJobRequest>): ResultCast | null {
       ...(member.lookId !== undefined ? { lookId: member.lookId.slice(0, 64) } : {}),
       viewIds: member.viewIds.slice(0, 16).map((id) => id.slice(0, 64)),
     })),
+    ...(cast.chain ? { chain: cast.chain } : {}),
   };
+}
+
+/**
+ * A chained shot keeps the earlier shot's frame right after the cast's images
+ * (`ResultChain`). Refused when there is no image there, and for tier 2 unless
+ * the Model's catalog entry `combinesWithFrames`: the vendor pages for the
+ * other Models say a first frame "cannot be used with" reference images.
+ */
+function chainError(request: CloudJobRequest): string | null {
+  const chain = request.cast?.chain;
+  if (!chain) return null;
+  const castImages = request.cast!.members.reduce((total, member) => total + member.viewIds.length, 0);
+  if (request.inputMode !== 'reference' || request.mediaType !== 'video' || request.referenceIds.length <= castImages) return 'A chained shot needs the frame it continues from after the character images.';
+  if (chain.tier === 'first-frame') {
+    const catalog = (['runware', 'atlas', 'comet', 'piapi'] as const).find((id) => id === request.provider);
+    if (catalog !== 'runware' || resolveVideoInput(catalog, request.modelId, 'reference')?.combinesWithFrames !== true) {
+      return 'This model cannot open on a frame and take character references in one request.';
+    }
+  }
+  return null;
 }
 
 export function validateRequest(env:Env,value:unknown):CloudJobRequest {
@@ -148,6 +169,8 @@ export function validateRequest(env:Env,value:unknown):CloudJobRequest {
   const request: CloudJobRequest = {provider:r.provider!,modelId:r.modelId!,mediaType:r.mediaType as 'image'|'video',inputMode:r.inputMode as CloudJobRequest['inputMode'],prompt:r.prompt!.trim(),values,referenceIds:r.referenceIds!,...(r.sourceVideoId?{sourceVideoId:r.sourceVideoId}:{}),...(referenceVideoIds.length?{referenceVideoIds}:{}),...(referenceAudioIds.length?{referenceAudioIds}:{}),...(editReferencePlan?{editReferencePlan}:{})};
   const cast = requestCast(r);
   if (cast) request.cast = cast;
+  const chained = chainError(request);
+  if (chained) throw new AccountError(chained, 400, 'invalid_settings');
   // fal, Kie and the synchronous adapters never look at these ids. inputUrls
   // would then hand a clip to them as another image on a paid run. Only a
   // catalog model that declares referenceClips for this mode may carry them.

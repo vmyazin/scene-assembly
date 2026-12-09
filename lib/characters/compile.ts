@@ -25,6 +25,7 @@ import {
   ANGLE_SLOTS,
   identityViews,
   type CastMember,
+  type ChainTier,
   type Character,
   type CharacterLook,
   type CharacterView,
@@ -66,6 +67,12 @@ export interface ReferenceSupport {
    * studio and MCP compile the same scene.
    */
   sendsById: boolean;
+  /**
+   * One request may carry a true first frame and these references together
+   * (`combinesWithFrames` in the catalog, read from the vendor's page): shot
+   * chaining tier 2.
+   */
+  combinesWithFrames: boolean;
   /** Absent when the Model declares no token syntax; `Image N` wording is the fallback. */
   promptSyntax?: VideoPromptSyntax;
   maxPromptLength?: number;
@@ -101,6 +108,7 @@ export function referenceSupport(provider: string, modelId: string): ReferenceSu
     inlineCapacity,
     vendorMax: capability.maxImages,
     sendsById,
+    combinesWithFrames: capability.combinesWithFrames === true,
     ...(capability.promptSyntax ? { promptSyntax: capability.promptSyntax } : {}),
     ...(model.maxPromptLength ? { maxPromptLength: model.maxPromptLength } : {}),
   };
@@ -338,7 +346,26 @@ export type CompileBlock =
   | { code: 'unknown-look'; characterId: string; lookId: string; message: string }
   | { code: 'no-master'; characterId: string; message: string }
   | { code: 'too-many-characters'; capacity: number; characters: number; message: string }
-  | { code: 'prompt-too-long'; limit: number; overage: number; message: string };
+  | { code: 'prompt-too-long'; limit: number; overage: number; message: string }
+  | { code: 'chain-unsupported'; message: string };
+
+/**
+ * The frame a chained shot continues from (`CompileInput.chain`). It is not a
+ * character view, so the caller supplies its bytes.
+ */
+export interface CompiledChain {
+  tier: ChainTier;
+  /**
+   * Where the frame goes in the request's image list, from 0: right after the
+   * cast's images. A `first-frame` scene sends it as the first frame instead,
+   * but an account job still stores it at this index (`ResultChain`).
+   */
+  index: number;
+  /** How the prompt names it: the next token after the cast (tier 1), or the first image (tier 2). */
+  token: string;
+  /** The fixed line the compiled prompt carries for it. */
+  line: string;
+}
 
 /** One character sent as a Kling element. Indexes are into `CompiledScene.images`. */
 export interface CompiledElement {
@@ -384,6 +411,8 @@ export interface CompiledScene {
   inlineCapacity: number;
   /** What the result should remember. Undefined when the scene has no cast. */
   cast?: ResultCast;
+  /** Present when the scene continues from an earlier shot's frame. */
+  chain?: CompiledChain;
   /**
    * Present when the Model takes each character as an element (`ElementSupport`):
    * the scene then runs as an edit, and these groups become the edit's
@@ -410,6 +439,33 @@ export interface CompileInput {
   looseReferences?: number;
   /** Element Models only: image files the person attached themselves, elements' stills included. */
   looseFiles?: number;
+  /**
+   * Continue from an earlier shot's frame (spec, Consistency engine (c)). The
+   * caller has already match-checked the frame against every master
+   * (lib/characters/chain.ts). `reference` works on every reference Model;
+   * `first-frame` only where the Model `combinesWithFrames`. Element Models
+   * (an edit of a source clip) take neither.
+   */
+  chain?: ChainTier;
+}
+
+/** Tier 1's fixed line, the spec's wording. */
+export function chainReferenceLine(token: string): string {
+  return `Continue from ${token}: same framing, lighting and outfit.`;
+}
+
+/** Tier 2's line: the frame is the shot's real opening frame. */
+export function chainFirstFrameLine(token: string): string {
+  return `The shot opens on ${token}, the last frame of the previous shot. Continue from it with the same lighting and outfit.`;
+}
+
+/** Why this Model cannot continue a shot the way asked, or null when it can. */
+export function chainUnsupportedReason(support: CastSupport, tier: ChainTier): string | null {
+  if (support.kind === 'elements') return `${support.label} edits a source clip, so it cannot continue from a frame. Choose a Character references Model.`;
+  if (tier === 'first-frame' && !support.combinesWithFrames) {
+    return `${support.label} cannot open on a frame and take character references in one request. Continue with the frame as a reference instead.`;
+  }
+  return null;
 }
 
 function alsoShown(tokens: readonly string[]): string {
@@ -438,6 +494,7 @@ export function compileScene(input: CompileInput): CompileResult {
   if (!resolved.ok) return resolved;
   const { members } = resolved;
   const loose = Math.max(0, Math.floor(input.looseReferences ?? 0));
+  // Chaining continues a cast; with nobody in the scene there is nothing to compile.
   if (members.length === 0) {
     return { ok: true, prompt: input.prompt, images: [], members: [], dropped: [], warnings: [], capacity: 0, looseReferenceOffset: 0, sendsById: false, inlineCapacity: 0 };
   }
@@ -455,20 +512,32 @@ export function compileScene(input: CompileInput): CompileResult {
     }
   }
 
-  const capacity = Math.max(0, support.capacity - loose);
+  const chainTier = input.chain;
+  if (chainTier) {
+    const reason = chainUnsupportedReason(support, chainTier);
+    if (reason) return { ok: false, block: { code: 'chain-unsupported', message: reason } };
+  }
+  // The chained frame takes one slot of its own, ahead of any angle: for tier 2
+  // too, because the vendor counts frame and reference images together.
+  const reserved = chainTier ? 1 : 0;
+  const capacity = Math.max(0, support.capacity - loose - reserved);
   if (members.length > capacity) {
     const count = `${members.length} ${members.length === 1 ? 'character' : 'characters'}`;
     const takes = support.kind === 'elements'
       ? `This Model takes ${support.capacity} elements and reference images together`
       : `This Model takes ${support.capacity} reference ${support.capacity === 1 ? 'image' : 'images'}`;
+    const used = [
+      ...(loose ? [`${loose} ${loose === 1 ? 'is your own reference' : 'are your own references'}`] : []),
+      ...(reserved ? ['1 is the frame this shot continues from'] : []),
+    ];
     return {
       ok: false,
       block: {
         code: 'too-many-characters',
         capacity,
         characters: members.length,
-        message: loose
-          ? `${takes}. ${loose} ${loose === 1 ? 'is your own reference' : 'are your own references'}, which leaves ${capacity} for ${count}. Remove a reference or a character, or choose a Model with more.`
+        message: used.length
+          ? `${takes}. ${listed(used).replace(/^./, (first) => first.toUpperCase())}, which leaves ${capacity} for ${count}. ${reserved ? 'Remove a character, stop continuing from the shot, or choose a Model with more.' : 'Remove a reference or a character, or choose a Model with more.'}`
           : `${takes} and the scene has ${count}. Remove a character or choose a Model with more.`,
       },
     };
@@ -505,9 +574,12 @@ export function compileScene(input: CompileInput): CompileResult {
     });
   }
 
+  // Tier 2 sends the frame as the first frame, and the vendor numbers images
+  // across the first frame then the references, so every reference moves up one.
+  const tokenShift = chainTier === 'first-frame' ? 1 : 0;
   const images: CompiledImage[] = chosen.map(({ member, view, role }, index) => ({
     index,
-    token: clipToken(support.promptSyntax, 'Image', index),
+    token: clipToken(support.promptSyntax, 'Image', index + tokenShift),
     characterId: members[member].character.id,
     viewId: view.id,
     slot: view.slot,
@@ -558,8 +630,14 @@ export function compileScene(input: CompileInput): CompileResult {
     warnings.push({ code: 'no-token-syntax', message: 'This Model cannot be told which image is which person.' });
   }
 
+  let chain: CompiledChain | undefined;
+  if (chainTier) {
+    const token = clipToken(support.promptSyntax, 'Image', chainTier === 'first-frame' ? 0 : images.length);
+    chain = { tier: chainTier, index: images.length, token, line: chainTier === 'first-frame' ? chainFirstFrameLine(token) : chainReferenceLine(token) };
+  }
+
   const tokenByCharacter = new Map(compiledMembers.map((member) => [member.characterId, member]));
-  const prompt = [...castLines, rewriteMentions(input.prompt, members, tokenByCharacter)].join(CAST_LINE_SEPARATOR);
+  const prompt = [...castLines, ...(chain ? [chain.line] : []), rewriteMentions(input.prompt, members, tokenByCharacter)].join(CAST_LINE_SEPARATOR);
   const tooLong = promptTooLong(prompt, support);
   if (tooLong) return tooLong;
 
@@ -571,9 +649,11 @@ export function compileScene(input: CompileInput): CompileResult {
     dropped,
     warnings,
     capacity,
-    looseReferenceOffset: images.length,
+    // The person's own references are numbered after the frame too, in both tiers.
+    looseReferenceOffset: images.length + (chain ? 1 : 0),
     sendsById: support.sendsById,
     inlineCapacity: support.inlineCapacity,
+    ...(chain ? { chain } : {}),
     cast: {
       prompt: input.prompt,
       members: compiledMembers.map((member) => ({
@@ -583,6 +663,7 @@ export function compileScene(input: CompileInput): CompileResult {
         ...(member.lookId !== undefined ? { lookId: member.lookId } : {}),
         viewIds: member.viewIds,
       })),
+      ...(chain ? { chain: { tier: chain.tier } } : {}),
     },
   };
 }

@@ -96,6 +96,15 @@ export interface ProviderVideoInputCapability {
    * cap `clientMaxImages` exists for (lib/characters/compile.ts).
    */
   mediaIds?: true;
+  /**
+   * The vendor documents one request carrying a true first frame
+   * (`frameImages`) together with these reference images. Shot chaining tier 2
+   * (lib/characters/compile.ts) opens a shot on the previous one's last frame
+   * and still sends the cast only where this is set. Set only on a `reference`
+   * entry, only where the Model's own page says so, with the URL and the date
+   * it was read: most pages say the two "cannot be used" together.
+   */
+  combinesWithFrames?: true;
 }
 
 /**
@@ -482,6 +491,12 @@ export interface VideoRequest {
   prompt: string;
   /** Frame/reference images as data URLs, in order. */
   images?: string[];
+  /**
+   * Shot chaining tier 2: the true first frame of a reference run, sent as
+   * `frameImages` beside `images` as `referenceImages`. Only for a Model whose
+   * reference capability `combinesWithFrames`; the caller checks the catalog.
+   */
+  firstFrame?: string;
   /** Reference videos already stored with the provider (Runware UUID or a hosted URL). */
   referenceVideos?: string[];
   /** Reference audio clips, same transport as reference videos. */

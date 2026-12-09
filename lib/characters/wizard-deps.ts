@@ -21,12 +21,18 @@ import { findModel } from '@/lib/providers/catalog';
 import { followProviderVideo } from '@/lib/providers/follow-video';
 import type { ProviderId } from '@/lib/providers/types';
 import { captureImageResult, captureProviderJob } from '@/lib/spend/capture';
+import { useAccountStore } from '@/store/useAccountStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useGalleryStore } from '@/store/useGalleryStore';
 import { useProviderJobsStore } from '@/store/useProviderJobsStore';
 
-import type { PortraitOption, TestShotPlan } from './paid-runs';
-import { configureResultScoring, scoreResultMedia } from './result-match';
+import type { RatingTarget } from '@/lib/results/rating';
+import { sampleVideoImages } from '@/lib/video-frame';
+
+import { currentAccountScope } from './account-client';
+import type { FillOption, PortraitOption, TestShotPlan } from './paid-runs';
+import { configureResultScoring, scoreResultMedia, type ResultMedia } from './result-match';
+import { scoreSampleTimes } from './scorer/schedule';
 import { VIEW_MAX_EDGE, isViewMimeType, MAX_VIEW_BYTES } from './rules';
 import { createDevFakeScorer } from './scorer/dev-fake';
 import type { FaceScorer, PixelImage } from './scorer/types';
@@ -70,6 +76,23 @@ export interface CharacterDeps {
   generatePortrait: (option: PortraitOption, prompt: string, apiKey: string) => Promise<Blob>;
   /** Submit, follow and score the test shot. */
   runTestShot: (run: TestShotRun) => Promise<TestShotResult>;
+  /**
+   * Fill with AI: one image run from the master and the views so far (master
+   * first), filed in the library and the spend ledger like any other.
+   */
+  generateAngle: (option: FillOption, prompt: string, references: Blob[], apiKey: string) => Promise<Blob>;
+  /** The bytes of a finished result, from the browser library or the account. Null when they are gone. */
+  resultMedia: (target: RatingTarget) => Promise<ResultMedia | null>;
+  /**
+   * Stills of a result, in time order: the image itself, or a clip's sampled
+   * frames (the scoring schedule, so the closing frame is last).
+   */
+  resultFrames: (media: ResultMedia) => Promise<ResultFrame[]>;
+}
+
+export interface ResultFrame {
+  atSeconds?: number;
+  blob: Blob;
 }
 
 async function browserDecode(blob: Blob): Promise<PixelImage> {
@@ -94,13 +117,29 @@ async function describe(master: Blob, geminiApiKey: string): Promise<string> {
 }
 
 async function generatePortrait(option: PortraitOption, prompt: string, apiKey: string): Promise<Blob> {
+  return runImage(option, prompt, [], apiKey, 'The portrait could not be generated.');
+}
+
+async function generateAngle(option: FillOption, prompt: string, references: Blob[], apiKey: string): Promise<Blob> {
+  const images = await Promise.all(references.slice(0, option.references).map((blob) => fileAsDataUrl(blob, 'Could not read a character image.')));
+  return runImage(option, prompt, images, apiKey, 'The angle could not be generated.');
+}
+
+/** One paid image run through the generate route, filed in the library and the ledger like every other image. */
+async function runImage(
+  option: { provider: ProviderId; modelId: string; size?: string; quality?: string; aspectRatio?: string },
+  prompt: string,
+  images: string[],
+  apiKey: string,
+  failure: string
+): Promise<Blob> {
   const response = await fetch('/api/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       engine: option.provider,
       prompt,
-      images: [],
+      images,
       apiKey,
       model: option.modelId,
       config: {
@@ -112,7 +151,7 @@ async function generatePortrait(option: PortraitOption, prompt: string, apiKey: 
   });
   const data = (await response.json().catch(() => ({}))) as { success?: boolean; imageData?: string; mimeType?: string; cost?: number; error?: string };
   if (!response.ok || !data.success || !data.imageData) {
-    throw new RouteError(data.error || 'The portrait could not be generated.', response.status);
+    throw new RouteError(data.error || failure, response.status);
   }
   const mimeType = data.mimeType || 'image/png';
   const blob = await (await fetch(`data:${mimeType};base64,${data.imageData}`)).blob();
@@ -121,7 +160,7 @@ async function generatePortrait(option: PortraitOption, prompt: string, apiKey: 
     .getState()
     .record({ kind: 'image', prompt, provider: option.provider, modelId: option.modelId, controlValues: { ...(option.size ? { resolution: option.size } : {}) }, mimeType, blob })
     .then((record) =>
-      captureImageResult({ engine: option.provider, modelId: option.modelId, prompt, inputImages: 0, resolution: option.size, cost: data.cost, galleryRecordId: record?.id })
+      captureImageResult({ engine: option.provider, modelId: option.modelId, prompt, inputImages: images.length, resolution: option.size, cost: data.cost, galleryRecordId: record?.id })
     )
     .catch(() => undefined);
   return blob;
@@ -180,6 +219,28 @@ async function runTestShot(run: TestShotRun): Promise<TestShotResult> {
   return { url, match, recordId };
 }
 
+async function resultMedia(target: RatingTarget): Promise<ResultMedia | null> {
+  if (target.kind === 'browser') {
+    const record = useGalleryStore.getState().records.find((entry) => entry.id === target.recordId);
+    if (!record) return null;
+    if (record.blob) return { kind: record.kind, blob: record.blob };
+    if (!record.sourceUrl) return null;
+    const blob = record.kind === 'video' ? await remoteVideoBlob(record.sourceUrl) : await (await fetch(record.sourceUrl)).blob();
+    return { kind: record.kind, blob };
+  }
+  const scope = currentAccountScope();
+  const asset = useAccountStore.getState().assets.find((entry) => entry.id === target.assetId);
+  if (!scope || !asset) return null;
+  const url = `/api/account/assets/${asset.id}/content`;
+  const blob = asset.kind === 'video' ? await remoteVideoBlob(url, scope.signal) : await (await fetch(url, { signal: scope.signal })).blob();
+  return { kind: asset.kind, blob };
+}
+
+async function resultFrames(media: ResultMedia): Promise<ResultFrame[]> {
+  if (media.kind === 'image') return [{ blob: media.blob }];
+  return sampleVideoImages(media.blob, scoreSampleTimes);
+}
+
 async function browserScorer(): Promise<FaceScorer> {
   if (devFakeScorerEnabled()) return createDevFakeScorer();
   return (await import('./scorer/browser')).loadFaceScorer();
@@ -192,6 +253,9 @@ const browserDeps: CharacterDeps = {
   describe,
   generatePortrait,
   runTestShot,
+  generateAngle,
+  resultMedia,
+  resultFrames,
 };
 
 let deps: CharacterDeps = browserDeps;

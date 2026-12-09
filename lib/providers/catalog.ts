@@ -811,7 +811,16 @@ const RUNWARE_MODELS: ProviderModel[] = [
       // (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can stand in
       // for the bytes. Read 2026-12-08 from https://runware.ai/docs/models/klingai-video-4-0-flash
       // and https://runware.ai/docs/models-api/media-storage.md.
-      reference: { field: 'referenceImages', maxImages: 10, clientMaxImages: 5, promptSyntax: 'triple-angle', mediaIds: true },
+      // Shot chaining tier 2 (`combinesWithFrames`), read 2026-12-08 from
+      // https://runware.ai/docs/models/klingai-video-4-0-flash.md: unlike the
+      // Seedance 2.5, Seedance 2.5 Flash, Wan 3.0 and HeyGen pages (each says
+      // "`frameImages` cannot be used with `referenceImages`"), this page lists
+      // no such dependency, gives one budget for both ("Files (total): up to 10
+      // across frameImages, referenceImages") and one numbering ("Images are
+      // numbered across `frameImages` then `referenceImages`"). `frameImages`
+      // here is the first frame only ("This model only supports the first
+      // frame"). No example request sends both; see NOTES (Phase 2, session 3).
+      reference: { field: 'referenceImages', maxImages: 10, clientMaxImages: 5, promptSyntax: 'triple-angle', mediaIds: true, combinesWithFrames: true },
     },
     duration: { type: 'range', min: 3, max: 20, default: 10 },
     sizes: [

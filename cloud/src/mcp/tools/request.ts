@@ -125,6 +125,9 @@ async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDe
         throw new ToolError('invalid_field', block.message, { field: 'characters', max: block.capacity });
       case 'prompt-too-long':
         throw new ToolError('invalid_field', block.message, { field: 'prompt', max: block.limit });
+      // Not reachable until `generate` takes a chain (the compiler is ready for it).
+      case 'chain-unsupported':
+        throw new ToolError('invalid_field', block.message, { field: 'chain' });
     }
   }
   if (!compiled.members.length) return null;

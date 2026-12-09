@@ -10,7 +10,7 @@
  */
 import type { CloudAsset, CloudJobRequest } from '../../../lib/account/contracts';
 import { isDrift, matchDisplayScore } from '../../../lib/characters/thresholds';
-import type { MatchStatus, ResultCast, ResultCastMember, ResultMatch, UnscoredReason } from '../../../lib/characters/types';
+import { CHAIN_TIERS, type MatchStatus, type ResultCast, type ResultCastMember, type ResultChain, type ResultMatch, type UnscoredReason } from '../../../lib/characters/types';
 import { parseScoreServiceMatch, SCORER_MAX_CAST, toResultMatch } from '../../../lib/characters/scorer/protocol';
 import { AccountError } from '../jobs';
 import type { Env } from '../security';
@@ -57,7 +57,21 @@ export function castOf(source: string | Pick<CloudJobRequest, 'cast'> | null | u
     });
     if (kept.length === SCORER_MAX_CAST) break;
   }
-  return kept.length ? { prompt: typeof prompt === 'string' ? prompt : '', members: kept } : null;
+  if (!kept.length) return null;
+  const chain = chainOf((cast as { chain?: unknown }).chain);
+  return { prompt: typeof prompt === 'string' ? prompt : '', members: kept, ...(chain ? { chain } : {}) };
+}
+
+/** A chained shot's note (`ResultCast.chain`), read as defensively as the rest of the cast. */
+function chainOf(value: unknown): ResultChain | null {
+  if (!value || typeof value !== 'object') return null;
+  const { tier, from, fromJobId } = value as Record<string, unknown>;
+  if (!(CHAIN_TIERS as readonly unknown[]).includes(tier)) return null;
+  return {
+    tier: tier as ResultChain['tier'],
+    ...(typeof from === 'string' && from ? { from: from.slice(0, 120) } : {}),
+    ...(typeof fromJobId === 'string' && /^[\w-]{1,64}$/.test(fromJobId) ? { fromJobId } : {}),
+  };
 }
 
 /** The asset's cast, read from its own row and scoped to its owner. Null when it has none or is not this owner's. */

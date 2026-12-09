@@ -17,6 +17,7 @@ import { uploadRunwareMedia, uploadRunwareVideo } from '@/lib/providers/upload-v
 import ReferenceClipTray, { type AttachedReferenceClip } from '@/components/ReferenceClipTray';
 import { clipToken, fileWithReferenceClipType, referenceClipSetError, referenceClipsFor } from '@/lib/providers/reference-clips';
 import CastStrip from '@/components/characters/CastStrip';
+import ChainChip from '@/components/characters/ChainChip';
 import MentionPrompt from '@/components/characters/MentionPrompt';
 import { useCastableCharacters } from '@/components/characters/useCharacters';
 import { submitCastByMediaId } from '@/lib/characters/browser-media';
@@ -26,6 +27,8 @@ import { rerollBlocker, type RerollRequest } from '@/lib/characters/reroll';
 import { removeMention } from '@/lib/characters/handle';
 import type { CastMember } from '@/lib/characters/types';
 import { useCastStore } from '@/store/useCastStore';
+import { useChainStore } from '@/store/useChainStore';
+import type { ChainTier, ResultCast } from '@/lib/characters/types';
 import { useRerollStore } from '@/store/useRerollStore';
 import PromptPanel from '@/components/PromptPanel';
 import SavedPromptsButton from '@/components/SavedPromptsButton';
@@ -274,6 +277,13 @@ export default function ProviderVideoWorkspace({
   /** The mode the provider is asked for: `reference` whenever characters are in the scene. */
   const runMode: ProviderMode = hasCast ? 'reference' : inputMode;
 
+  // Shot chaining (spec, Consistency engine (c)): a frame of an earlier shot,
+  // already checked against every master, continues into this one with the cast.
+  const chainFrame = useChainStore((state) => state.frame);
+  const [opensOnFrame, setOpensOnFrame] = useState(true);
+  const chainHost = inputMode === 'text' || inputMode === 'reference';
+  useEffect(() => (chainHost ? useChainStore.getState().register() : undefined), [chainHost]);
+
   // Models that cannot take the current input mode are filtered out rather than
   // failing at the vendor — Runware's Wan 2.6 Flash, for one, is image-only.
   // With a cast in Text to video, the reference Models join the list: some
@@ -443,11 +453,15 @@ export default function ProviderVideoWorkspace({
       : (inputCapability?.maxImages ?? selectedModel?.maxInputImages ?? 1);
   // The person's own references follow the cast's images, and are named after them.
   const looseReferences = inputMode === 'reference' ? references.length : 0;
+  const castSupportHere = hasCast && selectedModel ? referenceSupport(provider, selectedModel.id) : null;
+  const chainTier: ChainTier | undefined = chainFrame && chainHost && castSupportHere
+    ? (opensOnFrame && castSupportHere.combinesWithFrames ? 'first-frame' : 'reference')
+    : undefined;
   const compiled = useMemo(
     () => hasCast && selectedModel
-      ? compileScene({ provider, modelId: selectedModel.id, prompt, cast: livePicks, characters: castCharacters, looseReferences })
+      ? compileScene({ provider, modelId: selectedModel.id, prompt, cast: livePicks, characters: castCharacters, looseReferences, ...(chainTier ? { chain: chainTier } : {}) })
       : null,
-    [hasCast, selectedModel, provider, prompt, livePicks, castCharacters, looseReferences]
+    [hasCast, selectedModel, provider, prompt, livePicks, castCharacters, looseReferences, chainTier]
   );
   const looseOffset = compiled?.ok ? compiled.looseReferenceOffset : 0;
   const referenceToken = (index: number) => clipToken(
@@ -516,7 +530,7 @@ export default function ProviderVideoWorkspace({
     selectedModel,
     pricedSeconds,
     1,
-    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, inputImages: (compiled?.ok ? compiled.images.length : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
+    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, inputImages: (compiled?.ok ? compiled.images.length + (compiled.chain ? 1 : 0) : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
   );
   // Same clock as the button figure. Null after the sale, and for every other model.
   const editSaleNote = isEdit ? pVideoEditPromotionNote(selectedModel?.id) : null;
@@ -848,12 +862,17 @@ export default function ProviderVideoWorkspace({
     // (too many characters, a prompt too long once the cast lines are added)
     // stops the press with its reason.
     const scene = hasCast
-      ? compileScene({ provider, modelId: selectedModel.id, prompt, cast: livePicks, characters: castCharacters, looseReferences })
+      ? compileScene({ provider, modelId: selectedModel.id, prompt, cast: livePicks, characters: castCharacters, looseReferences, ...(chainTier ? { chain: chainTier } : {}) })
       : null;
     if (scene && !scene.ok) {
       setError(scene.block.message);
       return;
     }
+    // The checked frame and what the result remembers about it.
+    const chained = scene?.chain && chainFrame ? { file: chainFrame.file, tier: scene.chain.tier } : null;
+    const resultCast: ResultCast | undefined = scene?.cast
+      ? { ...scene.cast, ...(chained && chainFrame ? { chain: { tier: chained.tier, from: chainFrame.from, ...(chainFrame.fromJobId ? { fromJobId: chainFrame.fromJobId } : {}) } } : {}) }
+      : undefined;
     if (isReference && references.length === 0 && !scene) {
       const clipsStandIn = clipVideos.length > 0 || (clipAudios.length > 0 && Boolean(clipCapability && !clipCapability.audioRequiresVisual));
       if (!clipsStandIn) {
@@ -905,7 +924,7 @@ export default function ProviderVideoWorkspace({
           return value === undefined || value === '' ? [] : [[control.key, value]];
         }));
         const audios = [...(clipCapability ? clipAudios.map((clip) => clip.file) : []), ...(packedAudio ? [packedAudio] : [])];
-        await cloudWorkspace.submit({modelId:selectedModel.id, mediaType:'video', inputMode: runMode, prompt:requestPrompt, ...(scene?.cast ? { cast: scene.cast } : {}), ...(packedPlan ? { editReferencePlan: packedPlan } : {}), values:{
+        await cloudWorkspace.submit({modelId:selectedModel.id, mediaType:'video', inputMode: runMode, prompt:requestPrompt, ...(resultCast ? { cast: resultCast } : {}), ...(packedPlan ? { editReferencePlan: packedPlan } : {}), values:{
           ...(!isEdit && typeof values.duration === 'number' ? {durationSeconds:values.duration} : {}),
           ...((!isEdit || selectedModel.videoEdit?.sizes.length) && submittedSize ? {size:submittedSize} : {}),
           ...(isEdit && selectedModel.videoEdit?.draftRate ? {draft:values.draft === true} : {}),
@@ -916,7 +935,9 @@ export default function ProviderVideoWorkspace({
           ...(aspectRatio ? { aspectRatio } : {}),
           ...editControls,
           ...relaxed.attach(),
-        }}, editSpec ? packedFiles : [...castFiles, ...looseFiles], libraryPrompt, isEdit ? source?.file : undefined, (clipCapability || packedAudio) ? { videos: clipVideos.map((clip) => clip.file), audios } : undefined);
+        }}, editSpec ? packedFiles : [...castFiles, ...(chained ? [chained.file] : []), ...looseFiles], libraryPrompt, isEdit ? source?.file : undefined, (clipCapability || packedAudio) ? { videos: clipVideos.map((clip) => clip.file), audios } : undefined);
+        // The frame belonged to this shot; the next one continues from whatever is chosen next.
+        if (chained) useChainStore.getState().clear();
         autoRetry.reset();
         return;
       }
@@ -964,8 +985,11 @@ export default function ProviderVideoWorkspace({
       // A Runware scene whose Model takes stored-media ids sends its cast by id
       // (the provider media cache), which is what let it compile past five images.
       const castById = Boolean(scene?.ok && scene.sendsById && scene.images.length > 0 && provider === 'runware' && !editSpec);
-      const imageFiles = editSpec ? packedFiles : castById ? looseFiles : [...castFiles, ...looseFiles];
+      // Tier 1 sends the frame as the next reference after the cast; tier 2 as the first frame.
+      const chainReference = chained?.tier === 'reference' ? [chained.file] : [];
+      const imageFiles = editSpec ? packedFiles : castById ? [...chainReference, ...looseFiles] : [...castFiles, ...chainReference, ...looseFiles];
       const images = provider === 'piapi' && runMode === 'text' ? [] : await Promise.all(imageFiles.map((file) => fileAsDataUrl(file, 'Could not read that image.')));
+      const firstFrame = chained?.tier === 'first-frame' ? await fileAsDataUrl(chained.file, 'Could not read the frame this shot continues from.') : undefined;
       if (isEdit && (!mountedRef.current || useAccountStore.getState().epoch !== epoch || liveApiKey() !== apiKey)) throw new Error('Your session changed. Review the edit before submitting.');
       const submittedPrompt = sentPrompt;
       const submitImages = (sent: string[]) => {
@@ -979,6 +1003,7 @@ export default function ProviderVideoWorkspace({
           prompt: submittedPrompt,
           inputMode: runMode,
           images: sent,
+          ...(firstFrame ? { firstFrame } : {}),
           sourceVideo,
           ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
           ...(referenceAudios.length > 0 ? { referenceAudios } : {}),
@@ -1016,7 +1041,7 @@ export default function ProviderVideoWorkspace({
         ...(referenceAudios.length > 0 ? { referenceAudioIds: referenceAudios } : {}),
         prompt: submittedPrompt,
         inputMode: runMode,
-        ...(scene?.cast ? { cast: scene.cast } : {}),
+        ...(resultCast ? { cast: resultCast } : {}),
         controlValues: {
           ...values,
           ...relaxed.attach(),
@@ -1028,6 +1053,7 @@ export default function ProviderVideoWorkspace({
         urls: [],
       });
       if (isEdit) uploadedSource.current = null;
+      if (chained) useChainStore.getState().clear();
       // Runs alongside the generation so the name is ready before the result is.
       void attachSlug(jobId, prompt.trim());
       const started = useProviderJobsStore.getState().jobs.find((job) => job.id === jobId);
@@ -1300,6 +1326,18 @@ export default function ProviderVideoWorkspace({
                   if (member) setPrompt(removeMention(prompt, member.character.handle, member.character.name));
                 }}
                 onLook={(id, lookId) => useCastStore.getState().setLook(id, lookId)}
+              />
+            )}
+            {chainHost && chainFrame && (
+              <ChainChip
+                frame={chainFrame}
+                compiled={compiled?.ok ? compiled.chain : undefined}
+                hasCast={hasCast}
+                combinesWithFrames={castSupportHere?.combinesWithFrames === true}
+                opensOnFrame={opensOnFrame}
+                onOpensOnFrame={setOpensOnFrame}
+                onRemove={() => useChainStore.getState().clear()}
+                disabled={isSubmitting}
               />
             )}
             <MentionPrompt

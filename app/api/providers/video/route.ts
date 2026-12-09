@@ -293,6 +293,20 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Shot chaining tier 2: a first frame beside the character references, only
+  // where the catalog says the vendor's page documents the two together.
+  let firstFrame: string | undefined;
+  if (body.firstFrame !== undefined) {
+    const combines = body.provider === 'runware' && inputMode === 'reference' && videoInput?.combinesWithFrames === true;
+    if (!combines || typeof body.firstFrame !== 'string' || !body.firstFrame.startsWith('data:image/')) {
+      return NextResponse.json({ success: false, error: 'This model cannot open on a frame and take character references in one request.' }, { status: 400 });
+    }
+    if (images.length === 0 || images.length + 1 > (videoInput?.maxImages ?? 0)) {
+      return NextResponse.json({ success: false, error: `This model accepts at most ${videoInput?.maxImages ?? 0} images, the first frame included.` }, { status: 400 });
+    }
+    firstFrame = body.firstFrame;
+  }
+
   // Whitelisted per model: Runware answers an unlisted width/height with
   // "Unsupported width/height combination for this model architecture".
   const size = resolveSize(
@@ -329,6 +343,7 @@ export async function POST(request: NextRequest) {
       model,
       prompt,
       images,
+      ...(firstFrame ? { firstFrame } : {}),
       inputMode,
       inputField: videoInput?.field,
       // Snapped to a length this model accepts — vendors reject anything else,

@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { shotLabel } from '@/lib/characters/chain-browser';
 import { hasDrift, rerollFromAsset, rerollFromRecord } from '@/lib/characters/reroll';
 import { ensureResultMatch, matchEntries, needsScoring, type MatchTarget } from '@/lib/characters/result-match';
 import { matchBand, matchDisplayScore, type MatchBand } from '@/lib/characters/thresholds';
@@ -11,6 +12,9 @@ import type { ResultCastMember, ResultMatch as Match, UnscoredReason } from '@/l
 import { useAccountStore } from '@/store/useAccountStore';
 import { useGalleryStore } from '@/store/useGalleryStore';
 import { useRerollStore } from '@/store/useRerollStore';
+
+import ChainActions from './ChainActions';
+import PromoteFrame from './PromoteFrame';
 
 /** Green holds, amber is worth a look, red reads as drift. The same tones the rating control uses. */
 const TONE: Record<MatchBand, string> = {
@@ -75,6 +79,9 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
 
   if (!cast?.members.length) return null;
   const entries = matchEntries(cast, match);
+  const kind = target.kind === 'browser' ? record?.kind : asset?.kind;
+  const rating = target.kind === 'browser' ? record?.rating : asset?.rating;
+  const from = shotLabel(record?.slug, cast.prompt || record?.prompt || asset?.metadata.prompt || '');
   const drifted = hasDrift(entries);
   const request = drifted ? (record ? rerollFromRecord(record) : asset ? rerollFromAsset(asset) : null) : null;
   const price = request && pricer ? pricer(request) : null;
@@ -114,6 +121,8 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
           {price !== null && Number.isFinite(price) ? `Reroll this shot · $${price.toFixed(2)}` : 'Reroll this shot'}
         </button>
       )}
+      {kind === 'video' && <ChainActions target={target} cast={cast} from={from} {...(asset?.jobId ? { fromJobId: asset.jobId } : {})} />}
+      {rating === 'great' && <PromoteFrame target={target} cast={cast} />}
     </div>
   );
 }

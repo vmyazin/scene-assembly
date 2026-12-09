@@ -91,7 +91,7 @@ export function strengthReading(slots: readonly ViewSlot[], masterWarnings = 0):
 }
 
 /** Why an angle was not added. The first two come from the admission check against the master. */
-export type AngleRejection = 'different-person' | 'no-face' | 'too-dark' | 'front-view' | 'unreadable';
+export type AngleRejection = 'different-person' | 'no-face' | 'too-dark' | 'front-view' | 'unreadable' | 'unmeasured';
 
 /** The face is too dark to compare when its mean brightness is under this (0 to 255). A placeholder. */
 export const TOO_DARK_BELOW = 45;
@@ -142,8 +142,36 @@ export function rejectionText(fileName: string, reason: AngleRejection, match: n
       return `Not added: ${fileName} is a front view, not a profile.`;
     case 'unreadable':
       return `Not added: ${fileName} could not be read. Use a PNG, JPEG or WebP image.`;
+    case 'unmeasured':
+      return `Not added: ${fileName} could not be compared to the master image, and a generated or promoted view joins only with a match score.`;
   }
 }
+
+/** The pose each angle slot asks an image Model for. */
+const FILL_POSES: Record<AngleSlot, string> = {
+  'three-quarter-left': 'head and shoulders, head turned three-quarters to the left',
+  'three-quarter-right': 'head and shoulders, head turned three-quarters to the right',
+  profile: 'head and shoulders in full side profile',
+  'full-body': 'full body from head to feet, standing, facing the camera',
+};
+
+/**
+ * The prompt Fill with AI sends with the master and the views so far. The
+ * master goes first and the prompt names it, because only the master decides
+ * whether the result is admitted.
+ */
+export function fillAnglePrompt(slot: AngleSlot, description: string): string {
+  const described = description.trim().replace(/\s+/g, ' ');
+  return [
+    `Photograph of the same person as in the first reference image, ${FILL_POSES[slot]}.`,
+    'Keep the exact face, hair, skin tone and build of the first reference image; the other references show the same person.',
+    ...(described ? [described] : []),
+    'Neutral expression, even soft light, plain light-grey background, sharp focus.',
+  ].join(' ');
+}
+
+/** What a generated angle is called in the sentences above. */
+export const FILL_FILE_NAME = 'the generated angle';
 
 /** The label under an admitted angle. */
 export function admittedLabel(match: number | null): string {
