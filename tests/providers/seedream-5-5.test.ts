@@ -6,6 +6,7 @@ import { describeModels } from '@/lib/account/model-schema';
 import { providerImageSpecs } from '@/lib/models/listbox-specs';
 import { atlasGenerateImage } from '@/lib/providers/atlas';
 import { DEFAULT_MODELS, findModel, modelsFor, PROVIDER_MODELS, resolveSize, SEEDREAM_55_LIST_USD } from '@/lib/providers/catalog';
+import { ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION, ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION, withModelSale } from '@/lib/providers/model-promotions';
 import { ATLAS_SEEDREAM_55_DIMENSIONS, imageDimensions } from '@/lib/providers/output-size';
 import { buildAccountSpendEntry } from '@/lib/spend/account';
 import { captureImageResult } from '@/lib/spend/capture';
@@ -39,7 +40,13 @@ async function imageBody(request: Parameters<typeof atlasGenerateImage>[0]) {
 const price = (modelId: string, controls: Parameters<typeof resolveCatalogRate>[3]) =>
   resolveCatalogRate(findModel('atlas', modelId), undefined, 1, controls);
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Atlas's Giveback window: 2026-12-08 to 2026-12-31 15:59 UTC. */
+const { startsAt: GIVEBACK_START, endsAt: GIVEBACK_END } = ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION;
 
 describe('Seedream 5.5 in the catalog', () => {
   it('is the first Seedream in the Atlas image list, with 5.0 Pro and Flash still selectable', () => {
@@ -144,31 +151,41 @@ describe('Seedream 5.5 request body', () => {
 });
 
 describe('Seedream 5.5 rates', () => {
-  it('prices the output from the tier that is sent', () => {
-    expect(price(T2I, { size: '1K' }).costUsd).toBeCloseTo(0.016, 8);
-    expect(price(T2I, { size: '1.5K' }).costUsd).toBeCloseTo(0.016, 8);
-    expect(price(T2I, { size: '2K' }).costUsd).toBeCloseTo(0.028, 8);
+  it('prices the output from the tier that is sent, at list', () => {
+    expect(price(T2I, { size: '1K' }).costUsd).toBeCloseTo(0.02, 8);
+    expect(price(T2I, { size: '1.5K' }).costUsd).toBeCloseTo(0.02, 8);
+    expect(price(T2I, { size: '2K' }).costUsd).toBeCloseTo(0.035, 8);
     expect(price(T2I, { size: '2K' })).toMatchObject({ confidence: 'estimated', source: 'catalog-rate', quantity: { unit: 'image', value: 1 } });
   });
 
-  it('is the calculator quote: 80% of the SKU table Atlas publishes', () => {
+  it('stores the list price: the SKU table Atlas publishes, which is the calculator’s origin quote', () => {
     const t2i = findModel('atlas', T2I)!.rate!;
     const edit = findModel('atlas', EDIT)!.rate!;
+    expect(SEEDREAM_55_LIST_USD).toEqual({ '2k': 0.035, '1.5k': 0.02, '1k': 0.02, inputImage: 0.008 });
     for (const tier of ['2k', '1.5k', '1k'] as const) {
-      expect(t2i.usdByResolution![tier]).toBeCloseTo(SEEDREAM_55_LIST_USD[tier] * 0.8, 8);
-      expect(edit.usdByResolution![tier]).toBeCloseTo(SEEDREAM_55_LIST_USD[tier] * 0.8, 8);
+      expect(t2i.usdByResolution![tier]).toBe(SEEDREAM_55_LIST_USD[tier]);
+      expect(edit.usdByResolution![tier]).toBe(SEEDREAM_55_LIST_USD[tier]);
     }
-    expect(edit.inputImageUsd).toBeCloseTo(SEEDREAM_55_LIST_USD.inputImage * 0.8, 8);
+    expect(edit.inputImageUsd).toBe(SEEDREAM_55_LIST_USD.inputImage);
     expect(t2i.inputImageUsd).toBeUndefined();
   });
 
-  // Atlas calculator, 2026-11-12: 1024² + 1 input 0.0224, 1536² + 3 inputs
-  // 0.0352, 2048² + 1 input 0.0344, 2816×1584 + 10 inputs 0.092.
+  it('no longer quotes the old 20% discount in its price or note', () => {
+    for (const id of [T2I, EDIT]) {
+      const model = findModel('atlas', id)!;
+      expect(`${model.price} ${model.note}`).not.toMatch(/0\.016|0\.028|0\.0064|20% under/);
+    }
+    expect(findModel('atlas', EDIT)!.price).toBe('$0.02 / image @ 1K–1.5K · $0.035 @ 2K + $0.008 / input image');
+  });
+
+  // Atlas calculator `origin_price`, 2026-12-08: 2048² + 1 input 0.043,
+  // 2048² + 3 inputs 0.059. The others follow from the same table.
   it.each([
-    ['1K', 1, 0.0224],
-    ['1.5K', 3, 0.0352],
-    ['2K', 1, 0.0344],
-    ['2K', 10, 0.092],
+    ['1K', 1, 0.028],
+    ['1.5K', 3, 0.044],
+    ['2K', 1, 0.043],
+    ['2K', 3, 0.059],
+    ['2K', 10, 0.115],
   ])('charges every input image on an edit: %s with %s', (size, inputImages, expected) => {
     expect(price(EDIT, { size, inputImages, inputMode: 'image' }).costUsd).toBeCloseTo(expected, 8);
   });
@@ -176,7 +193,7 @@ describe('Seedream 5.5 rates', () => {
   it('charges the first input, where 5.0 Pro includes it', () => {
     const oneInput55 = price(EDIT, { size: '1.5K', inputImages: 1 }).costUsd!;
     const noInput55 = price(EDIT, { size: '1.5K', inputImages: 0 }).costUsd!;
-    expect(oneInput55 - noInput55).toBeCloseTo(0.0064, 8);
+    expect(oneInput55 - noInput55).toBeCloseTo(0.008, 8);
 
     const oneInputPro = price(PRO_EDIT, { inputImages: 1 }).costUsd!;
     const twoInputsPro = price(PRO_EDIT, { inputImages: 2 }).costUsd!;
@@ -194,9 +211,12 @@ describe('Seedream 5.5 rates', () => {
 
   it('starts the picker row at the cheapest run that can exist', () => {
     const textOf = (cell: ReturnType<typeof providerImageSpecs>[number]) => (cell.kind === 'text' ? cell.value : cell.kind === 'mark' ? cell.on : null);
-    expect(providerImageSpecs(findModel('atlas', T2I)!).map(textOf)).toEqual(['$0.016/img', '—', false]);
-    // An edit cannot run without one billed input: 0.016 + 0.0064.
-    expect(providerImageSpecs(findModel('atlas', EDIT)!).map(textOf)).toEqual(['$0.0224/img', '10', true]);
+    expect(providerImageSpecs(findModel('atlas', T2I)!).map(textOf)).toEqual(['$0.02/img', '—', false]);
+    // An edit cannot run without one billed input: 0.02 + 0.008.
+    expect(providerImageSpecs(findModel('atlas', EDIT)!).map(textOf)).toEqual(['$0.028/img', '10', true]);
+    // During Atlas's Giveback: 0.014, and 0.014 + 0.0056.
+    expect(providerImageSpecs(withModelSale(findModel('atlas', T2I)!, GIVEBACK_START)).map(textOf)).toEqual(['$0.014/img', '—', false]);
+    expect(providerImageSpecs(withModelSale(findModel('atlas', EDIT)!, GIVEBACK_START)).map(textOf)).toEqual(['$0.0196/img', '10', true]);
     expect(providerImageSpecs(findModel('atlas', PRO_EDIT)!).map(textOf)).toEqual(['$0.036/img', '10', true]);
   });
 });
@@ -205,29 +225,107 @@ describe('Seedream 5.5 in the ledgers', () => {
   const request = (patch: Partial<CloudJobRequest>): CloudJobRequest => ({
     provider: 'atlas', modelId: T2I, mediaType: 'image', inputMode: 'text', prompt: 'p', values: {}, referenceIds: [], ...patch,
   });
-  const account = (patch: Partial<CloudJobRequest>) =>
-    buildAccountSpendEntry({ jobId: 'job', at: 1, result: { sources: [{}] }, request: request(patch) });
+  // `at: 1` is 1970, long before any sale: these price at list.
+  const account = (patch: Partial<CloudJobRequest>, at = 1, pricedAt?: number) =>
+    buildAccountSpendEntry({ jobId: 'job', at, ...(pricedAt === undefined ? {} : { pricedAt }), result: { sources: [{}] }, request: request(patch) });
 
   beforeEach(() => useSpendStore.setState({ entries: [] }));
 
   it('prices a background job with no size at the 2K the adapter sends', () => {
-    expect(account({})?.costUsd).toBeCloseTo(0.028, 8);
-    expect(account({ values: { resolution: '1K' } })?.costUsd).toBeCloseTo(0.016, 8);
+    expect(account({})?.costUsd).toBeCloseTo(0.035, 8);
+    expect(account({ values: { resolution: '1K' } })?.costUsd).toBeCloseTo(0.02, 8);
   });
 
   it('prices a background edit from its size and every reference', () => {
     const entry = account({ modelId: EDIT, inputMode: 'image', referenceIds: ['a', 'b', 'c'], values: { resolution: '1.5K' } });
-    expect(entry?.costUsd).toBeCloseTo(0.0352, 8);
+    expect(entry?.costUsd).toBeCloseTo(0.044, 8);
     expect(entry?.confidence).toBe('estimated');
-    expect(account({ modelId: EDIT, inputMode: 'image', referenceIds: ['a'] })?.costUsd).toBeCloseTo(0.0344, 8);
+    expect(account({ modelId: EDIT, inputMode: 'image', referenceIds: ['a'] })?.costUsd).toBeCloseTo(0.043, 8);
   });
 
-  it('files a browser edit from the size on screen and every reference', () => {
+  it('prices a background edit submitted during the Giveback at the sale rate, even when it finishes after', () => {
+    const edit = { modelId: EDIT, inputMode: 'image' as const, referenceIds: ['a', 'b', 'c'] };
+    // The calculator, 2026-12-08: 2048² with 3 references is $0.0413 (origin $0.059).
+    expect(account(edit, GIVEBACK_END + 60_000, GIVEBACK_END - 1)?.costUsd).toBeCloseTo(0.0413, 8);
+    expect(account(edit, GIVEBACK_END + 60_000, GIVEBACK_END)?.costUsd).toBeCloseTo(0.059, 8);
+    expect(account(edit, GIVEBACK_END + 60_000)?.costUsd).toBeCloseTo(0.059, 8);
+    expect(account({}, GIVEBACK_START)?.costUsd).toBeCloseTo(0.0245, 8);
+  });
+
+  it('files a browser edit from the size on screen and every reference, at list outside the sale', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(GIVEBACK_END);
     captureImageResult({ engine: 'atlas', modelId: EDIT, prompt: 'p', inputImages: 2, resolution: '2K' });
     captureImageResult({ engine: 'atlas', modelId: T2I, prompt: 'p', inputImages: 0, resolution: '1.5K' });
     const [first, second] = [...useSpendStore.getState().entries].sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0));
-    expect(first.costUsd).toBeCloseTo(0.028 + 2 * 0.0064, 8);
-    expect(second.costUsd).toBeCloseTo(0.016, 8);
+    expect(first.costUsd).toBeCloseTo(0.035 + 2 * 0.008, 8);
+    expect(second.costUsd).toBeCloseTo(0.02, 8);
+  });
+
+  it('files a browser run during the Giveback at the sale price, input images included', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(GIVEBACK_END - 1);
+    captureImageResult({ engine: 'atlas', modelId: EDIT, prompt: 'p', inputImages: 1, resolution: '2K' });
+    captureImageResult({ engine: 'atlas', modelId: T2I, prompt: 'p', inputImages: 0, resolution: '1K' });
+    const [first, second] = [...useSpendStore.getState().entries].sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0));
+    // The calculator, 2026-12-08: 2048² with 1 reference is $0.0301 (origin $0.043).
+    expect(first.costUsd).toBeCloseTo(0.0301, 8);
+    expect(second.costUsd).toBeCloseTo(0.014, 8);
+  });
+});
+
+describe('Seedream 5.5 in Atlas’s Giveback', () => {
+  const cost = (modelId: string, at: number, size: string, inputImages: number) =>
+    resolveCatalogRate(withModelSale(findModel('atlas', modelId), at), undefined, 1, { size, inputImages, inputMode: inputImages ? 'image' : 'text' }).costUsd;
+
+  it('runs from the first day it was read to 23:59 on Dec 31 in UTC+8', () => {
+    for (const promotion of [ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION, ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION]) {
+      expect(new Date(promotion.startsAt).toISOString()).toBe('2026-12-08T00:00:00.000Z');
+      expect(new Date(promotion.endsAt).toISOString()).toBe('2026-12-31T15:59:00.000Z');
+    }
+    expect(ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION.modelIds).toEqual([T2I]);
+    expect(ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION.modelIds).toEqual([EDIT]);
+  });
+
+  it.each([
+    ['1K', 0.02, 0.014],
+    ['1.5K', 0.02, 0.014],
+    ['2K', 0.035, 0.0245],
+  ])('prices text-to-image at %s: list before and after, 30%% off inside', (size, list, sale) => {
+    expect(cost(T2I, GIVEBACK_START - 1, size, 0)).toBeCloseTo(list, 8);
+    expect(cost(T2I, GIVEBACK_START, size, 0)).toBeCloseTo(sale, 8);
+    expect(cost(T2I, GIVEBACK_END - 1, size, 0)).toBeCloseTo(sale, 8);
+    expect(cost(T2I, GIVEBACK_END, size, 0)).toBeCloseTo(list, 8);
+  });
+
+  // The calculator, 2026-12-08, 2048²: 1 reference $0.0301 on $0.043, 3
+  // references $0.0413 on $0.059. The sale copy replaces the rate wholesale,
+  // so it must carry its own input-image price: none would drop them, and the
+  // list $0.008 would overprice them.
+  it.each([
+    ['2K', 1, 0.043, 0.0301],
+    ['2K', 3, 0.059, 0.0413],
+    ['1K', 1, 0.028, 0.0196],
+    ['1.5K', 10, 0.1, 0.07],
+  ])('prices an edit at %s with %s input images on sale, every input included', (size, inputImages, list, sale) => {
+    expect(cost(EDIT, GIVEBACK_START - 1, size, inputImages)).toBeCloseTo(list, 8);
+    expect(cost(EDIT, GIVEBACK_START, size, inputImages)).toBeCloseTo(sale, 8);
+    expect(cost(EDIT, GIVEBACK_END - 1, size, inputImages)).toBeCloseTo(sale, 8);
+    expect(cost(EDIT, GIVEBACK_END, size, inputImages)).toBeCloseTo(list, 8);
+  });
+
+  it('carries the sale input-image price on the edit only, and shows the sale in price and note', () => {
+    const edit = withModelSale(findModel('atlas', EDIT)!, GIVEBACK_START);
+    const t2i = withModelSale(findModel('atlas', T2I)!, GIVEBACK_START);
+    expect(edit.rate).toEqual({ usdByResolution: { '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 }, per: 'image', inputImageUsd: 0.0056 });
+    expect(t2i.rate).toEqual({ usdByResolution: { '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 }, per: 'image' });
+    expect(edit.price).toBe('$0.014 / image @ 1K–1.5K · $0.0245 @ 2K + $0.0056 / input image');
+    expect(t2i.price).toBe('$0.014 / image @ 1K–1.5K · $0.0245 @ 2K');
+    expect(edit.note).toMatch(/Giveback, 30% off through Dec 31/);
+    expect(withModelSale(findModel('atlas', EDIT)!, GIVEBACK_END).note).not.toMatch(/Giveback/);
+    // The sale is 70% of list, as the calculator's `discount: "70"` says.
+    for (const tier of ['2k', '1.5k', '1k'] as const) {
+      expect(edit.rate!.usdByResolution![tier]).toBeCloseTo(SEEDREAM_55_LIST_USD[tier] * 0.7, 8);
+    }
+    expect(edit.rate!.inputImageUsd).toBeCloseTo(SEEDREAM_55_LIST_USD.inputImage * 0.7, 8);
   });
 });
 

@@ -891,11 +891,24 @@ function seedance20Tier(tier: 'mini' | 'fast'): ProviderModel[] {
  * `https://www.atlascloud.ai/models/bytedance/seedance-2.5/{mode}/llms.txt`.
  * Same three-endpoint shape as the 2.0 tiers, so it is written the same way.
  *
- * Two things differ from 2.0 and both are load-bearing. Atlas quotes **one
- * flat per-second price for every resolution**, so this is a `usd` rate rather
- * than a table and no size can record as unpriced. And the references are
- * cited with `@Image1` here, not 2.0's `Image 1` \u2014 the model reads the tag,
- * so the wrong syntax silently ignores the reference instead of failing.
+ * The references are cited with `@Image1` here, not 2.0's `Image 1` \u2014 the
+ * model reads the tag, so the wrong syntax silently ignores the reference
+ * instead of failing.
+ *
+ * **These are LIST prices, by resolution, and they are the calculator's.**
+ * The page quoted one flat $0.134 / s on 2026-09-09, and until 2026-12-08 that
+ * was the rate here. Atlas's quote endpoint (`POST /api/v1/model/calculate`)
+ * does not price it flat: it meters tokens (`estimate_reason:
+ * settles_on_usage`), and its `origin_price` for a 5-second clip, read
+ * 2026-12-08, is $0.1761/s at 480p, $0.3811 at 720p, $0.9433 at 1080p,
+ * $1.1148 at 1440p (upscaled) and $2.6926 at 4K (upscaled). The per-second
+ * figure drifts a little with length (720p: $0.3811/s at 5 s, $0.3795 at
+ * 10 s, $0.3790 at 30 s); 5 s is the default and the dearest, so an estimate
+ * never understates the quote. Every offered size has a rate, so none records
+ * as unpriced.
+ *
+ * Atlas's "$1M AI Giveback" sale (through Dec 31, 2026) is applied at call
+ * time by `withModelSale` in `model-promotions.ts`, never stored here.
  */
 function seedance25(): ProviderModel[] {
   // The API also publishes `-sr`/`-esr` upscales of each native tier. Only the
@@ -905,8 +918,11 @@ function seedance25(): ProviderModel[] {
   const shared = {
     label: 'Seedance 2.5',
     kind: 'video' as const,
-    price: '$0.134 / s',
-    rate: { usd: 0.134, per: 'second' as const },
+    price: '$0.1761 / s @ 480p · $0.3811 @ 720p · $0.9433 @ 1080p · $1.1148 @ 1440p upscaled · $2.6926 @ 4K upscaled',
+    rate: {
+      usdByResolution: { '480p': 0.1761, '720p': 0.3811, '1080p': 0.9433, '1440p-sr': 1.1148, '4k-esr': 2.6926 },
+      per: 'second' as const,
+    },
     // Documented as any whole 4\u201330, or -1 to let the model choose. A range,
     // not 2.0's stops: the single-pass 30-second clip is the point of 2.5.
     duration: { type: 'range' as const, min: 4, max: 30, default: 5 },
@@ -924,6 +940,7 @@ function seedance25(): ProviderModel[] {
   // validator accepts \u2014 so it would pass in the browser and fail in a
   // background job.
   const aspectRatios = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
+  const pricing = 'List price is the quote from Atlas’s calculator, which meters tokens: about $0.1761 / s at 480p, $0.3811 at 720p and $0.9433 at 1080p, $1.1148 at 1440p and $2.6926 at 4K (both upscaled).';
 
   return [
     {
@@ -932,6 +949,7 @@ function seedance25(): ProviderModel[] {
       fileCode: 'seedance-2_5-t2v',
       modes: ['text'],
       aspectRatios,
+      note: pricing,
     },
     {
       ...shared,
@@ -946,6 +964,7 @@ function seedance25(): ProviderModel[] {
       },
       // No `aspectRatios` here on purpose: this endpoint lists `adaptive` as
       // the only value, because the shape comes from the frame you supply.
+      note: pricing,
     },
     {
       ...shared,
@@ -963,7 +982,7 @@ function seedance25(): ProviderModel[] {
         },
       },
       referenceClips: ATLAS_SEEDANCE_25_REFERENCE_CLIPS,
-      note: 'Up to 30 images, 10 videos and 10 audio clips, cited as @Image1, @Video1 and @Audio1. Audio can be used on its own. Native audio.',
+      note: `Up to 30 images, 10 videos and 10 audio clips, cited as @Image1, @Video1 and @Audio1. Audio can be used on its own. Native audio. ${pricing}`,
     },
   ];
 }
@@ -1434,14 +1453,19 @@ function lumaUni1(variant: 'standard' | 'max'): ProviderModel[] {
 /**
  * Verified 2026-10-26 against /models/kwaivgi/kling-v4.0/{mode}/llms.txt.
  * The public catalog advertises $0.11/s, but Atlas's own /model/calculate
- * quotes $0.71435 / $1.06925 for 5s at 720p / 1080p (10s doubles both).
- * Use those resolution-specific quotes so the estimate does not understate
- * the provider's current calculator. No published promotion end date.
+ * does not bill that, so the estimate follows the calculator.
+ *
+ * **These are LIST prices: the calculator's `origin_price`**, read 2026-12-08
+ * and linear in duration: 720p $0.2041/s, 1080p $0.3055/s, 1080p-esr $0.26/s,
+ * 2k-esr $0.39/s, 4k-esr $0.52/s. From 2026-11-03 to 2026-12-08 the rates here
+ * were the calculator's 30%-off `price` ($0.14287/s at 720p and so on),
+ * because that discount had no end date. Atlas's "$1M AI Giveback" sale
+ * (through Dec 31, 2026) replaced it, and is applied at call time by
+ * `withModelSale` in `model-promotions.ts`, never stored here. What follows
+ * the sale is not published; until it is read, list is the estimate.
  */
 function kling40(): ProviderModel[] {
-  // Calculator, 2026-11-03, linear in duration: 720p $0.14287/s, 1080p
-  // $0.21385/s, 1080p-esr $0.182/s, 2k-esr $0.273/s, 4k-esr $0.364/s.
-  // The page still prints $0.11/s. Labels stay human; presets are the API enum.
+  // Labels stay human; presets are the API enum.
   const sizes = [
     { label: '720p', preset: '720p' },
     { label: '1080p', preset: '1080p' },
@@ -1450,16 +1474,16 @@ function kling40(): ProviderModel[] {
     { label: '4K upscale', preset: '4k-esr' },
   ];
   const usdByResolution = {
-    '720p': 0.14287,
-    '1080p': 0.21385,
-    '1080p-esr': 0.182,
-    '2k-esr': 0.273,
-    '4k-esr': 0.364,
+    '720p': 0.2041,
+    '1080p': 0.3055,
+    '1080p-esr': 0.26,
+    '2k-esr': 0.39,
+    '4k-esr': 0.52,
   };
   const shared = {
     kind: 'video' as const,
     label: 'Kling 4.0',
-    price: '$0.14287 / s @ 720p · $0.21385 / s @ 1080p · $0.182 / s @ 1080p upscale · $0.273 / s @ 2K upscale · $0.364 / s @ 4K upscale',
+    price: '$0.2041 / s @ 720p · $0.3055 / s @ 1080p · $0.26 / s @ 1080p upscale · $0.39 / s @ 2K upscale · $0.52 / s @ 4K upscale',
     rate: { per: 'second' as const, usdByResolution },
     duration: { type: 'range' as const, min: 3, max: 30, default: 5 },
     sizes,
@@ -1467,7 +1491,7 @@ function kling40(): ProviderModel[] {
     // One conservative cap keeps mixed-language prompts inside both limits.
     maxPromptLength: 11_000,
   };
-  const pricing = 'Atlas advertises $0.11/s (30% off, no end date). Its calculator, read 2026-11-03, quotes $0.14287/s at 720p, $0.21385/s at 1080p, $0.182/s at 1080p upscale, $0.273/s at 2K upscale and $0.364/s at 4K upscale. Estimates use the calculator.';
+  const pricing = 'List price is the quote from Atlas’s calculator: $0.2041 / s at 720p, $0.3055 at 1080p, $0.26 at 1080p upscale, $0.39 at 2K upscale and $0.52 at 4K upscale. Atlas’s page has advertised $0.11 / s, which is not what the calculator bills.';
   return [
     {
       ...shared,
@@ -1540,11 +1564,16 @@ function kling40(): ProviderModel[] {
  * - Ids and bodies: https://www.atlascloud.ai/models/bytedance/seedream-v5.5/text-to-image
  *   and https://www.atlascloud.ai/models/bytedance/seedream-v5.5/edit, with
  *   their schemas under static.atlascloud.ai/model/schema/.
- * - Rates: Atlas's public calculator (`POST /api/v1/model/calculate`), the same
- *   source as Seedream 5.0 Pro's $0.036. It quotes `discount: "80"` on the
- *   page's SKU table: $0.016 up to 2.61 MP (list $0.02), $0.028 above it
- *   (list $0.035), and $0.0064 per input image (list $0.008). The SKU table is
- *   the list price; `SEEDREAM_55_LIST_USD` keeps it for the day the discount ends.
+ * - Rates: LIST prices, the page's SKU table, which is also the `origin_price`
+ *   of Atlas's public calculator (`POST /api/v1/model/calculate`, the same
+ *   source as Seedream 5.0 Pro's $0.036): $0.02 up to 2.61 MP, $0.035 above
+ *   it, and $0.008 per input image. Read again 2026-12-08: an edit at 2048²
+ *   with 1 reference is origin $0.043, with 3 references $0.059.
+ *   From 2026-11-12 to 2026-12-08 the rates here were the calculator's
+ *   undated 20%-off `price` ($0.016 / $0.028 / $0.0064). Atlas's "$1M AI
+ *   Giveback" sale (30% off through Dec 31, 2026; the calculator now returns
+ *   `discount: "70"`) replaced it, and is applied at call time by
+ *   `withModelSale` in `model-promotions.ts`, never stored here.
  * - Every input image is billed, the first included. That is not Seedream 5.0
  *   Pro's rule (first included, $0.003 per extra), so the rate carries
  *   `inputImageUsd`, not `extraInputImageUsd`.
@@ -1558,7 +1587,7 @@ function kling40(): ProviderModel[] {
 export const SEEDREAM_55_LIST_USD = { '2k': 0.035, '1.5k': 0.02, '1k': 0.02, inputImage: 0.008 } as const;
 
 function seedream55(): ProviderModel[] {
-  const tiers = { '2k': 0.028, '1.5k': 0.016, '1k': 0.016 };
+  const tiers = { '2k': SEEDREAM_55_LIST_USD['2k'], '1.5k': SEEDREAM_55_LIST_USD['1.5k'], '1k': SEEDREAM_55_LIST_USD['1k'] };
   const shared = {
     kind: 'image' as const,
     sizes: ['2K', '1.5K', '1K'].map((label) => ({ label, preset: label.toLowerCase() })),
@@ -1575,9 +1604,9 @@ function seedream55(): ProviderModel[] {
       label: 'Seedream 5.5',
       fileCode: 'seedream-v5_5',
       modes: ['text'],
-      price: '$0.016 / image @ 1K–1.5K · $0.028 @ 2K',
+      price: '$0.02 / image @ 1K–1.5K · $0.035 @ 2K',
       rate: { usdByResolution: tiers, per: 'image' },
-      note: 'The current Seedream. 1K and 1.5K cost $0.016, 2K costs $0.028 (20% under Atlas’s $0.02 / $0.035 list). Transparent backgrounds are PNG. Seedream v5.0 Pro stays below as a fallback.',
+      note: 'The current Seedream. 1K and 1.5K cost $0.02, 2K costs $0.035, Atlas’s list price. Transparent backgrounds are PNG. Seedream v5.0 Pro stays below as a fallback.',
     },
     {
       ...shared,
@@ -1585,10 +1614,10 @@ function seedream55(): ProviderModel[] {
       label: 'Seedream 5.5 Edit',
       fileCode: 'seedream-v5_5-edit',
       modes: ['image'],
-      price: '$0.016 / image @ 1K–1.5K · $0.028 @ 2K + $0.0064 / input image',
-      rate: { usdByResolution: tiers, per: 'image', inputImageUsd: 0.0064 },
+      price: '$0.02 / image @ 1K–1.5K · $0.035 @ 2K + $0.008 / input image',
+      rate: { usdByResolution: tiers, per: 'image', inputImageUsd: SEEDREAM_55_LIST_USD.inputImage },
       maxInputImages: 10,
-      note: 'Editing only — it needs at least one reference. Up to 10, and every one adds $0.0064, the first included. The picture keeps the shape you choose, not the reference’s.',
+      note: 'Editing only — it needs at least one reference. Up to 10, and every one adds $0.008, the first included. The picture keeps the shape you choose, not the reference’s.',
     },
   ];
 }

@@ -107,8 +107,10 @@ export function captureImageResult(args: ImageResultCapture): void {
       case 'piapi':
       case 'atlas':
       case 'comet':
+        // Through withModelSale at the run's time, so a dated sale (Atlas
+        // Seedream 5.5's Giveback) is recorded at the price that was charged.
         file(withFigure(base, resolveCatalogRate(
-          args.modelId ? findModel(args.engine, args.modelId) : undefined,
+          args.modelId ? withModelSale(findModel(args.engine, args.modelId), at) : undefined,
           undefined,
           1,
           {

@@ -122,10 +122,109 @@ export const FLUX_31_IMAGE_PROMOTION: ModelPromotion = {
   note: '50% off through Dec 17: Quality $0.015 at 1K, $0.03 at 2K and $0.14 at 4K; Fast $0.0075, $0.02 and $0.055.',
 };
 
+/**
+ * Atlas's "$1M AI Giveback", read 2026-12-08 from the campaign page and the
+ * calculator (`POST https://api.atlascloud.ai/api/v1/model/calculate`), whose
+ * `price` beside `origin_price` is the sale rate below and whose `origin_price`
+ * is the list rate in the catalog. Three families are covered here:
+ *
+ * - Seedance 2.5 (text, image, reference), 33% off.
+ * - Kling 4.0 (text, image, reference), 42% off. Its video-edit has no rate, so
+ *   it has no sale either.
+ * - Seedream 5.5 (text-to-image and edit), 30% off (`discount: "70"`), every
+ *   input image of an edit included: 2048² with 1 reference is $0.0301 on an
+ *   origin of $0.043, with 3 references $0.0413 on $0.059.
+ *
+ * The campaign page says "Promotional prices valid Dec 1 – Dec 31, 2026".
+ * `startsAt` is still 2026-12-08, the first day the offer was read, so a job
+ * saved Dec 1–7 is not priced at a rate nobody saw then (the module rule).
+ * The page publishes no clock time or zone for the end, so it is Atlas's usual
+ * cutoff, 23:59 in UTC+8 (2026-12-31T15:59:00Z), the instant the Seedance 2.5
+ * Flash countdown carried above. The last hours of Dec 31 UTC then estimate at
+ * list, never under it.
+ *
+ * Seedance 2.5 is billed by tokens (`estimate_reason: settles_on_usage`), so
+ * its per-second figure drifts slightly with clip length. Live 720p quotes,
+ * origin / price: 5 s $1.905427 / $1.276636, 10 s $3.7951 / $2.542717, 15 s
+ * $5.684791 / $3.80881, 30 s $11.353846 / $7.607077. The 5-second figures are
+ * used, list and sale alike: 5 s is the app's default length and the dearest
+ * per second, so an estimate never understates the charge.
+ *
+ * `saleCopy` replaces `rate` wholesale, so the edit's sale rate carries its own
+ * `inputImageUsd`: without it the copy would bill input images at nothing, and
+ * with the list $0.008 it would overprice them. That is also why Seedream 5.5
+ * text-to-image and edit are two windows: one rate cannot carry both.
+ */
+const ATLAS_GIVEBACK_STARTS_AT = Date.parse('2026-12-08T00:00:00Z');
+const ATLAS_GIVEBACK_ENDS_AT = Date.parse('2026-12-31T15:59:00Z');
+
+export const ATLAS_SEEDANCE_25_MODELS = [
+  'bytedance/seedance-2.5/text-to-video',
+  'bytedance/seedance-2.5/image-to-video',
+  'bytedance/seedance-2.5/reference-to-video',
+] as const;
+
+export const ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: ATLAS_SEEDANCE_25_MODELS,
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: '$0.118 / s @ 480p · $0.2553 @ 720p · $0.632 @ 1080p · $0.7469 @ 1440p upscaled · $1.8041 @ 4K upscaled',
+  rate: {
+    usdByResolution: { '480p': 0.1180, '720p': 0.2553, '1080p': 0.6320, '1440p-sr': 0.7469, '4k-esr': 1.8041 },
+    per: 'second',
+  },
+  note: 'Atlas Giveback, 33% off through Dec 31: about $0.118 / s at 480p, $0.2553 at 720p, $0.632 at 1080p, $0.7469 at 1440p and $1.8041 at 4K.',
+};
+
+export const ATLAS_KLING_40_MODELS = [
+  'kwaivgi/kling-v4.0/text-to-video',
+  'kwaivgi/kling-v4.0/image-to-video',
+  'kwaivgi/kling-v4.0/reference-to-video',
+] as const;
+
+export const ATLAS_KLING_40_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: ATLAS_KLING_40_MODELS,
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: '$0.1184 / s @ 720p · $0.1772 / s @ 1080p · $0.1508 / s @ 1080p upscale · $0.2262 / s @ 2K upscale · $0.3016 / s @ 4K upscale',
+  rate: {
+    per: 'second',
+    usdByResolution: { '720p': 0.1184, '1080p': 0.1772, '1080p-esr': 0.1508, '2k-esr': 0.2262, '4k-esr': 0.3016 },
+  },
+  note: 'Atlas Giveback, 42% off through Dec 31: $0.1184 / s at 720p, $0.1772 at 1080p, $0.1508 at 1080p upscale, $0.2262 at 2K upscale and $0.3016 at 4K upscale.',
+};
+
+export const ATLAS_SEEDREAM_55_MODEL = 'bytedance/seedream-v5.5/text-to-image';
+export const ATLAS_SEEDREAM_55_EDIT_MODEL = 'bytedance/seedream-v5.5/edit';
+
+const SEEDREAM_55_GIVEBACK_USD = { '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 };
+
+export const ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: [ATLAS_SEEDREAM_55_MODEL],
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: '$0.014 / image @ 1K–1.5K · $0.0245 @ 2K',
+  rate: { usdByResolution: SEEDREAM_55_GIVEBACK_USD, per: 'image' },
+  note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K.',
+};
+
+export const ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: [ATLAS_SEEDREAM_55_EDIT_MODEL],
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: '$0.014 / image @ 1K–1.5K · $0.0245 @ 2K + $0.0056 / input image',
+  rate: { usdByResolution: SEEDREAM_55_GIVEBACK_USD, per: 'image', inputImageUsd: 0.0056 },
+  note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K, and $0.0056 for each input image.',
+};
+
 export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   HEYGEN_VIDEO_PROMOTION,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
   FLUX_31_IMAGE_PROMOTION,
+  ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
+  ATLAS_KLING_40_GIVEBACK_PROMOTION,
+  ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,
+  ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION,
 ];
 
 /** The dated offer open for this model at `at`, or undefined. */
