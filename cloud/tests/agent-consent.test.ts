@@ -62,7 +62,7 @@ describe('agent consent', () => {
     expect((await api(env, id, '')).status).toBe(401);
     const view = (await (await api(env, id, await signedIn(env))).json()).authorization;
     expect(view).toMatchObject({ id, clientName: 'Claude Code', clientDomain: null, redirectHost: '127.0.0.1', redirectIsLoopback: true,
-      defaults: { budgetUsd: 5, allowUnknownCost: false, allowDelete: false }, limits: { minUsd: 0.5, maxUsd: 500 } });
+      defaults: { budgetUsd: 5, allowUnknownCost: false, allowDelete: false, allowCharacterEdits: false }, limits: { minUsd: 0.5, maxUsd: 500 } });
     expect(view.unknownPriceProviders).toEqual([{ label: 'Kie.ai', scope: 'all' }]);
   });
 
@@ -77,9 +77,17 @@ describe('agent consent', () => {
     expect(finished.status).toBe(302);
     expect(finished.headers.get('Location')).toBe('http://127.0.0.1:6274/oauth/callback?code=code-1&state=state-1');
     const agent = db.prepare('SELECT * FROM account_agents').get() as Record<string, unknown>;
-    expect(agent).toMatchObject({ user_id: 'owner', client_name: 'Claude Code', budget_micros: 7_500_000, allow_unknown_cost: 1, allow_delete: 0 });
+    expect(agent).toMatchObject({ user_id: 'owner', client_name: 'Claude Code', budget_micros: 7_500_000, allow_unknown_cost: 1, allow_delete: 0, allow_character_edits: 0 });
     expect(oauth.completed[0]).toMatchObject({ userId: 'owner', scope: ['scene-assembly'], props: { userId: 'owner', agentId: agent.id }, metadata: { agentId: agent.id } });
     expect(db.prepare('SELECT COUNT(*) AS n FROM account_agent_authorizations').get()).toEqual({ n: 0 });
+  });
+
+  it('approves "Allow changing characters" only when the person ticked it', async () => {
+    const { db, env } = setup();
+    const { id, consentCookie } = await begin(env);
+    const { redirectTo } = await (await api(env, id, await signedIn(env), { ...approve, allowCharacterEdits: true })).json();
+    expect((await visitFinish(env, redirectTo, { cookie: consentCookie })).status).toBe(302);
+    expect(db.prepare('SELECT allow_character_edits FROM account_agents').get()).toEqual({ allow_character_edits: 1 });
   });
 
   // Review focus 4: a double-clicked Approve, or a replayed finish link.

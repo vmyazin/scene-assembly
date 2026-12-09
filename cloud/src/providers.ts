@@ -3,7 +3,7 @@ import { LOCAL_VIDEO_BASE64 } from './local-video-fixture';
 import { falAdapter, kieAdapter, validateQueuedRequest } from './provider-adapters/queued';
 import { aggregatorAdapter, validateAggregatorRequest } from './provider-adapters/aggregators';
 import { synchronousAdapter, validateSynchronousRequest } from './provider-adapters/synchronous';
-import { MAX_JOB_REFERENCE_IDS, type CloudJobRequest } from '../../lib/account/contracts';
+import { MAX_JOB_REFERENCE_IDS, type CloudJobFill, type CloudJobRequest } from '../../lib/account/contracts';
 import { AccountError, type JobRow } from './jobs';
 import { isLocal, type Env } from './security';
 import { writeOutput, type ProviderResult } from './assets';
@@ -15,7 +15,7 @@ import { referenceClipsFor } from '../../lib/providers/reference-clips';
 import type { ProviderId } from '../../lib/providers/types';
 import { inspectPrompt } from '../../lib/moderation/floors';
 import { castOf } from './scoring/scores';
-import type { ResultCast } from '../../lib/characters/types';
+import { ANGLE_SLOTS, type ResultCast } from '../../lib/characters/types';
 
 export interface ProviderHandle {
   id: string; protocol?: string; notBefore?:number; sourceMedia?:string; storedMedia?:string[];
@@ -120,6 +120,20 @@ function requestCast(r: Partial<CloudJobRequest>): ResultCast | null {
 }
 
 /**
+ * A fill run's target (`CloudJobRequest.fill`): an image job whose cast is
+ * exactly that one character, so the saved image is scored against its master.
+ * Anything else is dropped, never refused: only an agent's job ever acts on it
+ * (cloud/src/scoring/fill.ts), and only with that agent's permission.
+ */
+function requestFill(r: Partial<CloudJobRequest>, cast: ResultCast | null): CloudJobFill | null {
+  const fill = r.fill as Partial<CloudJobFill> | undefined;
+  if (!fill || typeof fill !== 'object' || r.mediaType !== 'image') return null;
+  if (typeof fill.characterId !== 'string' || !(ANGLE_SLOTS as readonly unknown[]).includes(fill.slot)) return null;
+  if (cast?.members.length !== 1 || cast.members[0].characterId !== fill.characterId) return null;
+  return { characterId: fill.characterId, slot: fill.slot as CloudJobFill['slot'] };
+}
+
+/**
  * A chained shot keeps the earlier shot's frame right after the cast's images
  * (`ResultChain`). Refused when there is no image there, and for tier 2 unless
  * the Model's catalog entry `combinesWithFrames`: the vendor pages for the
@@ -169,6 +183,8 @@ export function validateRequest(env:Env,value:unknown):CloudJobRequest {
   const request: CloudJobRequest = {provider:r.provider!,modelId:r.modelId!,mediaType:r.mediaType as 'image'|'video',inputMode:r.inputMode as CloudJobRequest['inputMode'],prompt:r.prompt!.trim(),values,referenceIds:r.referenceIds!,...(r.sourceVideoId?{sourceVideoId:r.sourceVideoId}:{}),...(referenceVideoIds.length?{referenceVideoIds}:{}),...(referenceAudioIds.length?{referenceAudioIds}:{}),...(editReferencePlan?{editReferencePlan}:{})};
   const cast = requestCast(r);
   if (cast) request.cast = cast;
+  const fill = requestFill(r, cast);
+  if (fill) request.fill = fill;
   const chained = chainError(request);
   if (chained) throw new AccountError(chained, 400, 'invalid_settings');
   // fal, Kie and the synchronous adapters never look at these ids. inputUrls

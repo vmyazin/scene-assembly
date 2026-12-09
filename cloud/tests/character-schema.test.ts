@@ -152,10 +152,9 @@ describe('character media schema (0017)', () => {
     for (const statement of migration.split(';').map(part => part.trim()).filter(Boolean)) expect(statement).toMatch(/^CREATE (TABLE|INDEX|UNIQUE INDEX) IF NOT EXISTS /);
   });
 
-  it('is the next migration number', () => {
+  it('is the next migration number after 0016', () => {
     const files = readdirSync(migrations).filter(name => name.endsWith('.sql')).sort();
-    expect(files.at(-1)).toBe(MIGRATION);
-    expect(files.at(-2)).toBe('0016_characters.sql');
+    expect(files[files.indexOf(MIGRATION) - 1]).toBe('0016_characters.sql');
   });
 
   it('holds one id per view, Connection revision and bytes, Runware only, and goes with its character', () => {

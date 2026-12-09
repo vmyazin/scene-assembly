@@ -7,13 +7,13 @@ import { toast } from 'sonner';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { accountRequest } from '@/lib/account/client';
 import type { ConnectedAgent } from '@/lib/account/contracts';
-import { UNPRICED_MODELS_HINT } from '@/lib/account/agent-copy';
+import { CHARACTER_EDITS_HINT, UNPRICED_MODELS_HINT } from '@/lib/account/agent-copy';
 import { useElapsedSeconds } from '@/lib/jobs/use-elapsed';
 import { formatAbsoluteTime, formatRelativeTime } from '@/lib/results/meta';
 import { formatUsdTotal } from '@/lib/spend/format';
 
 interface AgentsResponse { accountId: string; mcpUrl: string | null; limits: { minUsd: number; maxUsd: number }; agents: ConnectedAgent[] }
-type Settings = Pick<ConnectedAgent, 'budgetUsd' | 'allowUnknownCost' | 'allowDelete'>;
+type Settings = Pick<ConnectedAgent, 'budgetUsd' | 'allowUnknownCost' | 'allowDelete' | 'allowCharacterEdits'>;
 
 /** The agents this account has connected over MCP: where to connect one, what
  *  each may spend, and the switch that disconnects it at once. */
@@ -122,10 +122,11 @@ function AgentRow({ agent, limits, disconnecting, onSave, onDisconnect }: { agen
   const [budget, setBudget] = useState(String(agent.budgetUsd));
   const [allowUnknownCost, setAllowUnknownCost] = useState(agent.allowUnknownCost);
   const [allowDelete, setAllowDelete] = useState(agent.allowDelete);
+  const [allowCharacterEdits, setAllowCharacterEdits] = useState(agent.allowCharacterEdits ?? false);
   const [busy, setBusy] = useState(false);
   const budgetUsd = Number(budget);
   const valid = Number.isFinite(budgetUsd) && budgetUsd >= limits.minUsd && budgetUsd <= limits.maxUsd;
-  const changed = budgetUsd !== agent.budgetUsd || allowUnknownCost !== agent.allowUnknownCost || allowDelete !== agent.allowDelete;
+  const changed = budgetUsd !== agent.budgetUsd || allowUnknownCost !== agent.allowUnknownCost || allowDelete !== agent.allowDelete || allowCharacterEdits !== (agent.allowCharacterEdits ?? false);
   const id = `agent-${agent.id}`;
   return (
     <li className="rounded-lg border border-[var(--border)] p-3">
@@ -146,8 +147,13 @@ function AgentRow({ agent, limits, disconnecting, onSave, onDisconnect }: { agen
         Allow deleting files
         <input id={`${id}-delete`} type="checkbox" checked={allowDelete} onChange={event => setAllowDelete(event.target.checked)} className="h-4 w-4 accent-[var(--neon-cyan)]" />
       </label>
+      <label htmlFor={`${id}-characters`} className="mt-2 flex items-center justify-between gap-3 text-xs text-[var(--foreground-muted)]">
+        Allow changing characters
+        <input id={`${id}-characters`} type="checkbox" aria-describedby={`${id}-characters-hint`} checked={allowCharacterEdits} onChange={event => setAllowCharacterEdits(event.target.checked)} className="h-4 w-4 accent-[var(--neon-cyan)]" />
+      </label>
+      <p id={`${id}-characters-hint`} className="mt-1 text-xs text-[var(--foreground-subtle)]">{CHARACTER_EDITS_HINT}</p>
       <div className="mt-3 flex gap-2">
-        <button type="button" disabled={!changed || !valid || busy || disconnecting} onClick={async () => { setBusy(true); await onSave({ budgetUsd, allowUnknownCost, allowDelete }); setBusy(false); }} className="btn-secondary flex-1">Save</button>
+        <button type="button" disabled={!changed || !valid || busy || disconnecting} onClick={async () => { setBusy(true); await onSave({ budgetUsd, allowUnknownCost, allowDelete, allowCharacterEdits }); setBusy(false); }} className="btn-secondary flex-1">Save</button>
         <button type="button" disabled={disconnecting} onClick={onDisconnect} className="btn-secondary flex-1">Disconnect</button>
       </div>
     </li>

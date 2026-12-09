@@ -94,7 +94,21 @@ describe('connected agents panel', () => {
     await userEvent.click(row.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(accountRequest).toHaveBeenCalledWith('agents/agent-1', expect.objectContaining({ method: 'POST' })));
     const [, init] = vi.mocked(accountRequest).mock.calls.find(([path, options]) => path === 'agents/agent-1' && options?.method === 'POST')!;
-    expect(JSON.parse(String(init!.body))).toEqual({ budgetUsd: 10, allowUnknownCost: false, allowDelete: true });
+    expect(JSON.parse(String(init!.body))).toEqual({ budgetUsd: 10, allowUnknownCost: false, allowDelete: true, allowCharacterEdits: false });
+  });
+
+  it('turns "Allow changing characters" on, and reads an older Worker\'s missing field as off', async () => {
+    answer();
+    render(<ConnectedAgentsPanel ownerId="owner-1" />);
+    const row = within(await screen.findByRole('listitem'));
+    const toggle = row.getByLabelText('Allow changing characters');
+    expect(toggle).not.toBeChecked();
+    expect(row.getByText(/only empty angles are filled/i)).toBeInTheDocument();
+    await userEvent.click(toggle);
+    await userEvent.click(row.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(accountRequest).toHaveBeenCalledWith('agents/agent-1', expect.objectContaining({ method: 'POST' })));
+    const [, init] = vi.mocked(accountRequest).mock.calls.find(([path, options]) => path === 'agents/agent-1' && options?.method === 'POST')!;
+    expect(JSON.parse(String(init!.body))).toMatchObject({ allowCharacterEdits: true });
   });
 
   // Switched on later from here, the toggle lets models run outside the dollar

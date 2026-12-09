@@ -183,14 +183,21 @@ CREATE INDEX IF NOT EXISTS account_character_media_remote ON account_character_m
 `;
 
 // Production uses migrations; local dev bootstraps on first request.
-export const LOCAL_SCHEMA = `${BASE_LOCAL_SCHEMA}\n${AGENT_SCHEMA}\n${CHARACTER_SCHEMA}\n${CHARACTER_MEDIA_SCHEMA}`;
+/** The "Allow changing characters" switch, as migrations/0018_agent_character_edits.sql adds it.
+ *  A column added after account_agents' first creation, so it is its own statement: 0013 stays as production applied it. */
+export const AGENT_CHARACTER_EDITS_SCHEMA = 'ALTER TABLE account_agents ADD COLUMN allow_character_edits INTEGER NOT NULL DEFAULT 0;';
+
+/** Every CREATE statement; `bootstrapLocalSchema` runs these on each start, then adds the later columns one by one. */
+const CREATE_LOCAL_SCHEMA = `${BASE_LOCAL_SCHEMA}\n${AGENT_SCHEMA}\n${CHARACTER_SCHEMA}\n${CHARACTER_MEDIA_SCHEMA}`;
+/** A fresh database, as every test opens one: the tables, then the columns added since. */
+export const LOCAL_SCHEMA = `${CREATE_LOCAL_SCHEMA}\n${AGENT_CHARACTER_EDITS_SCHEMA}`;
 
 /** Upgrade existing local databases without resetting accounts or saved work.
  *  `CREATE TABLE IF NOT EXISTS` above is a no-op on a database that already has
  *  the table, so every column added after its first creation needs its own
  *  catch-up here — mirroring the migration that adds it in production. */
 export async function bootstrapLocalSchema(db: D1Database) {
-  await db.batch(`${LOCAL_SCHEMA}\n${JOB_OBJECT_CLEANUP_SCHEMA}`.split(';').filter(s => s.trim()).map(s => db.prepare(s)));
+  await db.batch(`${CREATE_LOCAL_SCHEMA}\n${JOB_OBJECT_CLEANUP_SCHEMA}`.split(';').filter(s => s.trim()).map(s => db.prepare(s)));
   const users = await db.prepare('PRAGMA table_info(account_users)').all<{ name: string }>();
   if (!users.results.some(column => column.name === 'picture')) {
     await db.prepare('ALTER TABLE account_users ADD COLUMN picture TEXT').run();
@@ -214,5 +221,9 @@ export async function bootstrapLocalSchema(db: D1Database) {
   const authorizations = await db.prepare('PRAGMA table_info(account_agent_authorizations)').all<{ name: string }>();
   if (!authorizations.results.some(column => column.name === 'finish_hash')) {
     await db.prepare('ALTER TABLE account_agent_authorizations ADD COLUMN finish_hash TEXT').run();
+  }
+  const agents = await db.prepare('PRAGMA table_info(account_agents)').all<{ name: string }>();
+  if (!agents.results.some(column => column.name === 'allow_character_edits')) {
+    await db.prepare(AGENT_CHARACTER_EDITS_SCHEMA.replace(/;$/, '')).run();
   }
 }

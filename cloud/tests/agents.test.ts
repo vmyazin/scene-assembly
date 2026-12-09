@@ -17,6 +17,16 @@ describe('agent settings', () => {
   });
   it('refuses toggles that are not booleans', () => {
     expect(() => parseAgentSettings({ budgetUsd: 5, allowUnknownCost: 'yes', allowDelete: false })).toThrow(expect.objectContaining({ code: 'invalid_request' }));
+    expect(() => parseAgentSettings({ budgetUsd: 5, allowUnknownCost: false, allowDelete: false, allowCharacterEdits: 1 })).toThrow(expect.objectContaining({ code: 'invalid_request' }));
+  });
+  it('carries "Allow changing characters" when given, and leaves it out when an older page sends none', () => {
+    expect(parseAgentSettings({ budgetUsd: 5, allowUnknownCost: false, allowDelete: false, allowCharacterEdits: true })).toEqual({ budgetUsd: 5, allowUnknownCost: false, allowDelete: false, allowCharacterEdits: true });
+    expect(parseAgentSettings({ budgetUsd: 5, allowUnknownCost: false, allowDelete: false })).not.toHaveProperty('allowCharacterEdits');
+  });
+  it('creates an agent with character edits off unless asked', async () => {
+    const { env } = agentEnv();
+    expect((await seedAgent(env)).allow_character_edits).toBe(0);
+    expect((await seedAgent(env, { allowCharacterEdits: true }, OWNER, 'Editor')).allow_character_edits).toBe(1);
   });
 });
 

@@ -159,11 +159,11 @@ describe('another account\'s characters', () => {
   });
 });
 
-describe('no character write tools', () => {
-  it('offers only the two read tools, to every agent whatever it was allowed', async () => {
-    const characterTools = TOOLS.filter(tool => /character/.test(tool.name));
-    expect(characterTools.map(tool => tool.name)).toEqual(['list_characters', 'get_character']);
-    for (const tool of characterTools) {
+describe('character tools by consent', () => {
+  it('offers only the two read tools unless the person allowed changing characters, and never a create, edit or delete tool', async () => {
+    const readTools = TOOLS.filter(tool => /character/.test(tool.name) && !tool.available);
+    expect(readTools.map(tool => tool.name)).toEqual(['list_characters', 'get_character']);
+    for (const tool of readTools) {
       expect(tool.kind).toBe('read');
       expect(tool.annotations.readOnlyHint).toBe(true);
     }
@@ -171,7 +171,10 @@ describe('no character write tools', () => {
     const trusted = await connectAgent(env, await seedAgent(env, { allowDelete: true, allowUnknownCost: true }, OWNER, 'Trusted'));
     const names = (await trusted.listTools()).tools.map(tool => tool.name);
     expect(names.filter(name => /character/.test(name))).toEqual(['list_characters', 'get_character']);
-    expect(names.filter(name => /^(create|add|update|edit|delete|remove|rename)_character/.test(name))).toEqual([]);
+    const editor = await connectAgent(env, await seedAgent(env, { allowCharacterEdits: true }, OWNER, 'Editor'));
+    const editorNames = (await editor.listTools()).tools.map(tool => tool.name);
+    expect(editorNames.filter(name => /character/.test(name))).toEqual(['list_characters', 'get_character', 'add_character_view', 'fill_character_angle']);
+    for (const list of [names, editorNames]) expect(list.filter(name => /^(create|update|edit|delete|remove|rename|replace)_character/.test(name))).toEqual([]);
   });
 });
 

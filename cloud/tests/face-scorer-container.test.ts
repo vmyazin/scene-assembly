@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SCORER_HEALTH_PATH, SCORER_PORT, SCORER_SCORE_PATH } from '../../lib/characters/scorer/protocol';
-import { handleScore, SCORER_IDLE_MS, SCORER_READY_PROBES, toResponse, type ScorerContainer, type ScorerDeps } from '../src/scoring/container-core';
+import { SCORER_FRAME_PATH, SCORER_HEALTH_PATH, SCORER_PORT, SCORER_SCORE_PATH } from '../../lib/characters/scorer/protocol';
+import { handleScore, SCORER_IDLE_MS, SCORER_READY_PROBES, scorerPath, toResponse, type ScorerContainer, type ScorerDeps } from '../src/scoring/container-core';
 
 const ORIGIN = 'https://accounts.example';
 const body = { result: { url: `${ORIGIN}/media/download/abc`, kind: 'video' }, cast: [{ characterId: 'mara-1', masterUrl: `${ORIGIN}/character-media/def` }] };
@@ -137,5 +137,21 @@ describe('the scorer Durable Object', () => {
     expect(await handleScore(deps(garbled.container), body, signal())).toMatchObject({ status: 502, body: { ok: false, code: 'failed' } });
     const huge = fakeContainer({ score: () => new Response(JSON.stringify({ ok: true, padding: 'x'.repeat(20_000) })) });
     expect(await handleScore(deps(huge.container), body, signal())).toMatchObject({ status: 502, body: { ok: false, code: 'failed' } });
+  });
+});
+
+describe('the chain frame path', () => {
+  it('routes /frame to the container\'s /frame, everything else to /score', () => {
+    expect(scorerPath(`https://face-scorer${SCORER_FRAME_PATH}`)).toBe(SCORER_FRAME_PATH);
+    expect(scorerPath('https://face-scorer/score')).toBe(SCORER_SCORE_PATH);
+    expect(scorerPath('https://face-scorer/anything')).toBe(SCORER_SCORE_PATH);
+  });
+
+  it('forwards a frame request and lets a JPEG-sized answer through that a score answer could never be', async () => {
+    const frameAnswer = { ok: true, scorer: 'sface@1', pick: 'last', matches: [], frame: { mimeType: 'image/jpeg', base64: 'A'.repeat(200_000) } };
+    const fake = fakeContainer({ score: () => Response.json(frameAnswer) });
+    expect(await handleScore(deps(fake.container), body, signal(), SCORER_FRAME_PATH)).toEqual({ status: 200, body: frameAnswer });
+    expect(fake.calls.at(-1)!.path).toBe(SCORER_FRAME_PATH);
+    expect(await handleScore(deps(fake.container), body, signal())).toMatchObject({ status: 502, body: { ok: false, code: 'failed' } });
   });
 });

@@ -6,6 +6,7 @@ import { captureFailureDetail, captureFailureReason, providerFailureReason } fro
 import { captureResult, type ProviderResult } from './assets';
 import { adapterFor, type GenerationAdapter, type ProviderHandle } from './providers';
 import { scoreAgentJob, wantsServerScore } from './scoring/client';
+import { admitAgentFill, fillOf } from './scoring/fill';
 
 export interface DurableStep {
   do<T>(name:string,config:{retries:{limit:number;delay:string;backoff?:'exponential'|'constant'};timeout?:string},fn:()=>Promise<T>):Promise<T>;
@@ -150,4 +151,8 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
   // scoring loses only the score, which stays pending for the owner's browser.
   // A job from the studio, or one with no characters, adds no step at all.
   if(toScore){const scored=toScore;await step.do('score-assets',SCORE,()=>scoreAgentJob(env,scored)).catch(()=>{});}
+  // An agent's Fill with AI run joins its character only once that score clears
+  // the slot's bar (scoring/fill.ts). After the score step, and run even when it
+  // failed: then the score is pending and nothing is added.
+  if(toScore&&fillOf(toScore.request_json)){const filled=toScore;await step.do('admit-fill',SCORE,()=>admitAgentFill(env,filled)).catch(()=>{});}
 }

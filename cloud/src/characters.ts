@@ -20,9 +20,12 @@ import type {
   CloudCharacterView,
 } from '../../lib/account/contracts';
 import { handleKey, uniqueHandle } from '../../lib/characters/handle';
+import { imageSize } from '../../lib/characters/image-size';
 import {
   CharacterRuleError,
   MAX_CHARACTERS,
+  MAX_VIEW_BYTES,
+  type CharacterRuleCode,
   assertCharacterEdit,
   assertNewCharacter,
   assertViewJoins,
@@ -60,18 +63,28 @@ const THUMBNAIL_PURPOSE = 'character-thumbnail';
 export interface CharacterActor {
   userId: string;
   via: 'session' | 'agent';
+  /**
+   * An agent whose person turned on "Allow changing characters"
+   * (`account_agents.allow_character_edits`). Meaningless for a session.
+   */
+  characterEdits?: boolean;
 }
-/** `reference` is using the character in a generation. */
-export type CharacterAction = 'read' | 'reference' | 'create' | 'edit' | 'delete';
+/**
+ * `reference` is using the character in a generation. `add-view` is adding
+ * one angle image to an empty slot; `edit` is everything else a person may
+ * change (name, handle, description, looks, removing a view).
+ */
+export type CharacterAction = 'read' | 'reference' | 'create' | 'edit' | 'add-view' | 'delete';
 
 /**
  * The one access check for characters.
  *
  * Today: only the owner, only while the character is private (which every
- * character is), and an agent may read and reference but never create, edit or
- * delete. Sharing later means a share table or a wider `visibility` consulted
- * here, and the Phase 2 "Allow changing characters" switch widens the agent
- * line here, instead of either being added to each route and tool.
+ * character is). An agent may read and reference, and with the person's
+ * "Allow changing characters" switch also add an angle (`add-view`), never
+ * more: it never creates, edits, replaces a master or deletes. Sharing later
+ * means a share table or a wider `visibility` consulted here, instead of being
+ * added to each route and tool.
  */
 export function canAccessCharacter(
   actor: CharacterActor | null | undefined,
@@ -81,7 +94,7 @@ export function canAccessCharacter(
   if (!actor?.userId) return false;
   if (character.visibility !== 'private') return false;
   if (character.user_id !== actor.userId) return false;
-  if (actor.via === 'agent') return action === 'read' || action === 'reference';
+  if (actor.via === 'agent') return action === 'read' || action === 'reference' || (action === 'add-view' && actor.characterEdits === true);
   return actor.via === 'session';
 }
 
@@ -496,6 +509,87 @@ export async function addCharacterView(env: Env, actor: CharacterActor, id: stri
   if (!current) throw notFound();
   if (!await env.DB.prepare('SELECT 1 FROM account_character_views WHERE id=?').bind(rowId).first()) throw current.revision !== revision ? stale() : full();
   return saved(env, current);
+}
+
+/** Why a connected agent's angle was not added. Codes, not errors: the MCP tool words its own refusal. */
+export type AgentViewRefusal =
+  | { ok: false; code: 'not_found' | 'source_missing' | 'view_exists' | 'no_room' | 'changed'; message: string }
+  | { ok: false; code: CharacterRuleCode; message: string };
+export type AgentViewOutcome = { ok: true; character: CloudCharacter; viewId: string } | AgentViewRefusal;
+
+/** The rules' verdict without an AccountError: an agent's refusal is a tool refusal, worded by the tool. */
+function viewRuleProblem(view: Omit<CharacterView, 'blob'>, live: readonly CharacterViewRow[]): AgentViewRefusal | null {
+  try {
+    assertViewShape(view);
+    assertViewJoins(view, live.map(item => ({ id: item.view_id, slot: item.slot })));
+    return null;
+  } catch (error) {
+    if (error instanceof CharacterRuleError) return { ok: false, code: error.code, message: error.message };
+    throw error;
+  }
+}
+
+/**
+ * A connected agent adds one angle (spec, "Can agents create or change
+ * characters?"): an image already in the account's library, copied into the
+ * character as a ready view. Only through `canAccessCharacter`'s `add-view`,
+ * which an agent has only while its person allows changing characters.
+ *
+ * The caller has measured `match` against the master (the scorer container);
+ * `assertViewJoins` still refuses a stated match under the slot's bar, a
+ * generated or promoted view with no match, a filled slot and the master slot,
+ * exactly as it does for the studio. The bytes are written first, under a key
+ * no row points at yet, and the row is inserted only at the revision that was
+ * read, with room in the library: a lost race or a full library deletes the
+ * copy and changes nothing.
+ */
+export async function addAgentView(
+  env: Env,
+  actor: CharacterActor,
+  characterId: string,
+  input: { viewId: string; slot: ViewSlot; origin: 'ai-fill' | 'result-frame'; match: number; source: { objectKey: string; bytes: number } },
+): Promise<AgentViewOutcome> {
+  const row = await loadCharacter(env, actor, characterId, 'add-view');
+  if (!row) return { ok: false, code: 'not_found', message: 'No character with that id on this account.' };
+  const live = await liveViews(env, row.id);
+  if (input.source.bytes > MAX_VIEW_BYTES) return { ok: false, code: 'invalid_view', message: 'Use a PNG, JPEG or WebP image up to 20 MB for each view.' };
+  const object = await env.ASSETS?.get(input.source.objectKey);
+  if (!object) return { ok: false, code: 'source_missing', message: 'That library file is no longer available.' };
+  const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
+  const size = imageSize(bytes);
+  const now = Date.now();
+  const view = {
+    id: input.viewId, slot: input.slot, origin: input.origin, match: input.match, addedAt: now,
+    mimeType: size?.mimeType ?? 'application/octet-stream', bytes: bytes.byteLength, width: size?.width ?? 0, height: size?.height ?? 0,
+  };
+  const problem = viewRuleProblem(view, live);
+  if (problem) return problem;
+  // A removed view keeps its id, so an image the person took off the character cannot be put back by an agent.
+  if (await env.DB.prepare('SELECT 1 FROM account_character_views WHERE character_id=? AND view_id=?').bind(row.id, view.id).first()) {
+    return { ok: false, code: 'view_exists', message: 'This image was already added to this character once. The person removed it or it is still there.' };
+  }
+  const owner = row.user_id, rowId = crypto.randomUUID(), key = `accounts/${owner}/characters/${row.id}/${rowId}`;
+  await writeOutput(env, key, bytes, view.mimeType, MAX_VIEW_BYTES, 'input');
+  const inserted = 'EXISTS (SELECT 1 FROM account_character_views WHERE id=?)';
+  await env.DB.batch([
+    env.DB.prepare('INSERT OR IGNORE INTO account_storage (user_id) VALUES (?)').bind(owner),
+    // Ready at once, so the bytes count as used rather than reserved. No other view may hold the slot.
+    env.DB.prepare(`INSERT OR IGNORE INTO account_character_views (id,character_id,user_id,view_id,slot,object_key,mime_type,bytes,width,height,origin,match_cosine,state,added_at,created_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,? FROM account_storage WHERE user_id=? AND used_bytes+reserved_bytes+?<=limit_bytes AND ${AT_REVISION}
+        AND NOT EXISTS (SELECT 1 FROM account_character_views WHERE character_id=? AND slot=? AND deleted=0)`)
+      .bind(rowId, row.id, owner, view.id, view.slot, key, view.mimeType, view.bytes, view.width, view.height, view.origin, view.match, now, now, owner, view.bytes, row.id, row.revision, row.id, view.slot),
+    env.DB.prepare(`UPDATE account_storage SET used_bytes=used_bytes+? WHERE user_id=? AND ${inserted}`).bind(view.bytes, owner, rowId),
+    env.DB.prepare(`UPDATE account_characters SET revision=revision+1,updated_at=? WHERE id=? AND revision=? AND deleted=0 AND ${inserted}`).bind(now, row.id, row.revision, rowId),
+  ]);
+  if (!await env.DB.prepare('SELECT 1 FROM account_character_views WHERE id=?').bind(rowId).first()) {
+    await env.ASSETS?.delete(key).catch(() => {});
+    const current = await loadCharacter(env, actor, row.id, 'add-view');
+    if (!current) return { ok: false, code: 'not_found', message: 'No character with that id on this account.' };
+    return current.revision !== row.revision
+      ? { ok: false, code: 'changed', message: 'The character changed while the angle was being added. Read it again and retry.' }
+      : { ok: false, code: 'no_room', message: 'The library is full. The person needs to free some storage before an angle can be added.' };
+  }
+  return { ok: true, character: (await getCharacter(env, actor, row.id))!, viewId: view.id };
 }
 
 /** Remove an angle or an outfit image. The master image cannot be removed. */

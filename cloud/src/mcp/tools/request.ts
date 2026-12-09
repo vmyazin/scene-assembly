@@ -3,11 +3,15 @@ import * as z from 'zod';
 import type { CloudCharacter, CloudJobRequest } from '../../../../lib/account/contracts';
 import { castEditPlan, castModels, castSupport, compileScene, type CompileCharacter, type CompiledScene } from '../../../../lib/characters/compile';
 import { handleKey, promptMentions } from '../../../../lib/characters/handle';
-import type { CastMember } from '../../../../lib/characters/types';
+import { shotLabel } from '../../../../lib/characters/chain';
+import { CHAIN_TIERS, type CastMember, type ChainTier } from '../../../../lib/characters/types';
 import { checkReferences, checkValues, findModelDescriptor, providerLabel, type AgentProvider, type ModeDescriptor, type ModelDescriptor } from '../../../../lib/account/model-schema';
 import { formatUsd, formatUsdTotal } from '../../../../lib/spend/format';
 import type { SpendFigure } from '../../../../lib/spend/resolve';
+import { jobAssets, type AssetRow } from '../../assets';
 import { canAccessCharacter, listCharacters, type CharacterActor } from '../../characters';
+import { getJob } from '../../jobs';
+import { castOf } from '../../scoring/scores';
 import { CLOUD_PROVIDERS, enabledProviders, validateRequest } from '../../providers';
 import { listConnections } from '../../vault';
 import type { ChargeOutcome } from '../budget';
@@ -31,6 +35,13 @@ export const castEntrySchema = z.object({
 });
 export type CastEntryInput = z.infer<typeof castEntrySchema>;
 
+export const chainSchema = z.object({
+  jobId: z.string().min(1).max(64).describe('The earlier shot: a saved video job made with characters.'),
+  tier: z.enum(CHAIN_TIERS).optional().describe('"first-frame" opens the new shot on that frame and still sends the characters, on a model whose get_character entry has chainFirstFrame; "reference" sends the frame as one more reference image. Defaults to first-frame where the model takes it, otherwise reference.'),
+  useEarlierFrame: z.boolean().optional().describe('When the last frame has drifted but an earlier sampled frame holds, continue from that one. Without it such a chain is refused with chain_drifted.'),
+});
+export type ChainInput = z.infer<typeof chainSchema>;
+
 export const requestShape = {
   provider: z.enum(CLOUD_PROVIDERS).describe('A provider from list_models.'),
   modelId: z.string().min(1).max(256).describe('The model id exactly as list_models gives it.'),
@@ -43,6 +54,7 @@ export const requestShape = {
   referenceAudios: z.array(referenceSchema).max(10).optional().describe('Reference audio clips, in order, for a model whose mode lists them.'),
   sourceVideo: referenceSchema.optional().describe('The clip to edit, in edit mode only.'),
   characters: z.array(castEntrySchema).max(MAX_CAST).optional().describe('The person\'s characters to put in the scene, in order, from list_characters. Writing @handle in the prompt does the same. Needs a model that get_character lists, in the inputMode it lists: "reference" for reference-image models, "edit" for edit models that take each character as an element (@Element1). Their images take the first reference slots, ahead of references.'),
+  chain: chainSchema.optional().describe('Continue from an earlier shot (shot chaining): its last frame is checked against every character\'s master image and, if nobody has drifted, sent with this shot right after the character images. Reference mode only. Without characters or @handle, the earlier shot\'s characters and looks are used.'),
 };
 export type RequestInput = z.infer<z.ZodObject<typeof requestShape>>;
 
@@ -50,11 +62,26 @@ export interface PreparedRequest {
   request: CloudJobRequest; model: ModelDescriptor; mode: ModeDescriptor;
   /** The compiled cast, when the scene has one. Its images are the first `images.length` referenceIds. */
   scene?: CompiledScene;
+  /** The earlier shot a chained scene continues from. Its frame goes at `scene.chain.index`, staged by generate. */
+  chain?: ResolvedChain;
+}
+
+/** The earlier shot of a chain, read and checked before anything is compiled or charged. */
+export interface ResolvedChain {
+  jobId: string;
+  tier: ChainTier;
+  useEarlierFrame: boolean;
+  /** The video whose last frame is chained. */
+  asset: Pick<AssetRow, 'id' | 'kind'>;
+  /** The earlier shot's characters that still exist, in cast order: every one is checked in the frame. */
+  members: { characterId: string; name: string; lookId?: string }[];
+  /** "Continues from rooftop at dusk": the earlier shot's prompt, shortened. */
+  from: string;
 }
 
 /** Every MCP character access is an agent of the account it was approved for. */
 export function agentActor(ctx: ToolContext): CharacterActor {
-  return { userId: ctx.agent.user_id, via: 'agent' };
+  return { userId: ctx.agent.user_id, via: 'agent', characterEdits: ctx.agent.allow_character_edits === 1 };
 }
 
 /**
@@ -95,9 +122,12 @@ function castPicks(entries: readonly CastEntryInput[], characters: readonly Comp
  * Refusals keep today's codes: `not_found` for a character, `invalid_field`
  * for the rest, with the studio's own reason text.
  */
-async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDescriptor, mode: ModeDescriptor, available: () => Promise<{ provider: string; modelId: string }[]>): Promise<CompiledScene | null> {
-  const entries = input.characters ?? [];
+async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDescriptor, mode: ModeDescriptor, available: () => Promise<{ provider: string; modelId: string }[]>, chain?: ResolvedChain): Promise<CompiledScene | null> {
   const prompt = input.prompt.trim();
+  // A chain with no cast of its own keeps the earlier shot's characters and looks, as the studio's "Continue from this shot" does.
+  const entries = input.characters?.length || !chain || promptMentions(prompt).length
+    ? input.characters ?? []
+    : chain.members.map(member => ({ characterId: member.characterId, ...(member.lookId !== undefined ? { lookId: member.lookId } : {}) }));
   // Most requests name no character: skip the read entirely.
   if (!entries.length && !promptMentions(prompt).length) return null;
   const characters = await castableAccountCharacters(ctx, 'reference');
@@ -107,6 +137,7 @@ async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDe
   const loose = input.references?.length ?? 0;
   const compiled = compileScene({
     provider: model.provider, modelId: model.modelId, prompt, cast, characters, looseReferences: loose, looseFiles: loose,
+    ...(chain ? { chain: chain.tier } : {}),
   });
   if (!compiled.ok) {
     const { block } = compiled;
@@ -125,12 +156,16 @@ async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDe
         throw new ToolError('invalid_field', block.message, { field: 'characters', max: block.capacity });
       case 'prompt-too-long':
         throw new ToolError('invalid_field', block.message, { field: 'prompt', max: block.limit });
-      // Not reachable until `generate` takes a chain (the compiler is ready for it).
       case 'chain-unsupported':
-        throw new ToolError('invalid_field', block.message, { field: 'chain' });
+        throw new ToolError('invalid_field', block.message, { field: chain?.tier === 'first-frame' ? 'chain.tier' : 'chain', ...(chain?.tier === 'first-frame' ? { allowed: ['reference'] } : {}) });
     }
   }
-  if (!compiled.members.length) return null;
+  if (!compiled.members.length) {
+    if (chain) throw new ToolError('invalid_field', 'A chained shot needs characters: name at least one, or leave characters out to keep the earlier shot\'s.', { field: 'characters' });
+    return null;
+  }
+  // The compiler notes the tier; which shot it continues from is ours to add.
+  if (chain && compiled.cast?.chain) compiled.cast.chain = { ...compiled.cast.chain, from: chain.from, fromJobId: chain.jobId };
   // Reference-image models take a cast in reference mode; element models only on an edit.
   const castMode = castSupport(model.provider, model.modelId)?.mode ?? 'reference';
   if (mode.mode !== castMode) {
@@ -165,6 +200,8 @@ export function compiledView(scene: CompiledScene) {
       // The agent's own references are plain images named after the cast's.
       referencesFirstToken: scene.grouping.firstLooseImage,
     } : {}),
+    // The earlier shot's frame: one reference slot of its own, right after the characters' images.
+    ...(scene.chain ? { chain: { tier: scene.chain.tier, index: scene.chain.index, token: scene.chain.token, line: scene.chain.line, ...(scene.cast?.chain?.fromJobId ? { fromJobId: scene.cast.chain.fromJobId } : {}) } } : {}),
     dropped: scene.dropped,
     warnings: scene.warnings.map(warning => warning.message),
     referencesStartAt: scene.looseReferenceOffset,
@@ -173,7 +210,38 @@ export function compiledView(scene: CompiledScene) {
 
 export function compiledSummary(scene: CompiledScene): string {
   const cast = scene.members.map(member => `${member.name} ${member.viewsSent} of ${member.viewsAvailable} views`).join(', ');
-  return `Characters: ${cast}.${scene.warnings.some(warning => warning.code === 'no-token-syntax') ? ' This model cannot be told which image is which person.' : ''} See compiled for the prompt that will be sent.`;
+  const chained = scene.chain
+    ? ` Continues from the earlier shot's last frame (${scene.chain.tier === 'first-frame' ? 'as the opening frame' : `as ${scene.chain.token}`}); generate checks that frame against every master first.`
+    : '';
+  return `Characters: ${cast}.${scene.warnings.some(warning => warning.code === 'no-token-syntax') ? ' This model cannot be told which image is which person.' : ''}${chained} See compiled for the prompt that will be sent.`;
+}
+
+/**
+ * The earlier shot of a chain: this account's saved video job, made with
+ * characters (its frame is checked against their masters, so a shot with
+ * none has nothing to check). The frame itself is staged by generate.
+ */
+async function resolveChain(ctx: ToolContext, input: ChainInput, model: ModelDescriptor, mode: ModeDescriptor): Promise<ResolvedChain> {
+  const owner = ctx.agent.user_id;
+  if (mode.mode !== 'reference' || model.mediaType !== 'video') {
+    throw new ToolError('invalid_field', 'A chained shot is a video in reference mode. Pass inputMode "reference" on a model get_character lists.', { field: 'inputMode', allowed: ['reference'] });
+  }
+  const job = await getJob(ctx.env, input.jobId, owner);
+  if (!job) throw new ToolError('not_found', 'No job with that id on this account.');
+  if (job.state !== 'saved') throw new ToolError('invalid_field', `That shot is ${job.state}, not saved. Wait for it with get_job, then chain from it.`, { field: 'chain.jobId' });
+  const cast = castOf(job.request_json);
+  if (!cast) throw new ToolError('invalid_field', 'That shot was not made with characters, so its last frame cannot be checked against anyone. Chain from a shot made with characters.', { field: 'chain.jobId' });
+  const asset = (await jobAssets(ctx.env, owner, job.id)).find(item => item.kind === 'video');
+  if (!asset) throw new ToolError('invalid_field', 'That job has no video to continue from.', { field: 'chain.jobId' });
+  const live = new Set((await castableAccountCharacters(ctx, 'reference')).map(character => character.id));
+  const members = cast.members.filter(member => live.has(member.characterId))
+    .map(member => ({ characterId: member.characterId, name: member.name, ...(member.lookId !== undefined ? { lookId: member.lookId } : {}) }));
+  if (members.length !== cast.members.length) {
+    throw new ToolError('invalid_field', 'A character in that shot has been deleted, so its last frame cannot be checked. Chain from a shot whose characters all still exist.', { field: 'chain.jobId' });
+  }
+  const support = castSupport(model.provider, model.modelId);
+  const tier: ChainTier = input.tier ?? (support?.kind === 'references' && support.combinesWithFrames ? 'first-frame' : 'reference');
+  return { jobId: job.id, tier, useEarlierFrame: input.useEarlierFrame === true, asset: { id: asset.id, kind: asset.kind }, members, from: shotLabel(undefined, cast.prompt || (JSON.parse(job.request_json) as { prompt?: string }).prompt || '') };
 }
 
 /**
@@ -216,10 +284,12 @@ export async function prepareRequest(ctx: ToolContext, input: RequestInput): Pro
   if (!mode) throw new ToolError('invalid_field', `${model.label} does not take ${input.inputMode} input.`, { field: 'inputMode', allowed: model.modes.map(candidate => candidate.mode) });
   const values = checkValues(mode, input.values ?? {});
   if (!values.ok) throw new ToolError('invalid_field', values.message, { field: values.field, ...(values.allowed !== undefined ? { allowed: values.allowed } : {}) });
-  const scene = await compileCast(ctx, input, model, mode, async () => (await characterModels(ctx)).map(({ support }) => support));
+  const chain = input.chain ? await resolveChain(ctx, input.chain, model, mode) : undefined;
+  const scene = await compileCast(ctx, input, model, mode, async () => (await characterModels(ctx)).map(({ support }) => support), chain);
   const castCount = scene?.images.length ?? 0;
+  const chainCount = scene?.chain ? 1 : 0;
   const looseCount = input.references?.length ?? 0;
-  const count = castCount + looseCount;
+  const count = castCount + chainCount + looseCount;
   const videoCount = input.referenceVideos?.length ?? 0;
   const audioCount = input.referenceAudios?.length ?? 0;
   // On an element model the compiler has already fitted the cast and the agent's
@@ -231,6 +301,8 @@ export async function prepareRequest(ctx: ToolContext, input: RequestInput): Pro
     // Character views first, then the agent's own references: the order the compiler's tokens assume.
     referenceIds: [
       ...Array.from({ length: castCount }, (_, index) => `pending-character-${index}`),
+      // A chained shot's frame, right after the characters (`CompiledChain.index`).
+      ...(chainCount ? ['pending-chain-frame'] : []),
       ...Array.from({ length: looseCount }, (_, index) => `pending-reference-${index}`),
     ],
     ...(videoCount ? { referenceVideoIds: Array.from({ length: videoCount }, (_, index) => `pending-reference-video-${index}`) } : {}),
@@ -244,7 +316,7 @@ export async function prepareRequest(ctx: ToolContext, input: RequestInput): Pro
   // The Worker's authority, unchanged; throws AccountError. It returns the request with a bounded cast.
   const validated = validateRequest(env, request);
   if (scene?.cast && validated.cast) request.cast = validated.cast;
-  return { request, model, mode, ...(scene ? { scene } : {}) };
+  return { request, model, mode, ...(scene ? { scene } : {}), ...(chain && scene?.chain ? { chain } : {}) };
 }
 
 const remaining = (outcome: ChargeOutcome) =>

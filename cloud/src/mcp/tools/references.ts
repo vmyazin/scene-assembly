@@ -1,7 +1,7 @@
 // cloud/src/mcp/tools/references.ts
 import * as z from 'zod';
 import { parseYouTubeUrl } from '../../../../lib/youtube/clip';
-import { copyAssetToUpload, discardUploads, reserveUpload, storeStreamedUpload } from '../../uploads';
+import { copyAssetToUpload, discardUploads, reserveUpload, storeStreamedUpload, storeUpload } from '../../uploads';
 import { importYouTubeClip } from '../../youtube/import';
 import { ToolError } from '../errors';
 import { fetchReference } from '../fetch-reference';
@@ -9,7 +9,11 @@ import { defineTool, type ToolContext } from '../tool';
 import { STAGEABLE_INPUT_MIMES } from '../../../../lib/providers/input-mimes';
 import type { CompiledImage } from '../../../../lib/characters/compile';
 import { copyCharacterViewToUpload } from '../../characters';
-import { agentActor, characterNotFound, type ReferenceInput } from './request';
+import { chainProblemText, secondsLabel, type ChainFrameCheck } from '../../../../lib/characters/chain';
+import { matchDisplayScore } from '../../../../lib/characters/thresholds';
+import type { ChainFrameServiceMatch } from '../../../../lib/characters/scorer/protocol';
+import { chainFrameFromAsset } from '../../scoring/client';
+import { agentActor, characterNotFound, type ReferenceInput, type ResolvedChain } from './request';
 
 const STAGEABLE = STAGEABLE_INPUT_MIMES;
 
@@ -112,4 +116,40 @@ export async function copyCastViews(ctx: ToolContext, images: readonly Pick<Comp
     if (copied.length) await discardUploads(ctx.env, ctx.agent.user_id, copied);
     throw error;
   }
+}
+
+/** The container's numbers with the names the earlier shot was made with, as the studio words them. */
+function frameCheck(chain: ResolvedChain, matches: readonly ChainFrameServiceMatch[], atSeconds?: number): ChainFrameCheck {
+  const named = matches.map(match => ({ ...match, name: chain.members.find(member => member.characterId === match.characterId)?.name ?? 'A character' }));
+  return { ok: named.every(match => match.status === 'holds' || match.status === 'not-face-checked'), matches: named, ...(atSeconds !== undefined ? { atSeconds } : {}) };
+}
+
+/** Per character, what an agent reads about the frame: 0 to 100 like every other match. */
+function frameMatches(check: ChainFrameCheck) {
+  return check.matches.map(match => ({ characterId: match.characterId, name: match.name, status: match.status, score: match.cosine === null ? null : matchDisplayScore(match.cosine) }));
+}
+
+/**
+ * The earlier shot's frame for a chained shot, as a staged job input. The
+ * scorer container picks it and compares it to every master first
+ * (`pickChainFrame`, the studio's rule): a drifted frame is never chained,
+ * and with no scorer nothing is chained either. The upload is the agent's
+ * job's own; generate discards it if the job is never accepted.
+ */
+export async function stageChainFrame(ctx: ToolContext, chain: ResolvedChain): Promise<string> {
+  const outcome = await chainFrameFromAsset(ctx.env, agentActor(ctx), chain.asset, chain.members.map(member => member.characterId), ctx.now());
+  if (outcome.status === 'unavailable') {
+    throw new ToolError('scorer_unavailable', 'The earlier shot\'s last frame could not be compared to the master images right now, and a frame is never chained unchecked. Try again in a minute.', {}, true);
+  }
+  if (outcome.pick === 'none') {
+    const last = frameCheck(chain, outcome.matches, outcome.atSeconds);
+    throw new ToolError('chain_drifted', `${chainProblemText(last)} No sampled frame of that shot holds up, so it cannot be continued. Generate it again, then chain from the new shot.`.trim(), { matches: frameMatches(last) });
+  }
+  if (outcome.pick === 'earlier' && !chain.useEarlierFrame) {
+    const last = frameCheck(chain, outcome.last ?? outcome.matches);
+    const at = outcome.atSeconds ?? 0;
+    throw new ToolError('chain_drifted', `${chainProblemText(last)} The frame at ${secondsLabel(at)} holds: pass chain.useEarlierFrame true to continue from it instead.`.trim(), { matches: frameMatches(last), earlierFrameAtSeconds: at });
+  }
+  if (!outcome.frame) throw new ToolError('scorer_unavailable', 'The earlier shot\'s frame could not be read. Try again in a minute.', {}, true);
+  return (await storeUpload(ctx.env, ctx.agent.user_id, outcome.frame.bytes, outcome.frame.bytes.byteLength, outcome.frame.mimeType)).id;
 }

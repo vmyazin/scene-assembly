@@ -23,12 +23,8 @@ export type ChainOutcome =
   /** No sampled frame holds: offer a reroll of this shot instead. */
   | { kind: 'none'; problem: string };
 
-/** A short, file-like label for a shot: its slug, or the start of its prompt. */
-export function shotLabel(slug: string | undefined, prompt: string): string {
-  if (slug?.trim()) return slug.trim().slice(0, 80);
-  const words = prompt.replace(/@(\w+)/g, '$1').trim().split(/\s+/).slice(0, 8).join(' ');
-  return (words || 'previous shot').slice(0, 80);
-}
+// Pure, so the Worker names an agent's chained shot the same way (cloud/src/mcp/tools/request.ts).
+export { shotLabel } from './chain';
 
 const fileSlug = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'shot';
 

@@ -3,11 +3,11 @@
  * The account's characters, for connected agents
  * (docs/codex/specs/2026-12-08-character-library-design.md, "MCP support").
  *
- * Read and reference only, in every phase this file covers: there is no tool
- * here, or anywhere in the server, that creates, edits or deletes a character.
- * Creating one needs the real-person consent, which is a person's statement,
- * and `canAccessCharacter` refuses an agent every action but `read` and
- * `reference` in any case.
+ * Read and reference only. No tool anywhere in the server creates, edits or
+ * deletes a character: creating one needs the real-person consent, which is a
+ * person's statement. The one change an agent can make, adding an angle, is in
+ * ./character-edits.ts, behind the person's "Allow changing characters"
+ * switch; `canAccessCharacter` refuses an agent everything else.
  *
  * Every read goes through the functions in cloud/src/characters.ts, which
  * call `canAccessCharacter`. A missing id and another account's id are the
@@ -22,6 +22,7 @@ import { providerLabel, type AgentProvider } from '../../../../lib/account/model
 import { castModels, viewsSentAlone } from '../../../../lib/characters/compile';
 import { ToolError } from '../errors';
 import { defineTool, type ToolContext } from '../tool';
+import { emptySlots, fillModels, fillModelView } from './character-edits';
 import { imagePreview } from './library';
 import { agentActor, castableAccountCharacters, characterModels, characterNotFound } from './request';
 
@@ -54,7 +55,7 @@ function summary(character: CloudCharacter) {
 export const listCharactersTool = defineTool({
   name: 'list_characters',
   title: 'List characters',
-  description: `The person's characters: reusable people they set up in Scene Assembly, each with a locked face description, a master image and up to four angle views, and optional looks (outfits). Each has characterId, name, handle, description, looks (lookId and label), views (how many identity images it has), strength (good, great or best) and master with a ${CHARACTER_THUMBNAIL_EDGE}px thumbnailUrl. Put one in a scene with characters: [{ characterId, lookId }] on estimate_cost and generate, or by writing @handle in the prompt. Agents can read and use characters but not create, change or delete them. ${LINK_NOTE}`,
+  description: `The person's characters: reusable people they set up in Scene Assembly, each with a locked face description, a master image and up to four angle views, and optional looks (outfits). Each has characterId, name, handle, description, looks (lookId and label), views (how many identity images it has), strength (good, great or best) and master with a ${CHARACTER_THUMBNAIL_EDGE}px thumbnailUrl. Put one in a scene with characters: [{ characterId, lookId }] on estimate_cost and generate, or by writing @handle in the prompt. Agents never create or delete characters; only when the person allows it can an agent add angles (add_character_view, fill_character_angle). ${LINK_NOTE}`,
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({}),
@@ -73,7 +74,7 @@ export const listCharactersTool = defineTool({
 export const getCharacterTool = defineTool({
   name: 'get_character',
   title: 'Get a character',
-  description: `One character in full: the list_characters fields, each look's outfit description, its views by slot, the master image inline as a small WebP, and models: every model on a connected provider that can take this character (provider, modelId, label, inputMode, referenceCapacity, and viewsSent when it is the only character in the scene). Run each with the inputMode it lists: "reference" for models that take reference images, "edit" for edit models that take each character as its own element (characterGroups "elements", named @Element1, @Element2 in the prompt; these need a sourceVideo). referenceCapacity is how many characters and reference images fit together. Pass characterId, or handle instead. ${LINK_NOTE}`,
+  description: `One character in full: the list_characters fields, each look's outfit description, its views by slot, the master image inline as a small WebP, and models: every model on a connected provider that can take this character (provider, modelId, label, inputMode, referenceCapacity, and viewsSent when it is the only character in the scene). Run each with the inputMode it lists: "reference" for models that take reference images, "edit" for edit models that take each character as its own element (characterGroups "elements", named @Element1, @Element2 in the prompt; these need a sourceVideo). referenceCapacity is how many characters and reference images fit together. chainFirstFrame: true marks a model that can open a chained shot on the earlier shot's last frame and still take the characters (generate chain tier "first-frame"). When this agent may change characters, fill lists the empty angles and the models fill_character_angle can use, with their price. Pass characterId, or handle instead. ${LINK_NOTE}`,
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({
@@ -92,7 +93,12 @@ export const getCharacterTool = defineTool({
       provider: support.provider, modelId: support.modelId, label: descriptor.label, mediaType: descriptor.mediaType,
       inputMode: support.mode, ...(support.kind === 'elements' ? { characterGroups: 'elements' as const } : {}),
       referenceCapacity: support.capacity, viewsSent: viewsSentAlone(character, support),
+      ...(support.kind === 'references' && support.combinesWithFrames ? { chainFirstFrame: true as const } : {}),
     }));
+    // Priced before the agent asks, as the studio prices its Fill with AI button.
+    const fill = ctx.agent.allow_character_edits === 1
+      ? { emptySlots: emptySlots(character), models: emptySlots(character).length ? (await fillModels(ctx, character, emptySlots(character)[0])).map(fillModelView) : [] }
+      : undefined;
     const master = await characterViewObject(ctx.env, agentActor(ctx), character.id, character.masterViewId, 'read');
     const preview = master ? await imagePreview(ctx.env, master.view.object_key, CHARACTER_THUMBNAIL_EDGE) : null;
     const structured = {
@@ -102,6 +108,7 @@ export const getCharacterTool = defineTool({
       viewSlots: identityViews(character.views).map(view => view.slot),
       master: await thumbnail(ctx, character),
       models,
+      ...(fill ? { fill } : {}),
     };
     const text = `${character.name} (@${character.handle}), ${structured.views} view${structured.views === 1 ? '' : 's'}. ${models.length
       ? `${models.length} connected model${models.length === 1 ? '' : 's'} can take this character${models.some(model => model.inputMode === 'edit') ? ' (reference-image models in reference mode, element models in edit mode)' : ' in reference mode'}.`

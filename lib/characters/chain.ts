@@ -125,3 +125,10 @@ export function chainProblemText(check: ChainFrameCheck, where = 'the last frame
 export function chainMembers(cast: { members: readonly ResultCastMember[] }, exists: (characterId: string) => boolean): ChainMember[] {
   return cast.members.filter((member) => exists(member.characterId)).map((member) => ({ characterId: member.characterId, name: member.name }));
 }
+
+/** A short, file-like label for a shot: its slug, or the start of its prompt. Never a URL. */
+export function shotLabel(slug: string | undefined, prompt: string): string {
+  if (slug?.trim()) return slug.trim().slice(0, 80);
+  const words = prompt.replace(/@(\w+)/g, '$1').trim().split(/\s+/).slice(0, 8).join(' ');
+  return (words || 'previous shot').slice(0, 80);
+}
