@@ -127,7 +127,7 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
       )}
       {kind === 'video' && (
         <ChainActions
-          key={key}
+          key={'chain:' + key}
           target={target}
           cast={cast}
           from={from}
@@ -136,7 +136,7 @@ export default function ResultMatch({ target, className = '' }: { target: MatchT
           onNoFrame={() => setChainMissed(key)}
         />
       )}
-      {rating === 'great' && <PromoteFrame key={key} target={target} cast={cast} />}
+      {rating === 'great' && <PromoteFrame key={'promote:' + key} target={target} cast={cast} />}
     </div>
   );
 }

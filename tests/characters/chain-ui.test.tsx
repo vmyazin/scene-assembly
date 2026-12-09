@@ -212,6 +212,25 @@ describe('"Continue from this shot" on a result', () => {
     expect(screen.getByRole('button', { name: 'Continue from this shot' })).toBeInTheDocument();
   });
 
+  it('keeps one "Continue from this shot" after a frame is added to a character, with no duplicate sibling keys', async () => {
+    // The browser showed the button twice once a frame had been added, while the
+    // two siblings shared one key. React names that mistake in a console error.
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await useGalleryStore.getState().setRating('r1', 'great');
+    render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+    act(() => {
+      useChainStore.getState().register();
+    });
+    expect(screen.getAllByRole('button', { name: 'Continue from this shot' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a frame to Mara' }));
+    await screen.findByLabelText('Angle');
+    await userEvent.click(screen.getByRole('button', { name: 'Add to Mara' }));
+    await screen.findByText(/^(Added to Mara as|Not added)/);
+    expect(screen.getAllByRole('button', { name: 'Continue from this shot' })).toHaveLength(1);
+    expect(errors.mock.calls.flat().filter((entry) => typeof entry === 'string' && entry.includes('same key'))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it('chains the closing frame when it holds, and casts the same characters', async () => {
     stills.push({ atSeconds: 5, blob: picture('last', 0.75) });
     useChainStore.getState().register();
