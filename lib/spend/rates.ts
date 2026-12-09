@@ -55,6 +55,18 @@ export const GEMINI_IMAGE_RATES: Record<string, GeminiImageRate> = {
     outputUsdPerMillionTokens: 30,
     outputTokensByResolution: { '1K': 1120, '2K': 1680, '4K': 3780 },
   },
+  // https://ai.google.dev/gemini-api/docs/pricing and
+  // https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3 —
+  // gemini-nano-banana-3, read 2026-12-09. Input $1.50/M, image output $30/M:
+  // 1120 tokens at 1K ($0.0336), 1680 at 2K ($0.0504), 3780 at 4K ($0.1134,
+  // which the page rounds to $0.113) and 11340 at 8K ($0.3402). Text and
+  // thinking output ($7.50/M) is not in these figures; Gemini's usage metadata
+  // prices the finished run when it comes back.
+  'gemini-nano-banana-3': {
+    inputUsdPerMillionTokens: 1.5,
+    outputUsdPerMillionTokens: 30,
+    outputTokensByResolution: { '1K': 1120, '2K': 1680, '4K': 3780, '8K': 11340 },
+  },
   'gemini-3.1-flash-lite-image': {
     inputUsdPerMillionTokens: 0.25,
     outputUsdPerMillionTokens: 30,
@@ -163,6 +175,25 @@ export function geminiVideoRateLabel(modelId: string | undefined, resolution?: s
 /** https://kie.ai/pricing — "1 credit ≈ $0.005", read 2026-09-03. */
 export const KIE_USD_PER_CREDIT = 0.005;
 
+/**
+ * Kie's published credits per image, by the `resolution` control, for the
+ * image models whose page prints a per-resolution table. Kie jobs are still
+ * filed from the balance change (`resolveKieDelta`); this is the list price a
+ * picker or a note can show before the run.
+ * https://kie.ai/pricing — `nano-banana-3`, read 2026-12-09: 1K 4 credits
+ * ($0.020), 2K 6 ($0.030), 4K 9 ($0.045), 8K 18 ($0.090). No per-reference
+ * charge is listed.
+ */
+export const KIE_IMAGE_CREDITS: Record<string, Record<string, number>> = {
+  'nano-banana-3': { '1K': 4, '2K': 6, '4K': 9, '8K': 18 },
+};
+
+/** The list price of one Kie image at a resolution, or null when Kie publishes none. */
+export function kieImageListUsd(modelId: string, resolution: string | undefined): number | null {
+  const credits = KIE_IMAGE_CREDITS[modelId]?.[resolution ?? '1K'];
+  return credits === undefined ? null : credits * KIE_USD_PER_CREDIT;
+}
+
 export function geminiTokenCost(
   modelId: string | undefined,
   promptTokens: number,
@@ -255,6 +286,37 @@ const NANO_BANANA_21_RATE: FalRate = {
 };
 
 /**
+ * Nano Banana 3 on fal: DERIVED, not quoted. fal publishes only token rates
+ * for `google/nano-banana-3` and `/edit` (read 2026-12-09 from
+ * https://fal.ai/models/google/nano-banana-3/llms.txt and the edit sibling):
+ * $1.764/M input text and image, $8.823/M output text and reasoning, and
+ * $35.294/M output image. No per-image figure is printed. The per-image prices
+ * here are Google's output-token counts for each tier
+ * (https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3, read
+ * 2026-12-09: 1,120 / 1,680 / 3,780 / 11,340) times fal's image rate:
+ * 1K ≈ $0.0395, 2K ≈ $0.0593, 4K ≈ $0.1334, 8K ≈ $0.4002. The multipliers
+ * are those token counts over 1,120. At 1K–4K the result matches fal's
+ * measured 2.1 figures ($0.040 / $0.059 / $0.134) to within a tenth of a cent.
+ *
+ * Each reference image is about 1,120 input tokens at $1.764/M ≈ $0.00198,
+ * the same derivation as 2.1. Web search has no separate fee on the page.
+ *
+ * High thinking is an ESTIMATE: nobody has measured it on NB3. 1K–4K reuse
+ * 2.1's measured deltas (the same thinking model and the same output rate);
+ * 8K takes the 4K delta times three, the ratio of the two tiers' image
+ * tokens, rounded up, so a reservation at high sits above the likely charge.
+ */
+const NANO_BANANA_3_IMAGE_USD_PER_TOKEN = 35.294 / 1_000_000;
+const NANO_BANANA_3_RATE: FalRate = {
+  unit: 'image',
+  usd: 1120 * NANO_BANANA_3_IMAGE_USD_PER_TOKEN,
+  resolutionMultiplier: { '1K': 1, '2K': 1680 / 1120, '4K': 3780 / 1120, '8K': 11340 / 1120 },
+  webSearchUsd: 0,
+  inputImageUsd: (1120 * 1.764) / 1_000_000,
+  highThinkingUsd: { '1K': 0.0094, '2K': 0.0142, '4K': 0.01, '8K': 0.03 },
+};
+
+/**
  * MAI-Image-2.7, token-billed ($5/M text in, $8/M image in, $34/M image out).
  * https://fal.ai/models/fal-ai/mai-image-2.7 and `/edit`, read 2026-12-07:
  * "A 1024 × 1024 output uses 1,024 image tokens, costing $0.034816 ... rounded
@@ -320,6 +382,10 @@ export const FAL_RATES: Record<string, FalRate> = {
   // on top of this output price; the edit endpoint uses the same baseline.
   'google/nano-banana-2.1': NANO_BANANA_21_RATE,
   'google/nano-banana-2.1/edit': NANO_BANANA_21_RATE,
+  // https://fal.ai/models/google/nano-banana-3 — token rates, read 2026-12-09.
+  // Per-image figures are derived from them, not quoted; see NANO_BANANA_3_RATE.
+  'google/nano-banana-3': NANO_BANANA_3_RATE,
+  'google/nano-banana-3/edit': NANO_BANANA_3_RATE,
   'fal-ai/mai-image-2.7': MAI_IMAGE_27_RATE,
   'fal-ai/mai-image-2.7/edit': MAI_IMAGE_27_RATE,
 
@@ -429,7 +495,7 @@ export interface FalRunControls {
   audio?: boolean;
   durationSeconds?: number;
   webSearch?: boolean;
-  /** fal `thinking_level`. Only `high` moves the Nano Banana 2.1 figure. */
+  /** fal `thinking_level`. Only `high` moves the Nano Banana 2.1 and 3 figures. */
   thinkingLevel?: string;
   /** Reference images on a rate that bills them per input image. */
   inputImages?: number;

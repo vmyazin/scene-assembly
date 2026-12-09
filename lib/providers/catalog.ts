@@ -262,6 +262,60 @@ export function imageSizesForQuality(model: Pick<ProviderModel, 'qualities' | 's
   return allowed ? sizes.filter((size) => allowed.includes(size.label)) : sizes;
 }
 
+/**
+ * Nano Banana 3 on Runware, read 2026-12-09 from
+ * https://runware.ai/docs/models/google-gemini-nano-banana-3 (and
+ * https://runware.ai/models/google-gemini-nano-banana-3). AIR
+ * `google:gemini-nano-banana@3`, `taskType: imageInference`, live since
+ * 2026-12-08. Rates: 1K $0.0336, 2K $0.0504, 4K $0.113, 8K $0.34 per run,
+ * plus $0.00168 per input image; a search query would add $0.014, and search
+ * is not offered here. The page calls these a minimum: a run that produces
+ * more tokens than the tier covers is billed per token, and the cost Runware
+ * returns on the task replaces this estimate in the ledger.
+ *
+ * Sent: `width`/`height` from `RUNWARE_NANO_BANANA_3_DIMENSIONS`, the exact
+ * pair for the chosen tier and ratio (never `resolution`, which cannot be
+ * combined with them); 1–14 `inputs.referenceImages`; and `settings.background`
+ * with `outputFormat: "PNG"` when it is transparent, because Runware's default
+ * JPG cannot carry alpha and the page refuses transparent with JPG.
+ *
+ * Not offered: `seed` (the NB3 schema has none), `inputs.maskImage`,
+ * `inputs.referenceVideos`, `settings.task` (upscale), SVG output,
+ * `settings.webSearch` / `imageSearch`, `settings.thinkingLevel` (the vendor
+ * default, medium, applies) and `settings.safetyTolerance`.
+ */
+function runwareNanoBanana3(): ProviderModel[] {
+  return [
+    {
+      id: 'google:gemini-nano-banana@3',
+      label: 'Nano Banana 3',
+      fileCode: 'nano-banana-3',
+      kind: 'image',
+      modes: ['text', 'image'],
+      price: '$0.0336 / image @ 1K · $0.0504 2K · $0.113 4K · $0.34 8K · +$0.00168 per input image',
+      rate: {
+        per: 'image',
+        usdByResolution: { '1k': 0.0336, '2k': 0.0504, '4k': 0.113, '8k': 0.34 },
+        inputImageUsd: 0.00168,
+      },
+      sizes: [
+        { label: '1K', preset: '1k' },
+        { label: '2K', preset: '2k' },
+        { label: '4K', preset: '4k' },
+        { label: '8K', preset: '8k' },
+      ],
+      backgrounds: [
+        { label: 'Auto', value: 'auto' },
+        { label: 'Opaque', value: 'opaque' },
+        { label: 'Transparent', value: 'transparent' },
+      ],
+      maxInputImages: 14,
+      imageInput: 'reference',
+      note: 'Google’s newest image model. Text-to-image, or an edit from up to 14 reference images, at 1K, 2K, 4K or 8K. $0.0336 at 1K up to $0.34 at 8K, plus $0.00168 per input image. Transparent backgrounds are PNG.',
+    },
+  ];
+}
+
 const RUNWARE_MODELS: ProviderModel[] = [
   {
     id: 'runware:z-image@turbo',
@@ -314,6 +368,7 @@ const RUNWARE_MODELS: ProviderModel[] = [
   ...ideogram46(),
   // After the existing image models so nobody's first-run list is reordered.
   ...flux31Image(),
+  ...runwareNanoBanana3(),
   {
     id: 'alibaba:wan@3.0',
     label: 'Wan 3.0',
@@ -2305,6 +2360,30 @@ const COMET_MODELS: ProviderModel[] = [
     modes: ['text'],
     price: 'metered',
     note: 'One image per request — the provider rejects n > 1.',
+  },
+  {
+    // https://www.cometapi.com/models/google/nano-banana-3/ — read 2026-12-09.
+    // `gemini-nano-banana-3` on Comet's Gemini-native route
+    // (`/v1beta/models/{model}:generateContent`, see `comet-gemini.ts`), not
+    // the OpenAI-compatible image route. Default group, 20% under Google:
+    // input $1.20/M, text and thinking output $6.00/M, image output $24.00/M,
+    // so one image is 1120 / 1680 / 3780 / 11340 tokens × $24/M =
+    // $0.02688 / $0.04032 / $0.09072 / $0.27216. That is image output only:
+    // prompt, reference and thinking tokens are extra and Comet reports no
+    // per-run cost, so these are lower bounds the ledger files as estimates.
+    // `imageSize` takes the uppercase label as written. The request schema
+    // for NB3 on this route is unverified beyond Comet's 2.1 quickstart.
+    id: 'gemini-nano-banana-3',
+    label: 'Nano Banana 3',
+    fileCode: 'nano-banana-3',
+    kind: 'image',
+    modes: ['text', 'image'],
+    price: '$0.02688 / image @ 1K · $0.04032 2K · $0.09072 4K · $0.27216 8K · input and thinking tokens extra',
+    rate: { per: 'image', usdByResolution: { '1K': 0.02688, '2K': 0.04032, '4K': 0.09072, '8K': 0.27216 } },
+    sizes: ['1K', '2K', '4K', '8K'].map((label) => ({ label, preset: label })),
+    maxInputImages: 14,
+    imageInput: 'reference',
+    note: 'Google’s newest image model on Comet’s Gemini route. Text-to-image, or an edit from up to 14 reference images, at 1K, 2K, 4K or 8K. 20% under Google’s price: $0.027 at 1K up to $0.27 at 8K, plus input and thinking tokens.',
   },
   {
     id: 'seedance-2-5',

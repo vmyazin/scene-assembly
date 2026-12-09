@@ -84,6 +84,17 @@
   selected; it is not `deprecated`, because the model still runs. fal MAI 2K is
   an estimate (the page publishes 1K only).
 
+- **Nano Banana 3, 8K, or Comet's Gemini route** → first read
+  `docs/claude/specs/2026-12-09-nano-banana-3.md`. NB3 sits beside 2.1 on
+  Gemini, fal, Kie, Runware and Comet; 2.1 stays the default and is not
+  retired. Never send `temperature`, `topP`, `topK` or `seed` to it (Google
+  answers 400). 8K lives only in NB3's own size lists, and each engine narrows
+  a remembered size to its model. Runware sends the page's exact width/height
+  pair, never `resolution`, so the Shape chip decides the ratio. Comet's NB3
+  is `/v1beta/models/{model}:generateContent` (`comet-gemini.ts`), not the
+  OpenAI image route, and its `thought` image parts are drafts. fal prices
+  are derived from token rates, not quoted.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

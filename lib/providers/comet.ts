@@ -16,6 +16,8 @@ import {
   ratioDimensions,
   type Dimensions,
 } from './output-size';
+import { findModel } from './catalog';
+import { cometGeminiImageBody, cometGeminiImageResult, isCometGeminiImage, type CometGeminiEnvelope } from './comet-gemini';
 
 /**
  * CometAPI — OpenAI-compatible for images, and a single multipart route for
@@ -24,6 +26,11 @@ import {
  *
  * Contract read from https://apidoc.cometapi.com on 2026-08-16:
  * /api/image/openai/images.md, /api/video/seedance/{create,query}.md.
+ *
+ * Gemini image models (Nano Banana 3) are the exception on the image side:
+ * they run on Comet's Gemini-native `generateContent` route, built and read in
+ * `comet-gemini.ts`. That route is synchronous too, so it answers through the
+ * same `ImageResult` (base64) and needs no poll, in the browser or the Worker.
  */
 export const COMET_API = 'https://api.cometapi.com';
 
@@ -60,7 +67,33 @@ function errorText(payload: { error?: { message?: string } | string }, status: n
   return payload.error?.message ?? `CometAPI returned ${status}.`;
 }
 
+/**
+ * `POST /v1beta/models/{model}:generateContent`. The key is `x-goog-api-key`,
+ * not a bearer token, on this route.
+ */
+async function cometGenerateGeminiImage(request: ImageRequest): Promise<ImageResult> {
+  const body = cometGeminiImageBody(request, findModel('comet', request.model));
+  const response = await fetch(`${COMET_API}/v1beta/models/${encodeURIComponent(request.model)}:generateContent`, {
+    method: 'POST',
+    headers: {
+      'x-goog-api-key': request.apiKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json().catch(() => ({}))) as CometGeminiEnvelope;
+  if (!response.ok) {
+    throw new ProviderError(
+      readableProviderError('comet', response.status, errorText(payload, response.status)),
+      response.status,
+      'comet'
+    );
+  }
+  return cometGeminiImageResult(payload);
+}
+
 export async function cometGenerateImage(request: ImageRequest): Promise<ImageResult> {
+  if (isCometGeminiImage(request.model)) return cometGenerateGeminiImage(request);
   const images = request.images ?? [];
   const hasReferences = images.length > 0;
   const body = applyProviderModeration(

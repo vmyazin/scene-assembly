@@ -17,6 +17,7 @@
  * not resolve the `@/` alias.
  */
 import type { ProviderSize } from './types';
+import { isCometGeminiImage } from './comet-gemini';
 
 export type Dimensions = readonly [number, number];
 
@@ -265,6 +266,49 @@ export const RUNWARE_FLUX_31_DIMENSIONS: Record<string, Record<string, Dimension
   '4k': { '1:1': [4096, 4096], '16:9': [5456, 3072], '9:16': [3072, 5456], '4:3': [4720, 3536], '3:4': [3536, 4720], '3:2': [5008, 3344], '2:3': [3328, 4992], '21:9': [6240, 2672] },
 };
 
+/**
+ * Nano Banana 3 on Runware takes `width`/`height` only as one of the exact
+ * pairs its page lists, one per aspect ratio per tier, and refuses
+ * `resolution` beside them. Copied verbatim from the "supported dimension
+ * combinations" table of https://runware.ai/docs/models/google-gemini-nano-banana-3,
+ * read 2026-12-09. The pairs are Google's NB3 output sizes, so the tier a pair
+ * belongs to is the tier billed ($0.0336 / $0.0504 / $0.113 / $0.34).
+ *
+ * Sending a pair rather than `resolution` is what lets the Shape chip decide
+ * the ratio: with `resolution` alone the model matches the first reference, or
+ * picks a ratio from the prompt when there is none.
+ */
+export const RUNWARE_NANO_BANANA_3_DIMENSIONS: Record<string, Record<string, Dimensions>> = {
+  '1k': {
+    '1:1': [1024, 1024], '3:2': [1248, 832], '2:3': [832, 1248], '4:3': [1152, 864], '3:4': [864, 1152],
+    '4:5': [895, 1120], '5:4': [1120, 895], '9:16': [756, 1344], '16:9': [1344, 756], '21:9': [1493, 640],
+    '4:1': [2048, 512], '1:4': [512, 2048], '8:1': [2816, 352], '1:8': [352, 2816],
+  },
+  '2k': {
+    '1:1': [2048, 2048], '3:2': [2496, 1664], '2:3': [1664, 2496], '4:3': [2336, 1752], '3:4': [1752, 2336],
+    '4:5': [1817, 2272], '5:4': [2272, 1817], '9:16': [1530, 2720], '16:9': [2720, 1530], '21:9': [3061, 1312],
+    '4:1': [4096, 1024], '1:4': [1024, 4096], '8:1': [5632, 704], '1:8': [704, 5632],
+  },
+  '4k': {
+    '1:1': [4096, 4096], '3:2': [4992, 3328], '2:3': [3328, 4992], '4:3': [4672, 3504], '3:4': [3504, 4672],
+    '4:5': [3634, 4544], '5:4': [4544, 3634], '9:16': [3060, 5440], '16:9': [5440, 3060], '21:9': [6122, 2624],
+    '4:1': [8192, 2048], '1:4': [2048, 8192], '8:1': [11264, 1408], '1:8': [1408, 11264],
+  },
+  '8k': {
+    '1:1': [8192, 8192], '3:2': [9984, 6656], '2:3': [6656, 9984], '4:3': [9344, 7008], '3:4': [7008, 9344],
+    '4:5': [7268, 9088], '5:4': [9088, 7268], '9:16': [6120, 10880], '16:9': [10880, 6120], '21:9': [12244, 5248],
+    '4:1': [16384, 4096], '1:4': [4096, 16384], '8:1': [22528, 2816], '1:8': [2816, 22528],
+  },
+};
+
+/** The tier a Nano Banana 3 request with no size, or one it does not publish, renders. */
+export const RUNWARE_NANO_BANANA_3_DEFAULT_TIER = '1k';
+
+/** https://runware.ai/docs/models/google-gemini-nano-banana-3 — the AIR the API takes. */
+export const RUNWARE_NANO_BANANA_3_MODEL = 'google:gemini-nano-banana@3';
+
+export const isRunwareNanoBanana3 = (model: string) => model === RUNWARE_NANO_BANANA_3_MODEL;
+
 /** The tier a FLUX 3.1 request with no size, or one it does not publish, renders. */
 export const RUNWARE_FLUX_31_DEFAULT_TIER = '1k';
 
@@ -285,13 +329,17 @@ export const isIdeogram46PreciseEdit = (model: string) => model === 'ideogram:4.
  */
 export function runwareDimensionTable(
   modelId: string | undefined,
-  /** Size label or preset (`2K`, `4k`). Ideogram 4.6 and FLUX 3.1 have a table per tier. */
+  /** Size label or preset (`2K`, `4k`). Ideogram 4.6, FLUX 3.1 and Nano Banana 3 have a table per tier. */
   tier?: string
 ): Record<string, Dimensions> | null {
   if (modelId && isIdeogram46PreciseEdit(modelId)) return null;
   if (modelId && isFlux31Image(modelId)) {
     return RUNWARE_FLUX_31_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_FLUX_31_DEFAULT_TIER]
       ?? RUNWARE_FLUX_31_DIMENSIONS[RUNWARE_FLUX_31_DEFAULT_TIER];
+  }
+  if (modelId && isRunwareNanoBanana3(modelId)) {
+    return RUNWARE_NANO_BANANA_3_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_NANO_BANANA_3_DEFAULT_TIER]
+      ?? RUNWARE_NANO_BANANA_3_DIMENSIONS[RUNWARE_NANO_BANANA_3_DEFAULT_TIER];
   }
   if (modelId && isIdeogram46(modelId)) {
     return RUNWARE_IDEOGRAM_46_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_IDEOGRAM_46_DEFAULT_TIER]
@@ -579,7 +627,9 @@ export function imageDimensions(
     const table = runwareDimensionTable(modelId, tier);
     return table ? ratioDimensions(table, aspectRatio) : null;
   }
-  if (engine === 'comet') return ratioDimensions(COMET_IMAGE_DIMENSIONS, aspectRatio);
+  // Comet's Gemini route sends a ratio and a tier, not pixels, and Google
+  // decides the pixels, as it does on the Gemini engine.
+  if (engine === 'comet') return isCometGeminiImage(modelId) ? null : ratioDimensions(COMET_IMAGE_DIMENSIONS, aspectRatio);
   if (engine === 'pollinations') return ratioDimensions(POLLINATIONS_IMAGE_DIMENSIONS, aspectRatio);
   if (engine === 'atlas') {
     const table = atlasDimensionTable(modelId, tier);
