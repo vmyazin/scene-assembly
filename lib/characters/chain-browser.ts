@@ -60,7 +60,7 @@ export async function chainFromResult(input: {
   const frames = await Promise.all(stills.map(async (still) => ({ image: await deps.decode(still.blob), ...(still.atSeconds !== undefined ? { atSeconds: still.atSeconds } : {}) })));
   const pick = await pickChainFrame(scorer, masters, frames);
   if (pick.kind === 'none') {
-    return { kind: 'none', problem: `${chainProblemText(pick.last)} No sampled frame of this shot holds every character, so it is not chained. Reroll this shot, or continue without characters.` };
+    return { kind: 'none', problem: `${chainProblemText(pick.last)} No sampled frame of this shot holds every character, so it is not chained.` };
   }
   const still = stills[pick.index];
   const earlier = pick.kind === 'earlier';

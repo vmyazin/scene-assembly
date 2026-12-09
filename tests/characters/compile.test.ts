@@ -166,6 +166,14 @@ describe('capacity', () => {
     });
   });
 
+  it('blocks more than ten characters even where the Model takes more references by id', () => {
+    const eleven = Array.from({ length: 11 }, (_, index) => character({ id: `c${index}`, name: `Person ${index}`, handle: `person_${String.fromCharCode(97 + index)}` }));
+    const result = compileScene({ provider: 'runware', modelId: 'bytedance:seedance@2.5', prompt: 'A crowd', cast: eleven.map((item) => ({ characterId: item.id })), characters: eleven });
+    expect(result).toMatchObject({ ok: false, block: { code: 'too-many-characters', capacity: 10, characters: 11, message: 'A scene can have up to 10 characters, so each one can be checked against its master image. Remove 1.' } });
+    const ten = compileScene({ provider: 'runware', modelId: 'bytedance:seedance@2.5', prompt: 'A crowd', cast: eleven.slice(0, 10).map((item) => ({ characterId: item.id })), characters: eleven });
+    expect(ten.ok).toBe(true);
+  });
+
   it('says so when the person\'s own references are what leaves too few slots', () => {
     const result = compile(five, { prompt: '@Mara and @tomas talk', characters: [MARA, TOMAS], looseReferences: 4 });
 

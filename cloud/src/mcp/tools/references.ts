@@ -10,7 +10,7 @@ import { STAGEABLE_INPUT_MIMES } from '../../../../lib/providers/input-mimes';
 import type { CompiledImage } from '../../../../lib/characters/compile';
 import { copyCharacterViewToUpload } from '../../characters';
 import { chainProblemText, secondsLabel, type ChainFrameCheck } from '../../../../lib/characters/chain';
-import { matchDisplayScore } from '../../../../lib/characters/thresholds';
+import { isDrift, matchDisplayScore } from '../../../../lib/characters/thresholds';
 import type { ChainFrameServiceMatch } from '../../../../lib/characters/scorer/protocol';
 import { chainFrameFromAsset } from '../../scoring/client';
 import { agentActor, characterNotFound, type ReferenceInput, type ResolvedChain } from './request';
@@ -151,5 +151,12 @@ export async function stageChainFrame(ctx: ToolContext, chain: ResolvedChain): P
     throw new ToolError('chain_drifted', `${chainProblemText(last)} The frame at ${secondsLabel(at)} holds: pass chain.useEarlierFrame true to continue from it instead.`.trim(), { matches: frameMatches(last), earlierFrameAtSeconds: at });
   }
   if (!outcome.frame) throw new ToolError('scorer_unavailable', 'The earlier shot\'s frame could not be read. Try again in a minute.', {}, true);
+  // The container's pick is checked again here rather than trusted: every
+  // character of that shot answered, none drifted by the shared line.
+  const picked = frameCheck(chain, outcome.matches);
+  const answered = chain.members.every(member => outcome.matches.some(match => match.characterId === member.characterId));
+  if (!picked.ok || !answered || outcome.matches.some(match => match.cosine !== null && isDrift(match.cosine))) {
+    throw new ToolError('scorer_unavailable', 'The earlier shot\'s frame could not be confirmed against the master images, and a frame is never chained unchecked. Try again in a minute.', {}, true);
+  }
   return (await storeUpload(ctx.env, ctx.agent.user_id, outcome.frame.bytes, outcome.frame.bytes.byteLength, outcome.frame.mimeType)).id;
 }

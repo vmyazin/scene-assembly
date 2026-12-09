@@ -17,7 +17,7 @@ import { credentials } from './queued';
 import { inlineReferences, inlineInputs, recoverStagedImage, stageImage } from './media';
 import { isLocal } from '../security';
 import { forgetStaleCastMedia, submitCastWithMediaCache } from '../character-media';
-import { isStaleMediaMessage } from '../../../lib/characters/provider-media';
+import { isStaleMediaTaskError } from '../../../lib/characters/provider-media';
 import { jobInputIds } from '../../../lib/account/contracts';
 import { moderationValueError } from '../../../lib/moderation/values';
 import { moderationCapability } from '../../../lib/moderation/capabilities';
@@ -320,7 +320,7 @@ export const aggregatorAdapter: GenerationAdapter = {
         ...(referenceVideos.length > 0 ? {referenceVideos} : {}),
         ...(referenceAudios.length > 0 ? {referenceAudios} : {}),
         ...(r.values.draft === true ? {draft: true} : {}),
-      }));
+      }), storedMedia);
       const result = sent.result;
       return {handle: {id: result.taskId, ...(storedMedia.length ? {storedMedia} : {}), ...(sent.castMedia.length ? {castMedia: sent.castMedia} : {})}};
     } catch (error) {
@@ -339,7 +339,7 @@ export const aggregatorAdapter: GenerationAdapter = {
     }
     // Cached cast ids stay after the task: that is the cache. Only a task that
     // failed on an id the provider no longer has drops them, so the next run uploads again.
-    if (result.state === 'error' && handle.castMedia?.length && isStaleMediaMessage(result.error)) await forgetStaleCastMedia(env, job, handle.castMedia);
+    if (result.state === 'error' && handle.castMedia?.length && isStaleMediaTaskError(result.error)) await forgetStaleCastMedia(env, job, handle.castMedia);
     if (result.state === 'error') return {state: 'failed', ...(result.error ? {reason: result.error} : {})};
     if (result.state !== 'success') return {state: 'running'};
     if (!result.urls.length) throw new Error('Missing output');

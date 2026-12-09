@@ -91,7 +91,7 @@ export function strengthReading(slots: readonly ViewSlot[], masterWarnings = 0):
 }
 
 /** Why an angle was not added. The first two come from the admission check against the master. */
-export type AngleRejection = 'different-person' | 'no-face' | 'too-dark' | 'front-view' | 'unreadable' | 'unmeasured';
+export type AngleRejection = 'different-person' | 'no-face' | 'too-dark' | 'front-view' | 'unreadable' | 'unmeasured' | 'several-faces';
 
 /** The face is too dark to compare when its mean brightness is under this (0 to 255). A placeholder. */
 export const TOO_DARK_BELOW = 45;
@@ -142,6 +142,8 @@ export function rejectionText(fileName: string, reason: AngleRejection, match: n
       return `Not added: ${fileName} is a front view, not a profile.`;
     case 'unreadable':
       return `Not added: ${fileName} could not be read. Use a PNG, JPEG or WebP image.`;
+    case 'several-faces':
+      return `Not added: ${fileName} shows more than one face, and an angle must show only this character.`;
     case 'unmeasured':
       return `Not added: ${fileName} could not be compared to the master image, and a generated or promoted view joins only with a match score.`;
   }

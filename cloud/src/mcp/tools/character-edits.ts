@@ -29,14 +29,14 @@ import { FILL_FILE_NAME, fillAnglePrompt, rejectionText } from '../../../../lib/
 import { FLUX_31_IMAGE_MODEL } from '../../../../lib/providers/catalog';
 import { estimateCloudJob } from '../../../../lib/spend/estimate';
 import { getAsset } from '../../assets';
-import { addAgentView, canAccessCharacter } from '../../characters';
+import { addAgentView, canAccessCharacter, getCharacter } from '../../characters';
 import { enabledProviders, validateRequest } from '../../providers';
 import { measureAgainstMaster } from '../../scoring/client';
 import { agentViewId, fillOf, storedScore } from '../../scoring/fill';
 import { castOf } from '../../scoring/scores';
 import { ToolError } from '../errors';
 import { defineTool, type ToolContext } from '../tool';
-import { submitPrepared } from './jobs';
+import { agentJobFor, submitPrepared } from './jobs';
 import { copyCastViews } from './references';
 import { agentActor, castableAccountCharacters, characterNotFound, connectedProviders } from './request';
 
@@ -60,8 +60,17 @@ async function editableCharacter(ctx: ToolContext, args: { characterId?: string;
   return character;
 }
 
+/**
+ * The slots that hold a view in any state. The castable list keeps only
+ * uploaded views, but a view still uploading from the studio takes its slot
+ * too: a fill for it could never join, so it must not be charged.
+ */
+export async function takenSlotsOf(ctx: ToolContext, character: CloudCharacter): Promise<Pick<CloudCharacter, 'views'>> {
+  return (await getCharacter(ctx.env, agentActor(ctx), character.id)) ?? character;
+}
+
 /** Refused before anything is measured or paid for: only an empty angle is filled. */
-function assertSlotEmpty(character: CloudCharacter, slot: AngleSlot) {
+function assertSlotEmpty(character: Pick<CloudCharacter, 'views' | 'name'>, slot: AngleSlot) {
   if (character.views.some(view => view.slot === slot)) {
     throw new ToolError('slot_taken', `${character.name} already has a ${slot} angle. Agents fill only empty angles; the person replaces one in the studio.`, { field: 'slot', allowed: emptySlots(character) });
   }
@@ -87,7 +96,7 @@ export const addCharacterViewTool = defineTool({
   input: z.object({ ...characterInput, assetId: z.string().min(1).max(128).describe('A library image, from list_assets or get_job.') }),
   async run(ctx, args) {
     const character = await editableCharacter(ctx, args);
-    assertSlotEmpty(character, args.slot);
+    assertSlotEmpty({ name: character.name, views: (await takenSlotsOf(ctx, character)).views }, args.slot);
     const owner = ctx.agent.user_id;
     const asset = await getAsset(ctx.env, args.assetId, owner);
     if (!asset) throw new ToolError('not_found', 'No library file with that id on this account.');
@@ -195,7 +204,22 @@ export const fillCharacterAngleTool = defineTool({
   async run(ctx, args) {
     if (Boolean(args.provider) !== Boolean(args.modelId)) throw new ToolError('invalid_field', 'Pass provider and modelId together, or neither.', { field: 'modelId' });
     const character = await editableCharacter(ctx, args);
-    assertSlotEmpty(character, args.slot);
+    // A retry of a fill that was accepted (its answer lost on the way) gets
+    // that job back, even once its angle has joined and the slot is no longer
+    // empty. Same key, same character and slot; anything else is a new run.
+    const earlier = await agentJobFor(ctx, args.idempotencyKey);
+    const earlierFill = earlier ? fillOf(earlier.request_json) : null;
+    if (earlier && earlierFill?.characterId === character.id && earlierFill.slot === args.slot) {
+      const request = JSON.parse(earlier.request_json) as CloudJobRequest;
+      const started = await submitPrepared(ctx, request, estimateCloudJob(request), args.idempotencyKey, async () => {
+        throw new ToolError('invalid_field', 'That idempotencyKey belongs to another request.', { field: 'idempotencyKey' });
+      });
+      return {
+        structured: { ...started.structured, fill: { characterId: character.id, slot: args.slot, provider: request.provider, modelId: request.modelId } },
+        text: started.text,
+      };
+    }
+    assertSlotEmpty({ name: character.name, views: (await takenSlotsOf(ctx, character)).views }, args.slot);
     const options = await fillModels(ctx, character, args.slot);
     if (!options.length) {
       throw new ToolError('connection_required', 'No connected provider has an image model that can draw an angle from reference images. Ask the person to connect one on their account page; an agent cannot add keys.');

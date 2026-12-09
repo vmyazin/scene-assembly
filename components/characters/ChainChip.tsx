@@ -18,6 +18,7 @@ export default function ChainChip({
   frame,
   compiled,
   hasCast,
+  castMatches,
   combinesWithFrames,
   opensOnFrame,
   onOpensOnFrame,
@@ -28,6 +29,8 @@ export default function ChainChip({
   /** The compiled chain, when the scene compiled with it. */
   compiled: CompiledChain | undefined;
   hasCast: boolean;
+  /** The scene has exactly the characters the frame was checked against. */
+  castMatches: boolean;
   combinesWithFrames: boolean;
   opensOnFrame: boolean;
   onOpensOnFrame: (value: boolean) => void;
@@ -49,13 +52,18 @@ export default function ChainChip({
         </p>
         <p className="text-[var(--foreground-muted)]">Checked against the master image: {checked}.</p>
         {!hasCast && <p className="text-[var(--foreground-muted)]">Add the characters back to the scene to use this frame.</p>}
-        {hasCast && combinesWithFrames && (
+        {hasCast && !castMatches && (
+          <p className="text-[var(--foreground-muted)]">
+            Not sent: this frame was checked against {frame.matches.map((match) => match.name).join(', ')} only. Use the same characters as that shot to continue from it.
+          </p>
+        )}
+        {hasCast && castMatches && combinesWithFrames && (
           <label htmlFor={toggleId} className="flex items-center gap-1.5 text-[var(--foreground)]">
             <input id={toggleId} type="checkbox" checked={opensOnFrame} disabled={disabled} onChange={(event) => onOpensOnFrame(event.target.checked)} />
             Open the shot on this frame, and still send the characters
           </label>
         )}
-        {hasCast && !combinesWithFrames && <p className="text-[var(--foreground-muted)]">Sent as one more reference image. It carries the look forward, not exact frame continuity.</p>}
+        {hasCast && castMatches && !combinesWithFrames && <p className="text-[var(--foreground-muted)]">Sent as one more reference image. It carries the look forward, not exact frame continuity.</p>}
       </div>
       <button type="button" aria-label="Stop continuing from this frame" disabled={disabled} className="rounded p-1 text-[var(--foreground-muted)] hover:text-[var(--foreground)]" onClick={onRemove}>
         <X size={14} aria-hidden="true" />

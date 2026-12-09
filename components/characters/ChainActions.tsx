@@ -22,7 +22,23 @@ import { useCastableCharacters } from './useCharacters';
  *
  * Offered only while a workspace that can compile a chained shot is open.
  */
-export default function ChainActions({ target, cast, from, fromJobId }: { target: RatingTarget; cast: ResultCast; from: string; fromJobId?: string }) {
+export default function ChainActions({
+  target,
+  cast,
+  from,
+  fromJobId,
+  canReroll = false,
+  onNoFrame,
+}: {
+  target: RatingTarget;
+  cast: ResultCast;
+  from: string;
+  fromJobId?: string;
+  /** Whether "Reroll this shot" can be offered for this result (ResultMatch shows it once told). */
+  canReroll?: boolean;
+  /** Called when no sampled frame holds, so the reroll is offered even without a drifted score. */
+  onNoFrame?: () => void;
+}) {
   const hosts = useChainStore((state) => state.hosts);
   const { rerollable } = useCastableCharacters();
   const [busy, setBusy] = useState(false);
@@ -32,7 +48,9 @@ export default function ChainActions({ target, cast, from, fromJobId }: { target
   if (hosts === 0) return null;
 
   const chainInto = (frame: ChainFrame) => {
+    // The next shot has exactly the characters the frame was checked against.
     const picks = useCastStore.getState();
+    picks.clear();
     for (const member of frame.cast) picks.setLook(member.characterId, member.lookId);
     useChainStore.getState().setFrame(frame);
     setOutcome(null);
@@ -46,7 +64,10 @@ export default function ChainActions({ target, cast, from, fromJobId }: { target
     try {
       const next = await chainFromResult({ target, cast, characters: rerollable, from, ...(fromJobId ? { fromJobId } : {}) });
       if (next.kind === 'ready') chainInto(next.frame);
-      else setOutcome(next);
+      else {
+        setOutcome(next);
+        if (next.kind === 'none') onNoFrame?.();
+      }
     } catch (caught) {
       setError(caught instanceof Error && caught.message ? caught.message : 'This shot could not be checked.');
     } finally {
@@ -63,6 +84,9 @@ export default function ChainActions({ target, cast, from, fromJobId }: { target
       {outcome && (
         <div role="status" className="space-y-1.5 rounded-lg border border-[var(--brand-accent)]/40 bg-[var(--brand-accent)]/5 px-3 py-2 text-xs text-[var(--foreground)]">
           <p>{outcome.problem}</p>
+          {outcome.kind === 'none' && (
+            <p>{canReroll ? 'Reroll this shot, or continue without characters.' : 'This shot cannot be rerolled. Continue without characters, or make a new shot.'}</p>
+          )}
           {outcome.kind === 'earlier' && outcome.frame.atSeconds !== undefined && (
             <button type="button" className="btn-secondary text-xs" onClick={() => chainInto(outcome.frame)}>
               Continue from {secondsLabel(outcome.frame.atSeconds)} instead

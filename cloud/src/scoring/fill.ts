@@ -16,7 +16,7 @@
 import type { CloudJobFill, CloudJobRequest } from '../../../lib/account/contracts';
 import { admissionThreshold, admitsView, matchDisplayScore } from '../../../lib/characters/thresholds';
 import { jobAssets, type AssetRow } from '../assets';
-import { addAgentView, type CharacterActor } from '../characters';
+import { addAgentView, characterViewState, type CharacterActor } from '../characters';
 import type { JobRow } from '../jobs';
 import { activeAgent } from '../mcp/agents';
 import type { Env } from '../security';
@@ -107,13 +107,14 @@ export async function fillView(env: Env, job: Pick<JobRow, 'id' | 'user_id' | 's
   const asset = fillImage(assets);
   if (!asset) return { ...base, status: 'refused', message: 'The run saved no image, so there is nothing to add.' };
   const viewId = agentViewId(asset.id);
-  const view = await env.DB.prepare('SELECT deleted FROM account_character_views WHERE user_id=? AND character_id=? AND view_id=?')
-    .bind(job.user_id, fill.characterId, viewId).first<{ deleted: number }>();
+  // Through the one access check, like every other character read.
+  const view = await characterViewState(env, { userId: job.user_id, via: 'agent' }, fill.characterId, viewId);
   const score = await storedScore(env, job.user_id, asset.id, fill.characterId);
   const shown = score?.status === 'scored' && score.cosine !== null ? matchDisplayScore(score.cosine) : null;
   const withAsset = { ...base, assetId: asset.id, score: shown };
-  if (view && !view.deleted) return { ...withAsset, status: 'added', viewId, message: `Added as the ${fill.slot} angle (match ${shown ?? 'measured'}).` };
-  if (view) return { ...withAsset, status: 'removed', viewId, message: 'It was added, and the person has since removed it.' };
+  if (view === 'live') return { ...withAsset, status: 'added', viewId, message: `Added as the ${fill.slot} angle (match ${shown ?? 'measured'}).` };
+  if (view === 'removed') return { ...withAsset, status: 'removed', viewId, message: 'It was added, and the person has since removed it.' };
+  if (view === 'gone') return { ...withAsset, status: 'refused', message: 'Not added: the character is no longer available. The image stays in the library.' };
   if (!score || score.status === 'pending') {
     return { ...withAsset, status: 'pending', message: 'Waiting for the match score against the master image. get_job with waitSeconds waits for it; if it stays pending, call add_character_view with this assetId later.' };
   }

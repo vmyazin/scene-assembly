@@ -31,8 +31,9 @@ import { configureCharacterStorage, useCharacterStore } from '@/store/useCharact
 import { useDraftStore } from '@/store/useDraftStore';
 import { configureGalleryStorage, useGalleryStore } from '@/store/useGalleryStore';
 import { useProviderJobsStore } from '@/store/useProviderJobsStore';
+import { useRerollStore } from '@/store/useRerollStore';
 
-import { MARA } from './fixtures';
+import { MARA, TOMAS } from './fixtures';
 import { createFakeScorer, embeddingOf, frame } from './scorer/fake-scorer';
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -138,6 +139,21 @@ describe('the workspace with a chained frame', () => {
     expect(useProviderJobsStore.getState().jobs[0].cast?.chain).toEqual({ tier: 'first-frame', from: 'rooftop' });
   });
 
+  it('holds the frame back when the scene no longer has exactly the characters it was checked against', async () => {
+    useCharacterStore.setState({ browser: [withBlobs(MARA), withBlobs(TOMAS)] });
+    useAppStore.setState({ videoEngine: 'runware', runwareApiKey: 'rw-key', runwareVideoModel: WAN });
+    useChainStore.setState({ frame: chainFrame() });
+    // Tomas joined after the frame was checked against Mara alone.
+    useDraftStore.setState({ prompt: '@Mara meets @Tomas' });
+    render(<ProviderVideoWorkspace provider="runware" label="Runware" inputMode="text" onBack={() => undefined} onOpenConnections={() => undefined} />);
+    expect(screen.getByRole('region', { name: 'Continues from' })).toHaveTextContent('Not sent: this frame was checked against Mara only.');
+    const sent = await generate();
+    expect(sent.firstFrame).toBeUndefined();
+    expect(sent.prompt).not.toContain('Continue from');
+    expect(sent.images.some((image: string) => image.startsWith('data:image/png'))).toBe(false);
+    expect(useProviderJobsStore.getState().jobs[0].cast?.chain).toBeUndefined();
+  });
+
   it('drops the frame when the person removes it', async () => {
     useAppStore.setState({ videoEngine: 'runware', runwareApiKey: 'rw-key', runwareVideoModel: WAN });
     useChainStore.setState({ frame: chainFrame() });
@@ -210,6 +226,16 @@ describe('"Continue from this shot" on a result', () => {
     expect(useCastStore.getState().picks).toEqual([{ characterId: 'mara' }]);
   });
 
+  it('replaces the scene\'s characters with the ones the frame was checked against', async () => {
+    stills.push({ atSeconds: 5, blob: picture('last', 0.75) });
+    useCastStore.getState().add('tomas');
+    useChainStore.getState().register();
+    render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Continue from this shot' }));
+    await waitFor(() => expect(useChainStore.getState().frame).not.toBeNull());
+    expect(useCastStore.getState().picks).toEqual([{ characterId: 'mara' }]);
+  });
+
   it('never chains a drifted closing frame, and offers the last sampled frame that held', async () => {
     // The closing frame no longer shows her face.
     stills.push({ atSeconds: 5, blob: picture('turned-away', null) });
@@ -231,5 +257,33 @@ describe('"Continue from this shot" on a result', () => {
     expect(await screen.findByText(/Mara may have drifted in the last frame/)).toHaveTextContent(/No sampled frame of this shot holds every character/);
     expect(screen.queryByRole('button', { name: /instead/ })).not.toBeInTheDocument();
     expect(useChainStore.getState().frame).toBeNull();
+  });
+
+  it('shows the reroll it points to, even when the stored score did not flag drift', async () => {
+    stills.length = 0;
+    for (const at of [0, 5]) stills.push({ atSeconds: at, blob: picture(`low-${at}`, DRIFT_BELOW - 0.2) });
+    useChainStore.getState().register();
+    const handler = vi.fn(async () => undefined);
+    const unregister = useRerollStore.getState().register(handler);
+    try {
+      render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+      // The stored score (0.7) holds, so no reroll yet.
+      expect(screen.queryByRole('button', { name: /^Reroll this shot/ })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Continue from this shot' }));
+      expect(await screen.findByText('Reroll this shot, or continue without characters.')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /^Reroll this shot/ }));
+      expect(handler).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('says so when the shot cannot be rerolled', async () => {
+    stills.length = 0;
+    for (const at of [0, 5]) stills.push({ atSeconds: at, blob: picture(`low-${at}`, DRIFT_BELOW - 0.2) });
+    useChainStore.getState().register();
+    render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Continue from this shot' }));
+    expect(await screen.findByText('This shot cannot be rerolled. Continue without characters, or make a new shot.')).toBeInTheDocument();
   });
 });

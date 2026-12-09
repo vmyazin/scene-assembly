@@ -66,7 +66,7 @@ async function castItems(env: Env, job: JobRow, r: CloudJobRequest, images: read
   return items;
 }
 
-function cacheIO(env: Env, job: JobRow, apiKey: string): MediaCacheIO {
+function cacheIO(env: Env, job: JobRow, apiKey: string, untracked?: string[]): MediaCacheIO {
   const actor = jobActor(job);
   const key = (item: CachedMediaItem): CharacterMediaKey => ({
     provider: 'runware', connectionId: job.connection_id!, connectionRevision: job.connection_revision!, contentHash: item.contentHash,
@@ -76,7 +76,13 @@ function cacheIO(env: Env, job: JobRow, apiKey: string): MediaCacheIO {
     // Production sends the scoped R2 address, which Runware fetches; locally the
     // provider cannot reach this machine, so the bytes go as a data URI.
     upload: async item => runwareStoreMedia(apiKey, await item.inline()),
-    record: async (item, remoteId) => { await recordCharacterMedia(env, actor, item.characterId, item.viewId, key(item), remoteId); },
+    // A copy that could not be recorded (another job recorded the same bytes
+    // first, or the view went meanwhile) is nobody's to delete later, so it is
+    // handed to the caller to delete when this task ends.
+    record: async (item, remoteId) => {
+      const kept = await recordCharacterMedia(env, actor, item.characterId, item.viewId, key(item), remoteId).catch(() => false);
+      if (!kept) untracked?.push(remoteId);
+    },
     forget: async (_item, remoteId) => { await forgetCharacterMedia(env, actor, [remoteId]); },
   };
 }
@@ -90,7 +96,9 @@ function cacheIO(env: Env, job: JobRow, apiKey: string): MediaCacheIO {
  */
 export async function submitCastWithMediaCache<T>(
   env: Env, job: JobRow, r: CloudJobRequest, apiKey: string, images: readonly string[],
-  submit: (images: string[]) => Promise<T>
+  submit: (images: string[]) => Promise<T>,
+  /** Receives uploads this job made but could not cache; the caller deletes them when the task ends, or at once if the submit fails. */
+  untracked?: string[]
 ): Promise<{ result: T; castMedia: string[] }> {
   if (!sendsCastById(r) || !job.connection_id || job.connection_revision === null || job.connection_revision === undefined) {
     return { result: await submit([...images]), castMedia: [] };
@@ -98,8 +106,9 @@ export async function submitCastWithMediaCache<T>(
   const items = await castItems(env, job, r, images);
   if (!items) return { result: await submit([...images]), castMedia: [] };
   const rest = images.slice(items.length);
-  const sent = await submitWithCachedMedia(items, cacheIO(env, job, apiKey), values => submit([...values, ...rest]));
-  return { result: sent.result, castMedia: idsOf(sent.media) };
+  const sent = await submitWithCachedMedia(items, cacheIO(env, job, apiKey, untracked), values => submit([...values, ...rest]));
+  const discarded = new Set(untracked ?? []);
+  return { result: sent.result, castMedia: idsOf(sent.media).filter(id => !discarded.has(id)) };
 }
 
 function idsOf(media: readonly ResolvedMedia[]): string[] {

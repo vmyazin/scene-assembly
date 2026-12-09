@@ -18,6 +18,7 @@ import {
   orphanedMediaRefs,
   resolveCachedMedia,
   staleMediaIndex,
+  isStaleMediaTaskError,
   submitWithCachedMedia,
   withMediaRef,
   type CachedMediaItem,
@@ -123,6 +124,19 @@ describe('a stale id', () => {
     expect(isStaleMediaMessage(undefined)).toBe(false);
   });
 
+  it('is never a refusal of another input: the first frame, a reference video or audio', () => {
+    for (const parameter of ['inputs.frameImages', 'inputs.frameImages[0]', 'inputs.referenceVideos', 'inputs.referenceAudios[1]']) {
+      expect(isStaleMediaError(new RouteError('Image not found.', 400, parameter))).toBe(false);
+    }
+    expect(staleMediaIndex(new RouteError('x', 400, 'inputs.frameImages[0]'))).toBeUndefined();
+  });
+
+  it('is judged more strictly for a task that already failed', () => {
+    expect(isStaleMediaTaskError('Media UUID not found.')).toBe(true);
+    expect(isStaleMediaTaskError('The input image was not found at that URL.')).toBe(false);
+    expect(isStaleMediaMessage('The input image was not found at that URL.')).toBe(true);
+  });
+
   it('names an index only when the provider\'s parameter carries one', () => {
     expect(staleMediaIndex(new RouteError('x', 400, 'inputs.referenceImages[3]'))).toBe(3);
     expect(staleMediaIndex(new RouteError('x', 400, 'inputs.referenceImages.1'))).toBe(1);
@@ -172,6 +186,19 @@ describe('sending', () => {
       .mockResolvedValueOnce('task');
     await submitWithCachedMedia([item(1), item(2)], io, (values) => submit([...values, 'data:own']), { maxInline: 1 });
     expect(submit.mock.calls[1][0]).toEqual(['data:image/webp;base64,1', id(101), 'data:own']);
+  });
+
+  it('forgets nothing when the vendor names an image that is not a cached id', async () => {
+    const { io, store } = fakeIO({ v1: id(1) });
+    // Index 1 is the fresh upload; index 2 would be the person's own image after the cast.
+    for (const parameter of ['inputs.referenceImages[1]', 'inputs.referenceImages[2]']) {
+      const refusal = new RouteError('Invalid image.', 400, parameter);
+      const submit = vi.fn().mockRejectedValue(refusal);
+      await expect(submitWithCachedMedia([item(1), item(2)], io, (values) => submit([...values, 'data:own']))).rejects.toBe(refusal);
+      expect(submit).toHaveBeenCalledTimes(1);
+    }
+    expect(io.forget).not.toHaveBeenCalled();
+    expect(store.has('v1')).toBe(true);
   });
 
   it('passes any other failure straight back, without a second submit', async () => {

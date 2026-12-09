@@ -140,6 +140,19 @@ describe('a cast on a fal.ai edit', () => {
     });
   });
 
+  it('starts one edit when Generate is pressed again while the characters\' images are read', async () => {
+    renderEdit();
+    fireEvent.change(screen.getByLabelText('Upload source video'), { target: { files: [new File(['clip'], 'source.mp4', { type: 'video/mp4' })] } });
+    await screen.findByText(/source.mp4/);
+    const generate = screen.getByRole('button', { name: /Generate edit/ });
+    fireEvent.click(generate);
+    fireEvent.click(generate);
+    await waitFor(() => expect(fal.submitFalJob).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fal.submitFalJob).toHaveBeenCalledTimes(1);
+    expect(fal.uploadFalFiles).toHaveBeenCalledTimes(1);
+  });
+
   it('blocks a scene with more characters than the Model takes, before any upload', async () => {
     const extra = ['a', 'b', 'c'].map((id) => withBlobs(character({ id, name: id.toUpperCase(), handle: id, views: [view(`${id}-master`, 'master'), view(`${id}-left`, 'three-quarter-left')] })));
     useCharacterStore.setState({ browser: [MARA, TOMAS].map(withBlobs).concat(extra) });

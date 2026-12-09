@@ -539,6 +539,11 @@ Implementation notes, not done here. `app/docs/mcp/guide.md` states "The server 
 - **Not offered: PiAPI Kling 3 Omni** (https://piapi.ai/docs/kling-api/kling-3-omni-api.md). `images` only, no elements.
 - **SkyReels V4 not added** (https://runware.ai/docs/models/skywork-skyreels-v4.md). The shape is clear: `inputs.referenceImages` is 1 to 3 groups of `{ type: 'image' | 'grid', tag: '@actor1', images: 1–5 }`. It stays out of the catalog because the page prices text and image runs and video-to-video runs but not reference runs (its own reference example, $3.77 for 8 s at 1080p, matches neither rate), and it requires every image to be at least 1.87 MP, which a 1024 px view is not.
 
+**Phase 2 media ids: what the vendor pages say (read 2026-12-08).** Public pages only, no API calls.
+
+- **Enabled: Runware Wan 3.0, Seedance 2.5, Seedance 2.5 Flash, HeyGen Video 1.0 and Kling VIDEO 4.0 Flash** (`https://runware.ai/docs/models/alibaba-wan3-0.md`, `bytedance-seedance-2-5`, `bytedance-seedance-2-5-flash`, `heygen-video-1-0`, `klingai-video-4-0-flash.md`, with https://runware.ai/docs/models-api/media-storage.md). Each page lists `inputs.referenceImages` as "List of reference images (UUID, URL, Data URI, or Base64)", and `mediaStorage` returns a `mediaUUID` to "reuse as input anywhere in the API". The capability is `ProviderVideoInputCapability.mediaIds`; with it, a cast compiles against the vendor `maxImages`, bounded by the Worker's 16-reference job ceiling. Not stated: an error for an unknown or deleted id, retention or expiry, upload size limits.
+- **Not set: Atlas Cloud, PiAPI, CometAPI.** No media cache exists for them here; they keep `clientMaxImages`.
+
 **Phase 2 shot chaining tier 2: what the vendor pages say (read 2026-12-08).** Public pages only, no API calls.
 
 - **Enabled: Runware Kling VIDEO 4.0 Flash** (https://runware.ai/docs/models/klingai-video-4-0-flash.md). The page lists no dependency against combining the two, gives one budget ("Files (total): up to 10 across frameImages, referenceImages") and one numbering ("Images are numbered across `frameImages` then `referenceImages`"); `frameImages` is the first frame only. No example request sends both. The capability is `ProviderVideoInputCapability.combinesWithFrames`. A tier 2 shot names the frame `<<<image_1>>>` and every reference one higher.

@@ -117,7 +117,13 @@ export function isStaleMediaError(error: unknown): boolean {
   const status = (error as { status?: unknown }).status;
   if (typeof status !== 'number' || (status !== 400 && status !== 404 && status !== 410 && status !== 422)) return false;
   const parameter = (error as { parameter?: unknown }).parameter;
-  if (typeof parameter === 'string' && /referenceImages|frameImages|inputs\.|media/i.test(parameter)) return true;
+  // Only the field cached ids travel in. A refused first frame, reference video
+  // or other input is not about a cached id, and treating it as one would
+  // delete good copies and resend for a refusal that comes back anyway.
+  if (typeof parameter === 'string') {
+    if (/referenceImages|media\s*uuid/i.test(parameter)) return true;
+    if (/frameImages|referenceVideos|referenceAudios|\bvideo\b|\baudio\b/i.test(parameter)) return false;
+  }
   const message = error instanceof Error ? error.message : String((error as { message?: unknown }).message ?? '');
   return isStaleMediaMessage(message);
 }
@@ -130,14 +136,24 @@ export function isStaleMediaError(error: unknown): boolean {
  */
 export function staleMediaIndex(error: unknown): number | undefined {
   const parameter = error !== null && typeof error === 'object' ? (error as { parameter?: unknown }).parameter : undefined;
-  const match = typeof parameter === 'string' ? parameter.match(/(?:referenceImages|frameImages)(?:\[(\d+)\]|\.(\d+))/) : null;
+  const match = typeof parameter === 'string' ? parameter.match(/referenceImages(?:\[(\d+)\]|\.(\d+))/) : null;
   return match ? Number(match[1] ?? match[2]) : undefined;
 }
 
-/** The same judgement on a failure reason alone, as a finished task reports it. */
+/** The same judgement on a failure reason alone, as a refused submit reports it. */
 export function isStaleMediaMessage(message: string | undefined): boolean {
   if (!message) return false;
-  return /media\s*uuid|mediauuid|\buuid\b|media (?:was )?not found|unknown media|(?:image|media)[^.]{0,40}(?:not found|does not exist|expired|no longer)/i.test(message);
+  return isStaleMediaTaskError(message) || /(?:image|media)[^.]{0,40}(?:not found|does not exist|expired|no longer)/i.test(message);
+}
+
+/**
+ * The stricter reading for a task that already failed. Forgetting there also
+ * deletes the copies other running jobs may still be sending, and nothing is
+ * resent, so only a reason that names a media id explicitly counts.
+ */
+export function isStaleMediaTaskError(message: string | undefined): boolean {
+  if (!message) return false;
+  return /media\s*uuid|mediauuid|\buuid\b|media (?:was )?not found|unknown media/i.test(message);
 }
 
 /** One cast image, as the cache resolves it. */
@@ -240,7 +256,9 @@ export async function submitWithCachedMedia<T>(
     const cached = media.flatMap((item, index) => (item.via === 'cached' ? [index] : []));
     if (!cached.length || !isStaleMediaError(error)) throw error;
     const named = staleMediaIndex(error);
-    const stale = named !== undefined && cached.includes(named) ? [named] : cached;
+    // The vendor blamed an image that is not a cached id (the person's own, a fresh upload): not ours to fix.
+    if (named !== undefined && !cached.includes(named)) throw error;
+    const stale = named !== undefined ? [named] : cached;
     const retried = [...media];
     for (const index of stale) {
       await io.forget(items[index], media[index].value).catch(() => undefined);

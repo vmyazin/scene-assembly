@@ -152,6 +152,32 @@ describe('Add a frame to a character, from a Great result', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/^Not added: this image looks like a different person/);
     expect(stored().views).toHaveLength(1);
   });
+
+  it('refuses a frame with two faces in it, even when the largest one matches', async () => {
+    result = new File(['two'], 'two.png', { type: 'image/png' });
+    pixels.set(result, scorer.show(textured(), [{ embedding: embeddingOf(MARA_ID, 0.9), face: face() }, { embedding: embeddingOf(STRANGER), face: face(0.1) }]));
+    await file('great');
+    render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a frame to Mara' }));
+    await screen.findByRole('radio', { name: 'This image' });
+    await userEvent.click(screen.getByRole('button', { name: 'Add to Mara' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not added: this image shows more than one face, and an angle must show only this character.');
+    expect(stored().views).toHaveLength(1);
+  });
+
+  it('still confirms the add that filled the last empty slot', async () => {
+    const angles = (['three-quarter-left', 'three-quarter-right', 'profile'] as const).map((slot) => view(`mara-${slot}`, slot, { blob: master }));
+    mara = { ...mara, views: [...mara.views, ...angles] };
+    useCharacterStore.setState({ browser: [mara] });
+    configureCharacterStorage(createMemoryCharacterStorage([mara]));
+    await file('great');
+    render(<ResultMatch target={{ kind: 'browser', recordId: 'r1' }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a frame to Mara' }));
+    await screen.findByRole('radio', { name: 'This image' });
+    await userEvent.click(screen.getByRole('button', { name: 'Add to Mara' }));
+    expect(await screen.findByText(`Added to Mara as Full body (match ${matchDisplayScore(0.7)}).`)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add a frame to Mara' })).not.toBeInTheDocument();
+  });
 });
 
 describe('Fill with AI in the character detail', () => {
@@ -203,6 +229,36 @@ describe('Fill with AI in the character detail', () => {
     await within(slot).findByRole('button', { name: 'Use this angle' });
     expect(generateAngle).toHaveBeenCalledTimes(2);
     expect(stored().views).toHaveLength(1);
+  });
+});
+
+describe('Fill with AI, guarded', () => {
+  it('runs nothing, and charges nothing, when the master image has no face to compare with', async () => {
+    const flat = picture('illustration.png', null);
+    const drawn = character({ id: 'ink', name: 'Ink', handle: 'Ink', views: [view('ink-master', 'master', { blob: flat })] });
+    useCharacterStore.setState({ browser: [mara, drawn] });
+    render(<CharacterDetail character={{ ...drawn, home: 'browser' }} onClose={() => undefined} />);
+    await userEvent.click(screen.getByRole('button', { name: /^Fill 3\/4 left with AI/ }));
+    const slot = screen.getByRole('listitem', { name: '3/4 left' });
+    expect(await within(slot).findByRole('alert')).toHaveTextContent(/No face was found in the master image.*Nothing was charged\./);
+    expect(generateAngle).not.toHaveBeenCalled();
+  });
+
+  it('never offers one character\'s generated angle on another character', async () => {
+    const jon = character({ id: 'jon', name: 'Jon', handle: 'Jon', views: [view('jon-master', 'master', { blob: picture('jon.png', STRANGER) })] });
+    useCharacterStore.setState({ browser: [mara, jon] });
+    let finish: (blob: Blob) => void = () => undefined;
+    generateAngle.mockImplementationOnce(() => new Promise<Blob>((resolve) => { finish = resolve; }));
+    const { rerender } = render(<CharacterDetail character={{ ...mara, home: 'browser' }} onClose={() => undefined} />);
+    await userEvent.click(screen.getByRole('button', { name: /^Fill 3\/4 left with AI/ }));
+    await waitFor(() => expect(generateAngle).toHaveBeenCalledTimes(1));
+    // The same dialog now shows Jon, while Mara's paid run is still out.
+    rerender(<CharacterDetail character={{ ...jon, home: 'browser' }} onClose={() => undefined} />);
+    finish(picture('mara-angle.png', MARA_ID, 0.8));
+    const slot = screen.getByRole('listitem', { name: '3/4 left' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(within(slot).queryByRole('button', { name: 'Use this angle' })).not.toBeInTheDocument();
+    expect(within(slot).getByRole('button', { name: /^Fill 3\/4 left with AI, \$/ })).toBeEnabled();
   });
 });
 

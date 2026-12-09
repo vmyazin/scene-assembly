@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudJobRequest } from '../../lib/account/contracts';
 import { chainFirstFrameLine, chainReferenceLine, compileScene } from '../../lib/characters/compile';
 import type { ChainFrameServiceMatch, ScoreServiceRequest } from '../../lib/characters/scorer/protocol';
-import { matchDisplayScore } from '../../lib/characters/thresholds';
+import { isDrift, matchDisplayScore } from '../../lib/characters/thresholds';
 import { MARA, TOMAS } from '../../tests/characters/fixtures';
 import { getJob } from '../src/jobs';
 import { chainFrameFromAsset, measureAgainstMaster } from '../src/scoring/client';
@@ -32,7 +32,7 @@ function frameScorer(answer: Answer) {
         const body = JSON.parse(String(init.body)) as ScoreServiceRequest;
         calls.push({ url, body });
         if (answer === 'down') return new Response('busy', { status: 429 });
-        const matches = (cosine: number): ChainFrameServiceMatch[] => body.cast.map(member => ({ characterId: member.characterId, cosine, status: cosine < 0.36 ? 'drifted' : 'holds' }));
+        const matches = (cosine: number): ChainFrameServiceMatch[] => body.cast.map(member => ({ characterId: member.characterId, cosine, status: isDrift(cosine) ? 'drifted' : 'holds' }));
         return Response.json({
           ok: true, scorer: 'sface-2021dec-int8@1', pick: answer.pick,
           ...(answer.atSeconds !== undefined ? { atSeconds: answer.atSeconds } : {}),
@@ -100,6 +100,22 @@ describe('estimate_cost with chain', () => {
     expect(out.compiled.referencesStartAt).toBe(studio.images.length + 1);
     // The frame is checked only when generate runs.
     expect(calls).toHaveLength(0);
+  });
+
+  it('keeps the earlier shot\'s cast when the prompt has only vendor tokens or unknown @words', async () => {
+    const { db, env, objects } = setup();
+    const shot = seedShot(db, objects);
+    const client = await connectAgent(env, await agentOf(env));
+    const out = structured<{ compiled: { characters: { characterId: string }[] } }>(
+      await client.callTool({ name: 'estimate_cost', arguments: { ...WAN, prompt: 'She turns, lit like @Image1, past @nobody', chain: { jobId: shot } } }));
+    expect(out.compiled.characters.map(entry => entry.characterId)).toEqual(['mara']);
+    // Naming the same character is fine; naming someone else is a cast the frame was never checked against.
+    const same = structured<{ compiled: { characters: { characterId: string }[] } }>(
+      await client.callTool({ name: 'estimate_cost', arguments: { ...WAN, prompt: '@mara turns', chain: { jobId: shot } } }));
+    expect(same.compiled.characters.map(entry => entry.characterId)).toEqual(['mara']);
+    for (const prompt of ['@Tomas turns', '@Mara and @Tomas turn']) {
+      expect(structured(await client.callTool({ name: 'estimate_cost', arguments: { ...WAN, prompt, chain: { jobId: shot } } }))).toMatchObject({ code: 'invalid_field', field: 'characters' });
+    }
   });
 
   it('defaults to the first frame where the model takes it with references, and refuses that tier elsewhere', async () => {
@@ -181,6 +197,15 @@ describe('generate with chain', () => {
       expect(refused).toMatchObject({ code: 'scorer_unavailable', retryable: true });
       expect(counts(db)).toEqual({ jobs: 0, charges: 0, uploads: 0 });
     }
+  });
+
+  it('re-checks the container\'s pick: a "last" pick whose match drifted is never staged', async () => {
+    const { db, env, objects } = setup({ pick: 'last', cosine: 0.2 });
+    const shot = seedShot(db, objects);
+    const client = await connectAgent(env, await agentOf(env));
+    const refused = structured(await client.callTool({ name: 'generate', arguments: { ...WAN, prompt: 'She turns', chain: { jobId: shot }, idempotencyKey: 'chain-6' } }));
+    expect(refused).toMatchObject({ code: 'scorer_unavailable', retryable: true });
+    expect(counts(db)).toEqual({ jobs: 0, charges: 0, uploads: 0 });
   });
 
   it('sends the frame as the first frame on Kling VIDEO 4.0 Flash', async () => {

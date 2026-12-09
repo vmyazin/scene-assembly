@@ -1,7 +1,7 @@
 'use client';
 
 import { Loader2, Sparkles } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { measureCandidate } from '@/lib/characters/add-view';
 import { fillOptions, formatPrice, type FillOption } from '@/lib/characters/paid-runs';
@@ -32,6 +32,21 @@ export interface FillSlotState {
 
 const optionKey = (option: FillOption) => `${option.provider}:${option.modelId}`;
 
+/** Why a fill could not be measured against this master, found before anything is paid for. */
+async function masterProblem(master: Blob | undefined): Promise<string | null> {
+  if (!master) return 'The master image could not be read, so Fill with AI did not run. Nothing was charged.';
+  try {
+    const deps = characterDeps();
+    const scorer = await deps.scorer();
+    const faces = await scorer.detect(await deps.decode(master));
+    return faces.length === 0
+      ? 'No face was found in the master image, so a filled angle could not be compared to it. Fill with AI did not run. Nothing was charged.'
+      : null;
+  } catch {
+    return 'Faces cannot be compared in this browser right now, so Fill with AI did not run. Nothing was charged.';
+  }
+}
+
 /**
  * Fill with AI for empty angle slots (spec, "The creation wizard", step 3).
  *
@@ -44,6 +59,13 @@ const optionKey = (option: FillOption) => `${option.provider}:${option.modelId}`
  * is shown as rejected with the reason and never added. Redo costs the same.
  */
 export function useAngleFill(input: {
+  /**
+   * Whose angles these are (the character id, or the wizard's draft). A run
+   * belongs to the owner it started for: when another one is shown, the
+   * slots start empty and a run still in flight is dropped when it lands, so
+   * one character's generated face can never be offered for another.
+   */
+  owner?: string;
   /** Identity views so far, master first. Only the count is needed to price. */
   viewCount: number;
   /** The master image and then the other views, as bytes, when a run starts. */
@@ -60,15 +82,36 @@ export function useAngleFill(input: {
   const [choice, setChoice] = useState<string | null>(null);
   const chosen = options.find((option) => optionKey(option) === choice) ?? options[0];
   const [states, setStates] = useState<Partial<Record<AngleSlot, FillSlotState>>>({});
+  const [shownOwner, setShownOwner] = useState(input.owner);
+  if (shownOwner !== input.owner) {
+    setShownOwner(input.owner);
+    setStates({});
+  }
+  const currentOwner = useRef(input.owner);
+  useEffect(() => {
+    currentOwner.current = input.owner;
+  }, [input.owner]);
 
-  const patch = (slot: AngleSlot, next: FillSlotState) => setStates((current) => ({ ...current, [slot]: next }));
+  const patchFor = (owner: string | undefined) => (slot: AngleSlot, next: FillSlotState) => {
+    if (currentOwner.current !== owner) return;
+    setStates((current) => ({ ...current, [slot]: next }));
+  };
 
   const fill = async (slot: AngleSlot) => {
     const option = chosen;
     if (!option || states[slot]?.busy) return;
+    const patch = patchFor(input.owner);
     patch(slot, { busy: true });
     try {
       const references = await input.references();
+      // Checked before the paid run: a master the scorer finds no face in
+      // (an illustration, say) can never admit a filled angle, and a scorer
+      // that will not load could not measure one. Neither is worth paying for.
+      const unready = await masterProblem(references[0]);
+      if (unready) {
+        patch(slot, { busy: false, error: unready });
+        return;
+      }
       const blob = await characterDeps().generateAngle(option, fillAnglePrompt(slot, input.description), references, keys[option.provider]);
       const measured = await measureCandidate({ master: references[0], image: blob, slot, fileName: FILL_FILE_NAME });
       patch(slot, {
@@ -83,6 +126,7 @@ export function useAngleFill(input: {
   };
 
   const discard = (slot: AngleSlot) => setStates((current) => ({ ...current, [slot]: undefined }));
+
 
   return { options, chosen, choose: setChoice, states, fill, discard };
 }

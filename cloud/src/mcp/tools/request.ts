@@ -124,13 +124,18 @@ function castPicks(entries: readonly CastEntryInput[], characters: readonly Comp
  */
 async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDescriptor, mode: ModeDescriptor, available: () => Promise<{ provider: string; modelId: string }[]>, chain?: ResolvedChain): Promise<CompiledScene | null> {
   const prompt = input.prompt.trim();
-  // A chain with no cast of its own keeps the earlier shot's characters and looks, as the studio's "Continue from this shot" does.
-  const entries = input.characters?.length || !chain || promptMentions(prompt).length
+  const mentions = promptMentions(prompt);
+  // Most requests name no character: skip the read entirely.
+  if (!input.characters?.length && !chain && !mentions.length) return null;
+  const characters = await castableAccountCharacters(ctx, 'reference');
+  // A chain with no cast of its own keeps the earlier shot's characters and
+  // looks, as the studio's "Continue from this shot" does. Only an @handle that
+  // names one of the account's characters counts as a cast of its own:
+  // `@Image1` and other vendor tokens are text.
+  const namesCharacter = mentions.some(mention => characters.some(character => handleKey(character.handle) === handleKey(mention)));
+  const entries = input.characters?.length || !chain || namesCharacter
     ? input.characters ?? []
     : chain.members.map(member => ({ characterId: member.characterId, ...(member.lookId !== undefined ? { lookId: member.lookId } : {}) }));
-  // Most requests name no character: skip the read entirely.
-  if (!entries.length && !promptMentions(prompt).length) return null;
-  const characters = await castableAccountCharacters(ctx, 'reference');
   if (!entries.length && !characters.length) return null;
   const cast = castPicks(entries, characters);
   // An agent's own references are plain images, one slot and one file each.
@@ -163,6 +168,15 @@ async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDe
   if (!compiled.members.length) {
     if (chain) throw new ToolError('invalid_field', 'A chained shot needs characters: name at least one, or leave characters out to keep the earlier shot\'s.', { field: 'characters' });
     return null;
+  }
+  // The frame is checked against the earlier shot's masters only, so the new
+  // shot has exactly those characters (looks may change), as in the studio.
+  if (chain) {
+    const earlier = new Set(chain.members.map(member => member.characterId));
+    const now = new Set(compiled.members.map(member => member.characterId));
+    if (earlier.size !== now.size || [...earlier].some(id => !now.has(id))) {
+      throw new ToolError('invalid_field', `A chained shot keeps the characters of the shot it continues from (${chain.members.map(member => member.name).join(', ')}), because its frame is checked against their master images only. Leave characters out, or name exactly those.`, { field: 'characters' });
+    }
   }
   // The compiler notes the tier; which shot it continues from is ours to add.
   if (chain && compiled.cast?.chain) compiled.cast.chain = { ...compiled.cast.chain, from: chain.from, fromJobId: chain.jobId };

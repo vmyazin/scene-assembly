@@ -14,7 +14,7 @@ import { compileScene } from '../../lib/characters/compile';
 import { handleKey } from '../../lib/characters/handle';
 import type { Character } from '../../lib/characters/types';
 import { MARA, SHARED_SCENE, TOMAS } from '../../tests/characters/fixtures';
-import { deleteCharacter, findCharacterMedia, forgetCharacterMedia, recordCharacterMedia, removeCharacterView } from '../src/characters';
+import { deleteCharacter, findCharacterMedia, forgetCharacterMedia, recordCharacterMedia, removeCharacterView, updateCharacter } from '../src/characters';
 import { adapterFor } from '../src/providers';
 import { sendsCastById, submitCastWithMediaCache } from '../src/character-media';
 import type { JobRow } from '../src/jobs';
@@ -211,6 +211,30 @@ describe('the account cache', () => {
     expect(new Set(mediaRows().map(row => row.connection_revision))).toEqual(new Set([2, 3]));
   });
 
+  it('keeps cached ids when a task fails for a reason that names no media id', async () => {
+    const { env, generateAndSubmit, mediaRows } = await setup();
+    const mock = runware();
+    const { job, handle } = await generateAndSubmit();
+    const count = mediaRows().length;
+    mock.fetch.mockResolvedValueOnce(Response.json({ data: [{ status: 'error', message: 'The input image was not found at that address.' }] }));
+    expect(await adapterFor(env, 'runware').poll(env, job, handle)).toMatchObject({ state: 'failed' });
+    expect(mediaRows()).toHaveLength(count);
+    expect(mock.of('mediaStorage', 'delete')).toHaveLength(0);
+  });
+
+  it('dropping an outfit image from the looks deletes its provider copy', async () => {
+    const { db, env, generateAndSubmit, mediaRows } = await setup();
+    const mock = runware();
+    await generateAndSubmit();
+    const look = mediaRows().find(row => row.character_id === 'mara' && row.view_id === 'mara-look-rain')!;
+    expect(look).toBeTruthy();
+    const revision = (db.prepare("SELECT revision FROM account_characters WHERE id='mara'").get() as { revision: number }).revision;
+    await updateCharacter(env, session, 'mara', { revision, looks: [{ id: 'look-rain', label: 'Rain coat', description: 'A long yellow rain coat.' }] });
+    expect(mock.of('mediaStorage', 'delete').map(task => task.media)).toEqual([look.remote_id]);
+    expect(mediaRows().some(row => row.view_id === 'mara-look-rain')).toBe(false);
+    expect(mediaRows().some(row => row.view_id === 'mara-left')).toBe(true);
+  });
+
   it('removing a view deletes its provider copy; deleting the character deletes the rest', async () => {
     const { db, env, generateAndSubmit, mediaRows } = await setup();
     const mock = runware();
@@ -255,6 +279,29 @@ describe('the account cache', () => {
     expect(mediaRows()).toHaveLength(before);
     // A view that is not live gains no row.
     expect(await recordCharacterMedia(env, session, row.character_id, 'no-such-view', { ...key, contentHash: 'b'.repeat(64) }, '00000000-0000-4000-8000-00000000fffe')).toBe(false);
+  });
+
+  it('deletes, when the task ends, a copy it uploaded but could not record', async () => {
+    const { db, env, client, mediaRows } = await setup();
+    const mock = runware();
+    expect((await client.callTool({ name: 'generate', arguments: { ...WAN, prompt: SHARED_SCENE.prompt, characters: SHARED_SCENE.cast, idempotencyKey: 'untracked' } })).isError).toBeFalsy();
+    const job = db.prepare('SELECT * FROM account_jobs ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as unknown as JobRow;
+    // An angle is removed while the job is uploading, so its copy cannot be recorded against it.
+    const send = mock.fetch.getMockImplementation()!;
+    mock.fetch.mockImplementation(async (url: string, init: { body: string }) => {
+      if ((JSON.parse(init.body) as { taskType: string }[])[0].taskType === 'mediaStorage') db.prepare("UPDATE account_character_views SET deleted=1 WHERE character_id='mara' AND view_id='mara-left'").run();
+      return send(url, init);
+    });
+    const { handle } = await adapterFor(env, 'runware').submit(env, job);
+    const recorded = new Set(mediaRows().map(row => row.remote_id));
+    const untracked = handle!.storedMedia ?? [];
+    expect(untracked).toHaveLength(1);
+    expect(recorded.has(untracked[0])).toBe(false);
+    expect(handle!.castMedia).not.toContain(untracked[0]);
+    mock.fetch.mockResolvedValueOnce(Response.json({ data: [{ status: 'success', videoURL: 'https://vm.runware.ai/out.mp4' }] }));
+    await adapterFor(env, 'runware').poll(env, job, handle!);
+    expect(mock.of('mediaStorage', 'delete').map(task => task.media)).toEqual(untracked);
+    expect(mediaRows()).toHaveLength(recorded.size);
   });
 
   it('leaves a Model without media ids, and a cast it cannot match, exactly as before', async () => {

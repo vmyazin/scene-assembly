@@ -27,6 +27,13 @@ export async function agentJobToken(agentId: string, idempotencyKey?: string) {
   return idempotencyKey ? hash(`agent:${agentId}:${idempotencyKey}`) : randomToken();
 }
 
+/** The job this agent already started with this idempotencyKey, if any. */
+export async function agentJobFor(ctx: ToolContext, idempotencyKey: string | undefined): Promise<JobRow | null> {
+  if (!idempotencyKey) return null;
+  const token = await agentJobToken(ctx.agent.id, idempotencyKey);
+  return ctx.env.DB.prepare('SELECT * FROM account_jobs WHERE user_id = ? AND request_token = ?').bind(ctx.agent.user_id, token).first<JobRow>();
+}
+
 /** A retry with the same key is the same run if everything but the freshly copied reference ids matches. */
 function sameRun(saved: CloudJobRequest, next: CloudJobRequest) {
   const shape = (request: CloudJobRequest) => JSON.stringify([request.provider, request.modelId, request.mediaType, request.inputMode, request.prompt,

@@ -224,6 +224,13 @@ function submittedAspectRatio(
 }
 
 /** References are held as Files; every provider here wants a data URI. */
+/** Whether a chained frame's characters are exactly the scene's, in any order. */
+function sameCharacters(frameCast: readonly CastMember[], sceneIds: readonly string[]): boolean {
+  const frameIds = new Set(frameCast.map((member) => member.characterId));
+  const scene = new Set(sceneIds);
+  return frameIds.size === scene.size && [...frameIds].every((id) => scene.has(id));
+}
+
 export default function ProviderVideoWorkspace({
   provider,
   label,
@@ -454,7 +461,12 @@ export default function ProviderVideoWorkspace({
   // The person's own references follow the cast's images, and are named after them.
   const looseReferences = inputMode === 'reference' ? references.length : 0;
   const castSupportHere = hasCast && selectedModel ? referenceSupport(provider, selectedModel.id) : null;
-  const chainTier: ChainTier | undefined = chainFrame && chainHost && castSupportHere
+  // The frame was checked against exactly the previous shot's characters. With
+  // anyone added or removed since, it would go out unchecked against a master
+  // (or showing someone no longer in the scene), so it is held back until the
+  // scene has the same characters again.
+  const chainCastMatches = Boolean(chainFrame) && sameCharacters(chainFrame?.cast ?? [], castMembers.map((member) => member.character.id));
+  const chainTier: ChainTier | undefined = chainFrame && chainHost && castSupportHere && chainCastMatches
     ? (opensOnFrame && castSupportHere.combinesWithFrames ? 'first-frame' : 'reference')
     : undefined;
   const compiled = useMemo(
@@ -1026,6 +1038,7 @@ export default function ProviderVideoWorkspace({
           cast: scene.images.map((image, index) => ({ characterId: image.characterId, viewId: image.viewId, file: castFiles[index] })),
           loose: images,
           inlineCapacity: scene.inlineCapacity,
+          extraInline: firstFrame ? 1 : 0,
           submit: submitImages,
         })).result
         : await submitImages(images);
@@ -1333,6 +1346,7 @@ export default function ProviderVideoWorkspace({
                 frame={chainFrame}
                 compiled={compiled?.ok ? compiled.chain : undefined}
                 hasCast={hasCast}
+                castMatches={chainCastMatches}
                 combinesWithFrames={castSupportHere?.combinesWithFrames === true}
                 opensOnFrame={opensOnFrame}
                 onOpensOnFrame={setOpensOnFrame}

@@ -42,7 +42,10 @@ export default function PromoteFrame({ target, cast }: { target: RatingTarget; c
     const empty = ANGLE_SLOTS.filter((angle) => !character.views.some((view) => view.slot === angle));
     return empty.length ? [{ character, empty }] : [];
   });
-  if (eligible.length === 0) return null;
+  if (eligible.length === 0) {
+    // The add that filled the last empty slot still says so.
+    return notice ? <p role={notice.ok ? 'status' : 'alert'} className={`w-full text-xs ${notice.ok ? 'text-[var(--foreground)]' : 'text-red-300'}`}>{notice.text}</p> : null;
+  }
   const chosen = eligible.find((entry) => entry.character.id === characterId) ?? eligible[0];
   const chosenSlot = slot && chosen.empty.includes(slot) ? slot : chosen.empty[0];
 

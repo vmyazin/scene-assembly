@@ -337,6 +337,8 @@ function FalGenerationWorkspaceSession({
   const [cancellingIds, setCancellingIds] = useState<Set<string>>(() => new Set());
   const [cancelErrors, setCancelErrors] = useState<Record<string, string>>({});
   const submissionRef = useRef<SubmissionOperation | null>(null);
+  /** True while a cast's images are read, before a submission exists: a second press then does nothing. */
+  const readingCastRef = useRef(false);
   const cancellingRef = useRef(new Set<string>());
   const mountedRef = useMountedRef();
   const maxInputImages = variant.maxInputImages ?? 1;
@@ -471,7 +473,7 @@ function FalGenerationWorkspaceSession({
   };
 
   const submit = async () => {
-    if (submissionRef.current) return;
+    if (submissionRef.current || readingCastRef.current) return;
     if(cloudWorkspace.checking){setError('Checking your account…');return;}
     if (needsKey) {
       setError('Connect your fal API key before starting a generation.');
@@ -502,11 +504,18 @@ function FalGenerationWorkspaceSession({
     const requestPrompt = castScene ? castScene.prompt : prompt;
     if (castScene && editSpec) {
       let castFiles: File[];
+      // Account characters' images come over the network: the press is
+      // already taken, so a second one cannot start (and pay for) a second edit.
+      readingCastRef.current = true;
+      setSubmittingVariantId(variant.id);
       try {
         castFiles = await castImageFiles(castScene.images, castCharacters);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Could not read the characters\' images.');
+        if (mountedRef.current) setError(cause instanceof Error ? cause.message : 'Could not read the characters\' images.');
         return;
+      } finally {
+        readingCastRef.current = false;
+        if (mountedRef.current) setSubmittingVariantId(null);
       }
       if (!mountedRef.current) return;
       const merged = castEditMedia(castScene, castFiles, { files: packedFiles, plan: packedPlan }, editSpec);

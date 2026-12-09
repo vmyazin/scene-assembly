@@ -22,7 +22,7 @@ import { providerLabel, type AgentProvider } from '../../../../lib/account/model
 import { castModels, viewsSentAlone } from '../../../../lib/characters/compile';
 import { ToolError } from '../errors';
 import { defineTool, type ToolContext } from '../tool';
-import { emptySlots, fillModels, fillModelView } from './character-edits';
+import { emptySlots, fillModels, fillModelView, takenSlotsOf } from './character-edits';
 import { imagePreview } from './library';
 import { agentActor, castableAccountCharacters, characterModels, characterNotFound } from './request';
 
@@ -96,8 +96,9 @@ export const getCharacterTool = defineTool({
       ...(support.kind === 'references' && support.combinesWithFrames ? { chainFirstFrame: true as const } : {}),
     }));
     // Priced before the agent asks, as the studio prices its Fill with AI button.
+    const empty = ctx.agent.allow_character_edits === 1 ? emptySlots(await takenSlotsOf(ctx, character)) : [];
     const fill = ctx.agent.allow_character_edits === 1
-      ? { emptySlots: emptySlots(character), models: emptySlots(character).length ? (await fillModels(ctx, character, emptySlots(character)[0])).map(fillModelView) : [] }
+      ? { emptySlots: empty, models: empty.length ? (await fillModels(ctx, character, empty[0])).map(fillModelView) : [] }
       : undefined;
     const master = await characterViewObject(ctx.env, agentActor(ctx), character.id, character.masterViewId, 'read');
     const preview = master ? await imagePreview(ctx.env, master.view.object_key, CHARACTER_THUMBNAIL_EDGE) : null;

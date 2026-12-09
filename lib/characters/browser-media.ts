@@ -98,12 +98,14 @@ export async function submitCastByMediaId<T>(args: {
   loose: readonly string[];
   /** Images the request may carry inline (`CompiledScene.inlineCapacity`). */
   inlineCapacity: number;
+  /** Data URIs the request carries outside `images` (a tier 2 first frame), which count against the same budget. */
+  extraInline?: number;
   submit: (images: string[]) => Promise<T>;
   upload?: (file: File, apiKey: string) => Promise<string>;
 }): Promise<{ result: T; media: ResolvedMedia[] }> {
   const items = await castMediaItems(args.cast);
   const io = await browserMediaIO(args.apiKey, args.characters, args.upload);
   return submitWithCachedMedia(items, io, (values) => args.submit([...values, ...args.loose]), {
-    maxInline: Math.max(0, args.inlineCapacity - args.loose.length),
+    maxInline: Math.max(0, args.inlineCapacity - args.loose.length - (args.extraInline ?? 0)),
   });
 }

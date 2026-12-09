@@ -4,8 +4,8 @@
  *
  * The same checks an uploaded angle gets (`angleIntakeProblem`, then
  * `checkAdmission` against the master only, at the slot's bar from
- * `thresholds.ts`), with one more rule: the view joins only with a measured
- * score. An upload may be accepted "not face-checked" (an illustrated master,
+ * `thresholds.ts`), with two more rules: the image shows exactly one face, and
+ * the view joins only with a measured score. An upload may be accepted "not face-checked" (an illustrated master,
  * a full-body outfit shot); a generated or promoted view may not, because the
  * score is the only guard against drift creep it has. Pure apart from the scorer.
  */
@@ -20,7 +20,11 @@ export type MeasuredAdmission =
 
 export async function checkMeasuredAdmission(input: { scorer: FaceScorer; master: PixelImage; candidate: PixelImage; slot: AngleSlot }): Promise<MeasuredAdmission> {
   const { scorer, candidate, slot } = input;
-  const problem = angleIntakeProblem(candidate, await scorer.detect(candidate), slot);
+  const faces = await scorer.detect(candidate);
+  // A frame of a two-character shot would pass on its largest face and then
+  // send the other person's face as this character in every later scene.
+  if (faces.length > 1) return { admitted: false, reason: 'several-faces', match: null };
+  const problem = angleIntakeProblem(candidate, faces, slot);
   if (problem) return { admitted: false, reason: problem, match: null };
   const outcome = await checkAdmission({ scorer, master: input.master, candidate, slot });
   if (!outcome.admitted) return { admitted: false, reason: outcome.reason, match: outcome.match };

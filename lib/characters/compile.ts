@@ -21,6 +21,7 @@ import { clipToken } from '../providers/reference-clips';
 import type { ProviderId, VideoPromptSyntax } from '../providers/types';
 import { MENTION_PATTERN, handleKey, isReservedHandle } from './handle';
 import { hasMediaCache } from './provider-media';
+import { SCORER_MAX_CAST } from './scorer/protocol';
 import {
   ANGLE_SLOTS,
   identityViews,
@@ -539,6 +540,21 @@ export function compileScene(input: CompileInput): CompileResult {
         message: used.length
           ? `${takes}. ${listed(used).replace(/^./, (first) => first.toUpperCase())}, which leaves ${capacity} for ${count}. ${reserved ? 'Remove a character, stop continuing from the shot, or choose a Model with more.' : 'Remove a reference or a character, or choose a Model with more.'}`
           : `${takes} and the scene has ${count}. Remove a character or choose a Model with more.`,
+      },
+    };
+  }
+  // Every result is scored against at most this many masters, and the Worker
+  // keeps that many cast members with a job, so a larger scene could neither
+  // be checked nor matched to its views. Only Models that take references by
+  // id reach this many slots at all.
+  if (members.length > SCORER_MAX_CAST) {
+    return {
+      ok: false,
+      block: {
+        code: 'too-many-characters',
+        capacity: SCORER_MAX_CAST,
+        characters: members.length,
+        message: `A scene can have up to ${SCORER_MAX_CAST} characters, so each one can be checked against its master image. Remove ${members.length - SCORER_MAX_CAST}.`,
       },
     };
   }

@@ -448,12 +448,14 @@ export async function updateCharacter(env: Env, actor: CharacterActor, id: strin
   const lockedAt = row.description_locked_at ?? (edit.lockDescription ? now : null);
   const statements: D1PreparedStatement[] = [];
   let orphaned: string[] = [];
+  let orphanedViews: string[] = [];
   if (edit.looks) {
     const kept = JSON.stringify(edit.looks.flatMap(look => look.viewId ? [look.viewId] : []));
     // An outfit image no look points at any more would only take up quota.
     const where = `v.character_id=? AND v.slot='look' AND v.view_id NOT IN (SELECT value FROM json_each(?)) AND ${AT_REVISION}`;
     const binds = [id, kept, id, revision];
     orphaned = await objectKeys(env, where, binds);
+    orphanedViews = (await env.DB.prepare(`SELECT v.view_id FROM account_character_views v WHERE v.deleted=0 AND ${where}`).bind(...binds).all<{ view_id: string }>()).results.map(view => view.view_id);
     statements.push(
       ...retireViews(env, owner, now, where, binds),
       env.DB.prepare(`DELETE FROM account_character_looks WHERE character_id=? AND ${AT_REVISION}`).bind(id, id, revision),
@@ -473,6 +475,8 @@ export async function updateCharacter(env: Env, actor: CharacterActor, id: strin
   }
   if (!changes(results.at(-1))) throw stale();
   for (const key of orphaned) await deleteQueuedObject(env, key);
+  // Their provider copies go too, as when a view is removed.
+  for (const viewId of orphanedViews) await releaseCharacterMedia(env, owner, id, viewId);
   return (await getCharacter(env, actor, id))!;
 }
 
@@ -590,6 +594,19 @@ export async function addAgentView(
       : { ok: false, code: 'no_room', message: 'The library is full. The person needs to free some storage before an angle can be added.' };
   }
   return { ok: true, character: (await getCharacter(env, actor, row.id))!, viewId: view.id };
+}
+
+/**
+ * Whether a view with this id was ever added to the character: `live`,
+ * `removed` (it was, and the person took it off), `none`, or `gone` when the
+ * character itself is not available to this actor (deleted, or never theirs).
+ * For reporting what became of an agent's angle; it reads, never changes.
+ */
+export async function characterViewState(env: Env, actor: CharacterActor, characterId: string, viewId: string): Promise<'live' | 'removed' | 'none' | 'gone'> {
+  const row = await loadCharacter(env, actor, characterId, 'read');
+  if (!row) return 'gone';
+  const view = await env.DB.prepare('SELECT deleted FROM account_character_views WHERE character_id=? AND view_id=?').bind(row.id, viewId).first<{ deleted: number }>();
+  return !view ? 'none' : view.deleted ? 'removed' : 'live';
 }
 
 /** Remove an angle or an outfit image. The master image cannot be removed. */

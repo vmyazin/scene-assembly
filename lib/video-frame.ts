@@ -367,6 +367,9 @@ export async function sampleVideoImages(
     const video = await loadVideo(objectUrl);
     try {
       if (!Number.isFinite(video.duration)) await seekTo(video, UNBOUNDED_SEEK_SECONDS);
+      // Still unknown: the instants cannot be placed, and a guess of 0 would
+      // pass the opening frame off as the closing one.
+      if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error(FRAME_EXTRACTION_ERROR);
       const stills: Array<{ atSeconds: number; blob: Blob }> = [];
       for (const time of timesFor(video.duration)) {
         await seekTo(video, time);

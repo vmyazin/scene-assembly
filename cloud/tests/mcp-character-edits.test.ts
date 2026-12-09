@@ -208,6 +208,22 @@ describe('fill_character_angle', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM account_agent_charges').get()).toEqual({ n: 0 });
   });
 
+  it('answers a retry with the job it started, even once the slot is taken, and counts an angle still uploading as taken', async () => {
+    const { db, env } = setup();
+    const client = await connectAgent(env, await editor(env, { allowUnknownCost: true }));
+    const first = structured<{ job: { id: string } }>(await client.callTool({ name: 'fill_character_angle', arguments: { characterId: 'mara', slot: 'full-body', idempotencyKey: 'fill-retry' } }));
+    // The person starts uploading a full-body angle in the studio meanwhile: not ready yet.
+    db.prepare(`INSERT INTO account_character_views (id,character_id,user_id,view_id,slot,object_key,mime_type,bytes,width,height,origin,match_cosine,state,added_at,created_at)
+      VALUES ('row-up','mara',?,'mara-body-upload','full-body','accounts/x/characters/mara/row-up','image/png',8,512,512,'upload',0.6,'pending',2,2)`).run(OWNER);
+    const again = structured<{ job: { id: string } }>(await client.callTool({ name: 'fill_character_angle', arguments: { characterId: 'mara', slot: 'full-body', idempotencyKey: 'fill-retry' } }));
+    expect(again.job.id).toBe(first.job.id);
+    // A new fill of that slot would be charged for an angle that could never join.
+    expect(structured(await client.callTool({ name: 'fill_character_angle', arguments: { characterId: 'mara', slot: 'full-body', idempotencyKey: 'fill-new' } }))).toMatchObject({ code: 'slot_taken' });
+    const listed = structured<{ fill: { emptySlots: string[] } }>(await client.callTool({ name: 'get_character', arguments: { characterId: 'mara' } }));
+    expect(listed.fill.emptySlots).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM account_agent_charges').get()).toEqual({ n: 1 });
+  });
+
   it('is listed with prices by get_character only for an agent that may change characters', async () => {
     const { env } = setup();
     const plain = structured<Record<string, unknown>>(await (await connectAgent(env, await seedAgent(env))).callTool({ name: 'get_character', arguments: { characterId: 'mara' } }));
@@ -236,7 +252,9 @@ describe('a saved fill joins its character only at the bar', () => {
     const job = await acceptJob(env, OWNER, 'fill-token-0000000001', fillRequest(), agent.id);
     stepNames.length = 0;
     await runGeneration(env, job.id, step);
-    expect(stepNames.slice(-2)).toEqual(['score-assets', 'admit-fill']);
+    // Admitted in the scoring step itself, so the score never shows without its angle.
+    expect(stepNames.at(-1)).toBe('score-assets');
+    expect(stepNames).not.toContain('admit-fill');
     const assetId = `${job.id}-0`;
     expect(views(db, 'solo').find(row => row.view_id === agentViewId(assetId))).toMatchObject({ slot: 'three-quarter-left', origin: 'ai-fill', match_cosine: 0.55, state: 'ready' });
 
@@ -275,6 +293,17 @@ describe('a saved fill joins its character only at the bar', () => {
     const added = await client.callTool({ name: 'add_character_view', arguments: { characterId: 'solo', slot: 'profile', assetId } });
     expect(added.isError).toBeFalsy();
     expect(views(db, 'solo').find(row => row.view_id === agentViewId(assetId))).toMatchObject({ origin: 'ai-fill', slot: 'profile' });
+  });
+
+  it('reports a fill whose character was deleted as refused', async () => {
+    const { db, env } = setup();
+    env.FACE_SCORER = fakeScorer(0.55).namespace;
+    const agent = await editor(env);
+    const job = await acceptJob(env, OWNER, 'fill-token-0000000006', fillRequest(), agent.id);
+    await runGeneration(env, job.id, step);
+    db.prepare('UPDATE account_characters SET deleted=1 WHERE id=?').run('solo');
+    const out = structured<{ fill: Record<string, unknown> }>(await (await connectAgent(env, agent)).callTool({ name: 'get_job', arguments: { jobId: job.id } }));
+    expect(out.fill).toMatchObject({ status: 'refused', message: 'Not added: the character is no longer available. The image stays in the library.' });
   });
 
   it('never acts on a fill from a job no agent started', async () => {

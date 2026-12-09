@@ -62,6 +62,7 @@ export default function CharacterDetail({ character, onClose }: { character: Cas
     ? [character.masterViewId, ...ANGLE_ORDER.flatMap((slot) => character.views.filter((view) => view.slot === slot).map((view) => view.id))]
     : [];
   const angleFill = useAngleFill({
+    owner: character?.id,
     viewCount: identity.length,
     references: async () => (character ? Promise.all(identity.map((viewId) => characterViewBlob(character, viewId))) : []),
     description: character?.description ?? '',
