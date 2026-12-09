@@ -133,7 +133,9 @@ export const FLUX_31_IMAGE_PROMOTION: ModelPromotion = {
  *   it has no sale either.
  * - Seedream 5.5 (text-to-image and edit), 30% off (`discount: "70"`), every
  *   input image of an edit included: 2048² with 1 reference is $0.0301 on an
- *   origin of $0.043, with 3 references $0.0413 on $0.059.
+ *   origin of $0.043, with 3 references $0.0413 on $0.059. The 3K tier Atlas
+ *   added on 2026-12-03 ($0.079 list, read 2026-12-09) is in the same sale at
+ *   $0.0553, plus the same $0.0056 per input image.
  *
  * The campaign page says "Promotional prices valid Dec 1 – Dec 31, 2026".
  * `startsAt` is still 2026-12-08, the first day the offer was read, so a job
@@ -197,24 +199,24 @@ export const ATLAS_KLING_40_GIVEBACK_PROMOTION: ModelPromotion = {
 export const ATLAS_SEEDREAM_55_MODEL = 'bytedance/seedream-v5.5/text-to-image';
 export const ATLAS_SEEDREAM_55_EDIT_MODEL = 'bytedance/seedream-v5.5/edit';
 
-const SEEDREAM_55_GIVEBACK_USD = { '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 };
+const SEEDREAM_55_GIVEBACK_USD = { '2k': 0.0245, '3k': 0.0553, '1.5k': 0.014, '1k': 0.014 };
 
 export const ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION: ModelPromotion = {
   modelIds: [ATLAS_SEEDREAM_55_MODEL],
   startsAt: ATLAS_GIVEBACK_STARTS_AT,
   endsAt: ATLAS_GIVEBACK_ENDS_AT,
-  price: '$0.014 / image @ 1K–1.5K · $0.0245 @ 2K',
+  price: '$0.014 / image @ 1K–1.5K · $0.0245 @ 2K · $0.0553 @ 3K',
   rate: { usdByResolution: SEEDREAM_55_GIVEBACK_USD, per: 'image' },
-  note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K.',
+  note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K, $0.0553 at 3K.',
 };
 
 export const ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION: ModelPromotion = {
   modelIds: [ATLAS_SEEDREAM_55_EDIT_MODEL],
   startsAt: ATLAS_GIVEBACK_STARTS_AT,
   endsAt: ATLAS_GIVEBACK_ENDS_AT,
-  price: '$0.014 / image @ 1K–1.5K · $0.0245 @ 2K + $0.0056 / input image',
+  price: '$0.014 / image @ 1K–1.5K · $0.0245 @ 2K · $0.0553 @ 3K + $0.0056 / input image',
   rate: { usdByResolution: SEEDREAM_55_GIVEBACK_USD, per: 'image', inputImageUsd: 0.0056 },
-  note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K, and $0.0056 for each input image.',
+  note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K, $0.0553 at 3K, and $0.0056 for each input image.',
 };
 
 export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [

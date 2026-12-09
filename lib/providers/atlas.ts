@@ -461,10 +461,15 @@ export function atlasEditBody(request: VideoRequest): Record<string, unknown> {
   return body;
 }
 
-/** Image-to-video endpoints whose schema has no `aspect_ratio`: the first frame sets the shape. */
+/**
+ * Image-to-video endpoints where the frame sets the shape. Kling's schemas have
+ * no `aspect_ratio`. HappyWan's has one, defaulting to `auto` (match the
+ * frame), and its enum has no 3:2 or 2:3, so a ratio is never sent there either.
+ */
 const SHAPE_FROM_FIRST_FRAME = new Set([
   'kwaivgi/kling-v4.0/image-to-video',
   'kwaivgi/kling-v4.0-flash/image-to-video',
+  'alibaba/happywan/image-to-video',
 ]);
 
 export async function atlasCreateVideo(request: VideoRequest): Promise<{ taskId: string }> {

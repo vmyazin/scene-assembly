@@ -19,8 +19,12 @@ const EDIT = 'bytedance/seedream-v5.5/edit';
 const PRO = 'bytedance/seedream-v5.0-pro/text-to-image';
 const PRO_EDIT = 'bytedance/seedream-v5.0-pro/edit';
 
-/** The `size` enum of both 5.5 schemas, read 2026-11-12. Every pair sent must be in it. */
+/**
+ * The `size` enum of both 5.5 schemas, read 2026-11-12, plus the eight 3K
+ * ("max") pairs read 2026-12-09. Every pair sent must be in it.
+ */
 const PUBLISHED_SIZES = [
+  '2880*2880', '3264*2448', '2448*3264', '3840*2160', '2160*3840', '3504*2336', '2336*3504', '4368*1872',
   '2048*2048', '2368*1776', '1776*2368', '2816*1584', '1584*2816', '2496*1664', '1664*2496', '3136*1344',
   '1536*1536', '1792*1344', '1344*1792', '2048*1152', '1152*2048', '1872*1248', '1248*1872', '2352*1008',
   '1024*1024', '1152*864', '864*1152', '1424*800', '800*1424', '1248*832', '832*1248', '1568*672',
@@ -72,11 +76,15 @@ describe('Seedream 5.5 in the catalog', () => {
     expect(findModel('atlas', EDIT)?.fileCode).toBe('seedream-v5_5-edit');
   });
 
-  it('offers 2K first, the vendor default, then 1.5K and 1K', () => {
-    expect(findModel('atlas', T2I)?.sizes?.map((size) => size.label)).toEqual(['2K', '1.5K', '1K']);
+  it('offers 2K first, the vendor default, then 3K, 1.5K and 1K', () => {
+    for (const id of [T2I, EDIT]) {
+      expect(findModel('atlas', id)?.sizes?.map((size) => size.label)).toEqual(['2K', '3K', '1.5K', '1K']);
+    }
     expect(resolveSize('atlas', T2I)?.preset).toBe('2k');
     expect(resolveSize('atlas', EDIT, '4K')?.preset).toBe('2k');
     expect(resolveSize('atlas', EDIT, '1.5K')?.preset).toBe('1.5k');
+    expect(resolveSize('atlas', T2I, '3K')?.preset).toBe('3k');
+    expect(resolveSize('atlas', EDIT, '3K')?.preset).toBe('3k');
   });
 
   it('tells an agent the sizes, backgrounds and reference limit', () => {
@@ -85,7 +93,7 @@ describe('Seedream 5.5 in the catalog', () => {
     const edit = models.find((model) => model.modelId === EDIT)!;
     const mode = edit.modes[0];
     expect(mode.references).toEqual({ min: 1, max: 10 });
-    expect(mode.fields.find((field) => field.key === 'resolution')).toMatchObject({ options: ['2K', '1.5K', '1K'].map((value) => ({ label: value, value })), default: '2K' });
+    expect(mode.fields.find((field) => field.key === 'resolution')).toMatchObject({ options: ['2K', '3K', '1.5K', '1K'].map((value) => ({ label: value, value })), default: '2K' });
     expect(mode.fields.find((field) => field.key === 'background')).toMatchObject({ options: ['auto', 'opaque', 'transparent'].map((value) => ({ label: value, value })), default: 'auto' });
   });
 });
@@ -93,12 +101,17 @@ describe('Seedream 5.5 in the catalog', () => {
 describe('Seedream 5.5 sizes', () => {
   it('only names pixel pairs the schema publishes', () => {
     const pairs = Object.values(ATLAS_SEEDREAM_55_DIMENSIONS).flatMap((table) => Object.values(table).map(([w, h]) => `${w}*${h}`));
-    expect(pairs).toHaveLength(24);
+    expect(pairs).toHaveLength(32);
     expect([...pairs].sort()).toEqual([...PUBLISHED_SIZES].sort());
   });
 
-  it('keeps each tier on its side of the 2.61 MP billing line', () => {
+  it('keeps each tier on its side of the 2.61 MP and 4.63 MP billing lines', () => {
     const megapixels = (tier: string) => Object.values(ATLAS_SEEDREAM_55_DIMENSIONS[tier]).map(([w, h]) => (w * h) / 1e6);
+    expect(Object.keys(ATLAS_SEEDREAM_55_DIMENSIONS).sort()).toEqual(['1.5k', '1k', '2k', '3k']);
+    expect(Math.min(...megapixels('3k'))).toBeGreaterThan(4.63);
+    // "Max" presets: each the largest of its ratio within 8,294,400 pixels.
+    expect(Math.max(...Object.values(ATLAS_SEEDREAM_55_DIMENSIONS['3k']).map(([w, h]) => w * h))).toBeLessThanOrEqual(8_294_400);
+    expect(Math.max(...megapixels('2k'))).toBeLessThanOrEqual(4.63);
     expect(Math.min(...megapixels('2k'))).toBeGreaterThan(2.61);
     expect(Math.max(...megapixels('1.5k'))).toBeLessThanOrEqual(2.61);
     expect(Math.max(...megapixels('1k'))).toBeLessThanOrEqual(2.61);
@@ -110,6 +123,8 @@ describe('Seedream 5.5 sizes', () => {
     expect(imageDimensions('atlas', EDIT, '16:9', '2K')).toEqual([2816, 1584]);
     expect(imageDimensions('atlas', T2I, '21:9')).toEqual([3136, 1344]);
     expect(imageDimensions('atlas', T2I, undefined, '4K')).toEqual([2048, 2048]);
+    expect(imageDimensions('atlas', T2I, '16:9', '3K')).toEqual([3840, 2160]);
+    expect(imageDimensions('atlas', EDIT, '21:9', '3K')).toEqual([4368, 1872]);
     // 5.0 Pro keeps its own single 1.5K table whatever the shared size says.
     expect(imageDimensions('atlas', PRO, '4:3', '2K')).toEqual([1776, 1328]);
   });
@@ -125,6 +140,21 @@ describe('Seedream 5.5 request body', () => {
     expect((await imageBody({ apiKey: 'k', model: T2I, prompt: 'p', aspectRatio: '9:16', resolution: '1K' })).size).toBe('800*1424');
     expect((await imageBody({ apiKey: 'k', model: T2I, prompt: 'p', aspectRatio: '3:2', resolution: '1.5K' })).size).toBe('1872*1248');
     expect((await imageBody({ apiKey: 'k', model: T2I, prompt: 'p', aspectRatio: '21:9', resolution: '2K' })).size).toBe('3136*1344');
+  });
+
+  it.each([
+    ['1:1', '2880*2880'],
+    ['16:9', '3840*2160'],
+    ['9:16', '2160*3840'],
+    ['4:3', '3264*2448'],
+    ['3:4', '2448*3264'],
+    ['3:2', '3504*2336'],
+    ['2:3', '2336*3504'],
+    ['21:9', '4368*1872'],
+  ])('sends 3K at %s as %s, on text-to-image and edit', async (aspectRatio, size) => {
+    expect(await imageBody({ apiKey: 'k', model: T2I, prompt: 'p', aspectRatio, resolution: '3K' })).toEqual({ model: T2I, prompt: 'p', size });
+    const refs = ['https://cdn.atlas/a.png'];
+    expect(await imageBody({ apiKey: 'k', model: EDIT, prompt: 'p', aspectRatio, resolution: '3K', images: refs })).toEqual({ model: EDIT, prompt: 'p', size, reference_images: refs });
   });
 
   it('sends a transparent background as PNG on text-to-image too', async () => {
@@ -155,14 +185,16 @@ describe('Seedream 5.5 rates', () => {
     expect(price(T2I, { size: '1K' }).costUsd).toBeCloseTo(0.02, 8);
     expect(price(T2I, { size: '1.5K' }).costUsd).toBeCloseTo(0.02, 8);
     expect(price(T2I, { size: '2K' }).costUsd).toBeCloseTo(0.035, 8);
+    expect(price(T2I, { size: '3K' }).costUsd).toBeCloseTo(0.079, 8);
+    expect(price(T2I, { size: '3k' }).costUsd).toBeCloseTo(0.079, 8);
     expect(price(T2I, { size: '2K' })).toMatchObject({ confidence: 'estimated', source: 'catalog-rate', quantity: { unit: 'image', value: 1 } });
   });
 
   it('stores the list price: the SKU table Atlas publishes, which is the calculator’s origin quote', () => {
     const t2i = findModel('atlas', T2I)!.rate!;
     const edit = findModel('atlas', EDIT)!.rate!;
-    expect(SEEDREAM_55_LIST_USD).toEqual({ '2k': 0.035, '1.5k': 0.02, '1k': 0.02, inputImage: 0.008 });
-    for (const tier of ['2k', '1.5k', '1k'] as const) {
+    expect(SEEDREAM_55_LIST_USD).toEqual({ '3k': 0.079, '2k': 0.035, '1.5k': 0.02, '1k': 0.02, inputImage: 0.008 });
+    for (const tier of ['3k', '2k', '1.5k', '1k'] as const) {
       expect(t2i.usdByResolution![tier]).toBe(SEEDREAM_55_LIST_USD[tier]);
       expect(edit.usdByResolution![tier]).toBe(SEEDREAM_55_LIST_USD[tier]);
     }
@@ -175,7 +207,8 @@ describe('Seedream 5.5 rates', () => {
       const model = findModel('atlas', id)!;
       expect(`${model.price} ${model.note}`).not.toMatch(/0\.016|0\.028|0\.0064|20% under/);
     }
-    expect(findModel('atlas', EDIT)!.price).toBe('$0.02 / image @ 1K–1.5K · $0.035 @ 2K + $0.008 / input image');
+    expect(findModel('atlas', T2I)!.price).toBe('$0.02 / image @ 1K–1.5K · $0.035 @ 2K · $0.079 @ 3K');
+    expect(findModel('atlas', EDIT)!.price).toBe('$0.02 / image @ 1K–1.5K · $0.035 @ 2K · $0.079 @ 3K + $0.008 / input image');
   });
 
   // Atlas calculator `origin_price`, 2026-12-08: 2048² + 1 input 0.043,
@@ -186,6 +219,9 @@ describe('Seedream 5.5 rates', () => {
     ['2K', 1, 0.043],
     ['2K', 3, 0.059],
     ['2K', 10, 0.115],
+    // The page's worked examples for 3K: 2880² with 1 input, 3840×2160 with 10.
+    ['3K', 1, 0.087],
+    ['3K', 10, 0.159],
   ])('charges every input image on an edit: %s with %s', (size, inputImages, expected) => {
     expect(price(EDIT, { size, inputImages, inputMode: 'image' }).costUsd).toBeCloseTo(expected, 8);
   });
@@ -234,6 +270,19 @@ describe('Seedream 5.5 in the ledgers', () => {
   it('prices a background job with no size at the 2K the adapter sends', () => {
     expect(account({})?.costUsd).toBeCloseTo(0.035, 8);
     expect(account({ values: { resolution: '1K' } })?.costUsd).toBeCloseTo(0.02, 8);
+    expect(account({ values: { resolution: '3K' } })?.costUsd).toBeCloseTo(0.079, 8);
+    expect(account({ modelId: EDIT, inputMode: 'image', referenceIds: ['a', 'b'], values: { resolution: '3K' } })?.costUsd).toBeCloseTo(0.079 + 2 * 0.008, 8);
+  });
+
+  it('files a browser 3K run at list outside the sale and at the sale price inside it', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(GIVEBACK_END);
+    captureImageResult({ engine: 'atlas', modelId: T2I, prompt: 'p', inputImages: 0, resolution: '3K' });
+    expect(useSpendStore.getState().entries.at(-1)?.costUsd).toBeCloseTo(0.079, 8);
+    vi.spyOn(Date, 'now').mockReturnValue(GIVEBACK_END - 1);
+    captureImageResult({ engine: 'atlas', modelId: EDIT, prompt: 'p', inputImages: 1, resolution: '3K' });
+    const costs = useSpendStore.getState().entries.map((entry) => entry.costUsd);
+    expect(costs).toHaveLength(2);
+    expect(costs.some((cost) => Math.abs((cost ?? 0) - (0.0553 + 0.0056)) < 1e-8)).toBe(true);
   });
 
   it('prices a background edit from its size and every reference', () => {
@@ -289,6 +338,7 @@ describe('Seedream 5.5 in Atlas’s Giveback', () => {
     ['1K', 0.02, 0.014],
     ['1.5K', 0.02, 0.014],
     ['2K', 0.035, 0.0245],
+    ['3K', 0.079, 0.0553],
   ])('prices text-to-image at %s: list before and after, 30%% off inside', (size, list, sale) => {
     expect(cost(T2I, GIVEBACK_START - 1, size, 0)).toBeCloseTo(list, 8);
     expect(cost(T2I, GIVEBACK_START, size, 0)).toBeCloseTo(sale, 8);
@@ -305,6 +355,8 @@ describe('Seedream 5.5 in Atlas’s Giveback', () => {
     ['2K', 3, 0.059, 0.0413],
     ['1K', 1, 0.028, 0.0196],
     ['1.5K', 10, 0.1, 0.07],
+    ['3K', 1, 0.087, 0.0609],
+    ['3K', 10, 0.159, 0.1113],
   ])('prices an edit at %s with %s input images on sale, every input included', (size, inputImages, list, sale) => {
     expect(cost(EDIT, GIVEBACK_START - 1, size, inputImages)).toBeCloseTo(list, 8);
     expect(cost(EDIT, GIVEBACK_START, size, inputImages)).toBeCloseTo(sale, 8);
@@ -315,14 +367,15 @@ describe('Seedream 5.5 in Atlas’s Giveback', () => {
   it('carries the sale input-image price on the edit only, and shows the sale in price and note', () => {
     const edit = withModelSale(findModel('atlas', EDIT)!, GIVEBACK_START);
     const t2i = withModelSale(findModel('atlas', T2I)!, GIVEBACK_START);
-    expect(edit.rate).toEqual({ usdByResolution: { '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 }, per: 'image', inputImageUsd: 0.0056 });
-    expect(t2i.rate).toEqual({ usdByResolution: { '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 }, per: 'image' });
-    expect(edit.price).toBe('$0.014 / image @ 1K–1.5K · $0.0245 @ 2K + $0.0056 / input image');
-    expect(t2i.price).toBe('$0.014 / image @ 1K–1.5K · $0.0245 @ 2K');
+    expect(edit.rate).toEqual({ usdByResolution: { '3k': 0.0553, '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 }, per: 'image', inputImageUsd: 0.0056 });
+    expect(t2i.rate).toEqual({ usdByResolution: { '3k': 0.0553, '2k': 0.0245, '1.5k': 0.014, '1k': 0.014 }, per: 'image' });
+    expect(edit.price).toBe('$0.014 / image @ 1K–1.5K · $0.0245 @ 2K · $0.0553 @ 3K + $0.0056 / input image');
+    expect(t2i.price).toBe('$0.014 / image @ 1K–1.5K · $0.0245 @ 2K · $0.0553 @ 3K');
+    expect(t2i.note).toMatch(/\$0\.0553 at 3K/);
     expect(edit.note).toMatch(/Giveback, 30% off through Dec 31/);
     expect(withModelSale(findModel('atlas', EDIT)!, GIVEBACK_END).note).not.toMatch(/Giveback/);
     // The sale is 70% of list, as the calculator's `discount: "70"` says.
-    for (const tier of ['2k', '1.5k', '1k'] as const) {
+    for (const tier of ['3k', '2k', '1.5k', '1k'] as const) {
       expect(edit.rate!.usdByResolution![tier]).toBeCloseTo(SEEDREAM_55_LIST_USD[tier] * 0.7, 8);
     }
     expect(edit.rate!.inputImageUsd).toBeCloseTo(SEEDREAM_55_LIST_USD.inputImage * 0.7, 8);

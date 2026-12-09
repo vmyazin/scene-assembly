@@ -95,6 +95,14 @@
   OpenAI image route, and its `thought` image parts are drafts. fal prices
   are derived from token rates, not quoted.
 
+- **Atlas HappyWan, or Seedream 5.5's 3K tier** → first read
+  `docs/claude/specs/2026-12-09-happywan-seedream-3k.md`. HappyWan has no
+  smart duration here: a fixed 2–45 s length is always sent, because smart is
+  held at 45 s and could not be estimated. Its launch discount has no end, so
+  it is not a window. Reference-video seconds are billed by Atlas and not in
+  the estimate. Seedream 5.5 keeps 2K first, because the first size is the
+  fallback.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

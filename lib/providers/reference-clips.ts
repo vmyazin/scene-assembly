@@ -103,6 +103,29 @@ export const ATLAS_SEEDANCE_25_FLASH_REFERENCE_CLIPS: ReferenceClipsCapability =
   audio: { ...SEEDANCE_25_AUDIO, max: 5 },
 };
 
+/**
+ * Atlas HappyWan reference-to-video, read 2026-12-09 from
+ * https://www.atlascloud.ai/models/alibaba/happywan/reference-to-video and
+ * its schema. Up to 10 videos and 10 audio clips, each 2–45 s and 45 s
+ * combined per list; any one list may be the only reference. Videos are MP4 or
+ * MOV, 24–60 fps, each edge 240–4096 px, at most 8:1. The page allows 200 MB
+ * per video; this app stops at its own 100 MB upload ceiling. No pixel-count
+ * bound is published, so none is set.
+ */
+export const ATLAS_HAPPYWAN_REFERENCE_CLIPS: ReferenceClipsCapability = {
+  modes: ['reference'],
+  audioRequiresVisual: false,
+  video: {
+    max: 10, minSeconds: 2, maxSeconds: 45, maxTotalSeconds: 45, maxBytes: REFERENCE_VIDEO_MAX_BYTES,
+    accept: REFERENCE_VIDEO_MIMES, formatsLabel: 'MP4 or MOV', token: 'Video',
+    minEdge: 240, maxEdge: 4096, minRatio: 1 / 8, maxRatio: 8, minFps: 24, maxFps: 60,
+  },
+  audio: {
+    max: 10, minSeconds: 2, maxSeconds: 45, maxTotalSeconds: 45, maxBytes: REFERENCE_AUDIO_MAX_BYTES,
+    accept: REFERENCE_AUDIO_MIMES, formatsLabel: 'MP3 or WAV', token: 'Audio',
+  },
+};
+
 /** Atlas Seedance 2.0 reference-to-video. Audio is refused unless an image or video is attached. */
 export const SEEDANCE_20_REFERENCE_CLIPS: ReferenceClipsCapability = {
   modes: ['reference'],
@@ -173,7 +196,9 @@ export function referenceClipProbeError(spec: ReferenceClipLimit, probed: Probed
       return `Reference video width and height must be between ${spec.minEdge} and ${spec.maxEdge} pixels.`;
     }
     if (spec.minRatio !== undefined && spec.maxRatio !== undefined && (width / height < spec.minRatio || width / height > spec.maxRatio)) {
-      return 'Choose a reference video between 1:2.5 and 2.5:1.';
+      // From the limit, not a fixed 2.5:1: HappyWan allows 8:1.
+      const side = (ratio: number) => String(Math.round(ratio * 100) / 100);
+      return `Choose a reference video between 1:${side(1 / spec.minRatio)} and ${side(spec.maxRatio)}:1.`;
     }
     const pixels = width * height;
     if (spec.minPixels !== undefined && pixels < spec.minPixels) return `This model needs at least ${spec.minPixels.toLocaleString('en-US')} reference-video pixels.`;

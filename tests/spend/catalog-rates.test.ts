@@ -22,8 +22,9 @@ describe('provider catalog rates', () => {
       // the calculator's origin quote (2026-12-08). The Giveback sale through
       // Dec 31 is applied at call time, never stored. Every input is billed, so
       // the edit carries inputImageUsd rather than 5.0 Pro's extraInputImageUsd.
-      'bytedance/seedream-v5.5/text-to-image': { usdByResolution: { '2k': 0.035, '1.5k': 0.02, '1k': 0.02 }, per: 'image' },
-      'bytedance/seedream-v5.5/edit': { usdByResolution: { '2k': 0.035, '1.5k': 0.02, '1k': 0.02 }, per: 'image', inputImageUsd: 0.008 },
+      // 3K ($0.079, `sku_3k`) read 2026-12-09.
+      'bytedance/seedream-v5.5/text-to-image': { usdByResolution: { '3k': 0.079, '2k': 0.035, '1.5k': 0.02, '1k': 0.02 }, per: 'image' },
+      'bytedance/seedream-v5.5/edit': { usdByResolution: { '3k': 0.079, '2k': 0.035, '1.5k': 0.02, '1k': 0.02 }, per: 'image', inputImageUsd: 0.008 },
       'bytedance/seedance-2.0-mini/text-to-video': { usdByResolution: { '480p': 0.0113, '720p': 0.0242, '1080p-SR': 0.0435 }, per: 'second' },
       'bytedance/seedance-2.0-mini/image-to-video': { usdByResolution: { '480p': 0.0113, '720p': 0.0242, '1080p-SR': 0.0435 }, per: 'second' },
       'bytedance/seedance-2.0-mini/reference-to-video': { usdByResolution: { '480p': 0.0113, '720p': 0.0242, '1080p-SR': 0.0435 }, per: 'second' },
@@ -40,6 +41,11 @@ describe('provider catalog rates', () => {
       'bytedance/seedance-2.5-flash/text-to-video': { usdByResolution: { '480p': 0.113, '720p': 0.2445 }, per: 'second' },
       'bytedance/seedance-2.5-flash/image-to-video': { usdByResolution: { '480p': 0.113, '720p': 0.2445 }, per: 'second' },
       'bytedance/seedance-2.5-flash/reference-to-video': { usdByResolution: { '480p': 0.113, '720p': 0.2445 }, per: 'second' },
+      // HappyWan: LIST prices, each page's SKU table (2026-12-09). The catalog
+      // API's 10% launch discount has no end date, so it is not stored.
+      'alibaba/happywan/text-to-video': { usdByResolution: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 }, per: 'second' },
+      'alibaba/happywan/image-to-video': { usdByResolution: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 }, per: 'second' },
+      'alibaba/happywan/reference-to-video': { usdByResolution: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 }, per: 'second' },
       // Developer editions. 2.1 and full Nano Banana 2 are tiered (calculator,
       // 2026-11-03). Lite stays $0.014 and publishes 1K only.
       'google/nano-banana-2.1-developer/text-to-image': { usdByResolution: { '1k': 0.0175, '2k': 0.02625, '4k': 0.049 }, per: 'image' },
