@@ -7,7 +7,6 @@ import CloudJobPanel from '@/components/account/CloudJobPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Video } from 'lucide-react';
 
-import AutoExpandingPrompt from '@/components/AutoExpandingPrompt';
 import PromptPanel from '@/components/PromptPanel';
 import SavedPromptsButton from '@/components/SavedPromptsButton';
 import AspectMismatchNote from '@/components/AspectMismatchNote';
@@ -61,6 +60,16 @@ import { ModelNote, ModelPickerCard } from '@/components/ModelPickerCard';
 import { useClaimSeedFrame, useReferenceIntake } from '@/hooks/useReferenceIntake';
 import { ReferencePicker, SwapFramesButton } from '@/components/ReferencePicker';
 import { browserJobTarget } from '@/lib/results/rating';
+import CastStrip from '@/components/characters/CastStrip';
+import MentionPrompt from '@/components/characters/MentionPrompt';
+import { useCastableCharacters } from '@/components/characters/useCharacters';
+import { editDraftFileCount } from '@/components/EditReferenceTray';
+import { castImageFiles } from '@/lib/characters/cast';
+import { castEditMedia, castTrayShare } from '@/lib/characters/cast-edit';
+import { castDisabledReason, compileScene, elementSupport, resolveCast } from '@/lib/characters/compile';
+import { removeMention } from '@/lib/characters/handle';
+import type { CastMember } from '@/lib/characters/types';
+import { useCastStore } from '@/store/useCastStore';
 
 interface FalGenerationWorkspaceProps {
   inputMode: FalInputMode;
@@ -271,10 +280,36 @@ function FalGenerationWorkspaceSession({
   const needsKey = cloudWorkspace.cloud ? !cloudWorkspace.connected : !apiKey.trim();
   const upsertJob = useFalJobsStore((state) => state.upsertJob);
   const models = useMemo(() => modelsForFalMode('video', inputMode), [inputMode]);
-  const selectedModel = models.find((model) => model.id === falVideoModel) ?? models[0];
-  const variant = resolveFalVariant(selectedModel.id, 'video', inputMode);
   const prompt = useDraftStore((state) => state.prompt);
   const setPrompt = useDraftStore((state) => state.setPrompt);
+
+  // Characters (spec, "Multi-character"). Only an edit on a Model whose
+  // elements are characters takes a cast here: each character becomes one
+  // element (lib/characters/compile.ts), so several people stay apart.
+  const { characters: castCharacters } = useCastableCharacters();
+  const castPicks = useCastStore((state) => state.picks);
+  const castEnabled = inputMode === 'edit' && castCharacters.length > 0;
+  // Picks of characters since deleted, or of looks since removed, fall away.
+  const livePicks = useMemo<CastMember[]>(() => castPicks.flatMap((pick) => {
+    const character = castCharacters.find((entry) => entry.id === pick.characterId);
+    if (!character) return [];
+    return [pick.lookId && character.looks.some((look) => look.id === pick.lookId) ? pick : { characterId: pick.characterId }];
+  }), [castPicks, castCharacters]);
+  const castMembers = useMemo(() => {
+    if (!castEnabled) return [];
+    const resolved = resolveCast(prompt, livePicks, castCharacters);
+    return resolved.ok ? resolved.members : [];
+  }, [castEnabled, prompt, livePicks, castCharacters]);
+  const hasCast = castMembers.length > 0;
+  const castNames = useMemo(() => castMembers.map((member) => member.character.name), [castMembers]);
+  // A saved Model that cannot take the cast is passed over, not overwritten:
+  // remove the cast and it is selected again.
+  const castUsable = (modelId: string) => !hasCast || elementSupport('fal', modelId) !== null;
+  const selectedModel = models.find((model) => model.id === falVideoModel && castUsable(model.id))
+    ?? models.find((model) => castUsable(model.id))
+    ?? models.find((model) => model.id === falVideoModel)
+    ?? models[0];
+  const variant = resolveFalVariant(selectedModel.id, 'video', inputMode);
   usePromptScope('video');
   const references = useDraftStore((state) => state.references);
   const { values, update, controlValues } = useModelControlValues(variant.id, variant.fields, defaultFalValues(variant));
@@ -284,7 +319,8 @@ function FalGenerationWorkspaceSession({
     modelId: selectedModel.id,
     endpointId: variant.endpointId,
     prompt,
-    hasReferences: references.length > 0,
+    // A cast is face references: a scene with characters stays on Standard.
+    hasReferences: references.length > 0 || hasCast,
   });
   const [modelSearch, setModelSearch] = useState('');
 
@@ -323,6 +359,22 @@ function FalGenerationWorkspaceSession({
   );
   const videoJobs = jobs.filter((job) => job.mediaType === 'video');
   const isSubmitting = submittingVariantId === variant.id;
+
+  // The scene compiled for this Model, for the strip's counts and the tray's
+  // labels. Submit compiles again from what is on screen then.
+  const compileCast = () => hasCast
+    ? compileScene({
+      provider: 'fal',
+      modelId: selectedModel.id,
+      prompt,
+      cast: livePicks,
+      characters: castCharacters,
+      looseReferences: editDraft.images.length + editDraft.elements.length,
+      looseFiles: editDraftFileCount(editDraft),
+    })
+    : null;
+  const compiled = compileCast();
+  const castShare = castTrayShare(compiled?.ok ? compiled : null);
 
   useEffect(() => {
     return () => {
@@ -441,21 +493,42 @@ function FalGenerationWorkspaceSession({
       cloudCap: cloudWorkspace.cloud ? (editSpec?.keyframes?.max ?? CLOUD_EDIT_REFERENCE_CAP) : undefined,
     });
     if (!media.ok) { setError(media.error); return; }
-    const { files: packedFiles, plan: packedPlan } = media;
+    let { files: packedFiles, plan: packedPlan, uploadUrls: checkUrls, references: checkReferences } = media;
+    // A cast goes in front of the person's own elements and images, and the
+    // provider gets the compiled prompt; the library keeps what was typed.
+    const scene = compileCast();
+    if (scene && !scene.ok) { setError(scene.block.message); return; }
+    const castScene = scene?.ok && scene.members.length > 0 ? scene : null;
+    const requestPrompt = castScene ? castScene.prompt : prompt;
+    if (castScene && editSpec) {
+      let castFiles: File[];
+      try {
+        castFiles = await castImageFiles(castScene.images, castCharacters);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not read the characters\' images.');
+        return;
+      }
+      if (!mountedRef.current) return;
+      const merged = castEditMedia(castScene, castFiles, { files: packedFiles, plan: packedPlan }, editSpec);
+      packedFiles = merged.files;
+      packedPlan = merged.plan;
+      checkUrls = merged.uploadUrls;
+      checkReferences = merged.references;
+    }
     const libraryPrompt = prompt.trim() || (promptAbsent ? selectedModel.label : '');
     const submittedValues = {
       ...values,
       ...relaxed.attach(),
       ...(isEdit && source ? { sourceDurationSeconds: source.durationSeconds } : {}),
     };
-    const validationError = validateFalInput(variant, { prompt, uploadUrls: media.uploadUrls, references: media.references });
+    const validationError = validateFalInput(variant, { prompt: requestPrompt, uploadUrls: checkUrls, references: checkReferences });
     if (validationError) {
       setError(validationError);
       return;
     }
 
     try {
-      buildFalInput(variant, { prompt, uploadUrls: media.uploadUrls, values: submittedValues, references: media.references });
+      buildFalInput(variant, { prompt: requestPrompt, uploadUrls: checkUrls, values: submittedValues, references: checkReferences });
     } catch {
       setError('Review the selected fal model controls and try again.');
       return;
@@ -463,7 +536,7 @@ function FalGenerationWorkspaceSession({
 
     if(cloudWorkspace.cloud){
       setError(null);setSubmittingVariantId(variant.id);
-      try{await cloudWorkspace.submit({modelId:selectedModel.id,mediaType:'video',inputMode,prompt:libraryPrompt,values:submittedValues,...(packedPlan?{editReferencePlan:packedPlan}:{})},packedFiles,libraryPrompt,isEdit?source?.file:undefined);autoRetry.reset();}
+      try{await cloudWorkspace.submit({modelId:selectedModel.id,mediaType:'video',inputMode,prompt:castScene?castScene.prompt:libraryPrompt,values:submittedValues,...(castScene?.cast?{cast:castScene.cast}:{}),...(packedPlan?{editReferencePlan:packedPlan}:{})},packedFiles,libraryPrompt,isEdit?source?.file:undefined);autoRetry.reset();}
       catch(error){if(mountedRef.current)setError(error instanceof Error?error.message:'Could not confirm this background job.');}
       finally{if(mountedRef.current)setSubmittingVariantId(null);}
       return;
@@ -495,7 +568,7 @@ function FalGenerationWorkspaceSession({
         modelId: selectedModel.id,
         mediaType: 'video',
         inputMode,
-        prompt: libraryPrompt,
+        prompt: castScene ? castScene.prompt : libraryPrompt,
         uploadUrls,
         values: submittedValues,
         ...(packedPlan ? { editReferencePlan: packedPlan } : {}),
@@ -518,8 +591,11 @@ function FalGenerationWorkspaceSession({
         return;
       }
       const now = Date.now();
-      const submittedPrompt = prompt.trim();
-      usePromptLibraryStore.getState().remember(submittedPrompt);
+      const typedPrompt = prompt.trim();
+      usePromptLibraryStore.getState().remember(typedPrompt);
+      // With a cast the job keeps the compiled prompt it ran with, and the cast
+      // keeps what was typed, so the result can be scored (as aggregator jobs do).
+      const submittedPrompt = castScene ? castScene.prompt : typedPrompt;
       upsertJob({
         id: requestId,
         requestId,
@@ -530,12 +606,13 @@ function FalGenerationWorkspaceSession({
         inputMode,
         prompt: submittedPrompt,
         controlValues: submittedValues,
+        ...(castScene?.cast ? { cast: castScene.cast } : {}),
         createdAt: now,
         updatedAt: now,
         pollAttempt: 0,
       });
       // Runs alongside the generation so the name is ready before the video is.
-      void attachSlug(requestId, submittedPrompt);
+      void attachSlug(requestId, typedPrompt);
       autoRetry.reset();
       trackGenerationSubmitted({ engine: 'fal', route: selectedModel.id, model: selectedModel.label, level: relaxed.levelRef.current, media: 'video' });
     } catch (submitFailure) {
@@ -629,6 +706,9 @@ function FalGenerationWorkspaceSession({
                 label: model.label,
                 deprecated: model.deprecated,
                 cells: falVideoSpecs(model, inputMode, controlValues),
+                // The tag says which Models take characters, once there are characters to take.
+                characters: castEnabled && elementSupport('fal', model.id) !== null,
+                disabledReason: castEnabled ? castDisabledReason('fal', model.id, castNames) : null,
               }))}
               value={matchingModels.some((model) => model.id === selectedModel.id) ? selectedModel.id : undefined}
               onChange={setModel}
@@ -655,6 +735,7 @@ function FalGenerationWorkspaceSession({
               disabled={isSubmitting}
               fileCap={editSpec.keyframes?.max ?? (cloudWorkspace.cloud ? CLOUD_EDIT_REFERENCE_CAP : 64)}
               promptSyntax={variant.edit?.promptSyntax}
+              cast={castShare}
             />
           )}
           {inputMode !== 'text' && !editSpec && (!isEdit || maxInputImages > 0) && (
@@ -720,11 +801,29 @@ function FalGenerationWorkspaceSession({
                   <SavedPromptsButton />
                   <GenExampleButton busy={example.generating} onClick={() => void example.generate()} />
                 </PromptHeader>
-                <AutoExpandingPrompt
+                {castEnabled && (
+                  <CastStrip
+                    characters={castCharacters}
+                    members={castMembers}
+                    compiled={compiled}
+                    disabled={isSubmitting}
+                    onAdd={(id) => useCastStore.getState().add(id)}
+                    onRemove={(id) => {
+                      const member = castMembers.find((entry) => entry.character.id === id);
+                      useCastStore.getState().remove(id);
+                      // A typed handle would bring the character straight back, so it goes too.
+                      if (member) setPrompt(removeMention(prompt, member.character.handle, member.character.name));
+                    }}
+                    onLook={(id, lookId) => useCastStore.getState().setLook(id, lookId)}
+                  />
+                )}
+                <MentionPrompt
                   id="fal-video-prompt"
                   aria-required="true"
                   required
+                  characters={castEnabled ? castCharacters : []}
                   value={prompt}
+                  onValue={setPrompt}
                   onChange={(event) => setPrompt(event.target.value)}
                   placeholder={isEdit ? (variant.edit?.namesSource ? 'Describe what to change in @Video1 and what to keep…' : 'Describe what to change, and address reference images as @Image1…') : 'Describe the motion, camera, mood, and scene…'}
                 />
@@ -743,7 +842,7 @@ function FalGenerationWorkspaceSession({
             busyLabel="Uploading & starting…"
             onSubmit={() => void submit()}
             error={error}
-            refusal={{ providerLabel: 'fal', modelLabel: selectedModel.label, route: { provider: 'fal', modelId: selectedModel.id, endpointId: variant.endpointId }, hasReferences: references.length > 0 }}
+            refusal={{ providerLabel: 'fal', modelLabel: selectedModel.label, route: { provider: 'fal', modelId: selectedModel.id, endpointId: variant.endpointId }, hasReferences: references.length > 0 || hasCast }}
             relaxed={relaxed}
             autoRetry={autoRetry}
           />

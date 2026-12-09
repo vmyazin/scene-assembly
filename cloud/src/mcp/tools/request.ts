@@ -1,7 +1,7 @@
 // cloud/src/mcp/tools/request.ts
 import * as z from 'zod';
 import type { CloudCharacter, CloudJobRequest } from '../../../../lib/account/contracts';
-import { compileScene, referenceModels, type CompileCharacter, type CompiledScene } from '../../../../lib/characters/compile';
+import { castEditPlan, castModels, castSupport, compileScene, type CompileCharacter, type CompiledScene } from '../../../../lib/characters/compile';
 import { handleKey, promptMentions } from '../../../../lib/characters/handle';
 import type { CastMember } from '../../../../lib/characters/types';
 import { checkReferences, checkValues, findModelDescriptor, providerLabel, type AgentProvider, type ModeDescriptor, type ModelDescriptor } from '../../../../lib/account/model-schema';
@@ -42,7 +42,7 @@ export const requestShape = {
   referenceVideos: z.array(referenceSchema).max(10).optional().describe('Reference videos, in order, for a model whose mode lists them. Address them in the prompt the way list_models describes.'),
   referenceAudios: z.array(referenceSchema).max(10).optional().describe('Reference audio clips, in order, for a model whose mode lists them.'),
   sourceVideo: referenceSchema.optional().describe('The clip to edit, in edit mode only.'),
-  characters: z.array(castEntrySchema).max(MAX_CAST).optional().describe('The person\'s characters to put in the scene, in order, from list_characters. Writing @handle in the prompt does the same. Needs inputMode "reference" on a model that get_character lists. Their images take the first reference slots, ahead of references.'),
+  characters: z.array(castEntrySchema).max(MAX_CAST).optional().describe('The person\'s characters to put in the scene, in order, from list_characters. Writing @handle in the prompt does the same. Needs a model that get_character lists, in the inputMode it lists: "reference" for reference-image models, "edit" for edit models that take each character as an element (@Element1). Their images take the first reference slots, ahead of references.'),
 };
 export type RequestInput = z.infer<z.ZodObject<typeof requestShape>>;
 
@@ -103,8 +103,10 @@ async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDe
   const characters = await castableAccountCharacters(ctx, 'reference');
   if (!entries.length && !characters.length) return null;
   const cast = castPicks(entries, characters);
+  // An agent's own references are plain images, one slot and one file each.
+  const loose = input.references?.length ?? 0;
   const compiled = compileScene({
-    provider: model.provider, modelId: model.modelId, prompt, cast, characters, looseReferences: input.references?.length ?? 0,
+    provider: model.provider, modelId: model.modelId, prompt, cast, characters, looseReferences: loose, looseFiles: loose,
   });
   if (!compiled.ok) {
     const { block } = compiled;
@@ -126,8 +128,10 @@ async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDe
     }
   }
   if (!compiled.members.length) return null;
-  if (mode.mode !== 'reference') {
-    throw new ToolError('invalid_field', `A scene with characters runs in reference mode. Pass inputMode "reference" for ${model.label}.`, { field: 'inputMode', allowed: ['reference'] });
+  // Reference-image models take a cast in reference mode; element models only on an edit.
+  const castMode = castSupport(model.provider, model.modelId)?.mode ?? 'reference';
+  if (mode.mode !== castMode) {
+    throw new ToolError('invalid_field', `A scene with characters runs in ${castMode} mode on ${model.label}. Pass inputMode "${castMode}".`, { field: 'inputMode', allowed: [castMode] });
   }
   return compiled;
 }
@@ -150,6 +154,14 @@ export function compiledView(scene: CompiledScene) {
       characterId: member.characterId, name: member.name, handle: member.handle, ...(member.lookId !== undefined ? { lookId: member.lookId } : {}),
       viewsSent: member.viewsSent, viewsAvailable: member.viewsAvailable,
     })),
+    // On an element model each character is one element; the slots above say which image is its frontal still.
+    ...(scene.grouping ? {
+      elements: scene.grouping.elements.map(element => ({
+        token: element.token, characterId: element.characterId, name: names.get(element.characterId) ?? '', frontal: element.frontal, angles: element.angles,
+      })),
+      // The agent's own references are plain images named after the cast's.
+      referencesFirstToken: scene.grouping.firstLooseImage,
+    } : {}),
     dropped: scene.dropped,
     warnings: scene.warnings.map(warning => warning.message),
     referencesStartAt: scene.looseReferenceOffset,
@@ -161,14 +173,18 @@ export function compiledSummary(scene: CompiledScene): string {
   return `Characters: ${cast}.${scene.warnings.some(warning => warning.code === 'no-token-syntax') ? ' This model cannot be told which image is which person.' : ''} See compiled for the prompt that will be sent.`;
 }
 
-/** Reference-capable Models on this account's connected, enabled providers, as `list_models` names them. */
+/**
+ * Models that take characters on this account's connected, enabled providers,
+ * as `list_models` names them: reference-image models (reference mode) and
+ * edit models that take each character as an element (edit mode).
+ */
 export async function characterModels(ctx: ToolContext) {
   const connected = await connectedProviders(ctx.env, ctx.agent.user_id);
   const usable = enabledProviders(ctx.env).filter(provider => connected.includes(provider)) as AgentProvider[];
-  return referenceModels().flatMap(support => {
+  return castModels().flatMap(support => {
     if (!usable.includes(support.provider as AgentProvider)) return [];
     const descriptor = findModelDescriptor(support.provider as AgentProvider, support.modelId, 'video');
-    if (!descriptor?.modes.some(item => item.mode === 'reference')) return [];
+    if (!descriptor?.modes.some(item => item.mode === support.mode)) return [];
     return [{ support, descriptor }];
   });
 }
@@ -203,7 +219,9 @@ export async function prepareRequest(ctx: ToolContext, input: RequestInput): Pro
   const count = castCount + looseCount;
   const videoCount = input.referenceVideos?.length ?? 0;
   const audioCount = input.referenceAudios?.length ?? 0;
-  const referenceProblem = checkReferences(mode, count, Boolean(input.sourceVideo), { videos: videoCount, audios: audioCount });
+  // On an element model the compiler has already fitted the cast and the agent's
+  // own images into the combined maximum; the mode's bounds are for plain images.
+  const referenceProblem = checkReferences(mode, scene?.grouping ? looseCount : count, Boolean(input.sourceVideo), { videos: videoCount, audios: audioCount });
   if (referenceProblem) throw new ToolError('invalid_field', referenceProblem, { field: mode.sourceVideo && !input.sourceVideo ? 'sourceVideo' : videoCount > 0 && !mode.clips?.video ? 'referenceVideos' : audioCount > 0 && !mode.clips?.audio ? 'referenceAudios' : 'references', min: mode.references.min, max: mode.references.max });
   const request: CloudJobRequest = {
     provider, modelId: model.modelId, mediaType: model.mediaType, inputMode: mode.mode, prompt: scene?.prompt ?? input.prompt.trim(), values: values.values,
@@ -217,6 +235,8 @@ export async function prepareRequest(ctx: ToolContext, input: RequestInput): Pro
     ...(input.sourceVideo ? { sourceVideoId: 'pending-source-video' } : {}),
     // The prompt as written and each character's exact views, so the result can be scored and rerolled.
     ...(scene?.cast ? { cast: scene.cast } : {}),
+    // Elements: each character's views grouped, then the agent's references as plain images.
+    ...(scene?.grouping ? { editReferencePlan: castEditPlan(scene, undefined, looseCount) } : {}),
   };
   // The Worker's authority, unchanged; throws AccountError. It returns the request with a bounded cast.
   const validated = validateRequest(env, request);

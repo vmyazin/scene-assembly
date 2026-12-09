@@ -33,7 +33,20 @@ export interface EditReferenceSpec {
   prompt?: 'required' | 'optional' | 'absent';
   images?: { max: number; wire: 'image_urls' | 'reference_image_url' | 'images' | 'reference_image' };
   /** Kling elements: one frontal still plus 1–3 angle stills. Combined with images. */
-  elements?: { minAngles: number; maxAngles: number; combinedMax: number };
+  elements?: {
+    minAngles: number;
+    maxAngles: number;
+    combinedMax: number;
+    /**
+     * The vendor documents an element as a character (a subject's identity)
+     * and names how the prompt addresses it: `at-element-index` is `@Element1`,
+     * `@Element2`, in the order of the `elements` array. Where set, a cast
+     * compiles to one element per character: the master as the frontal still
+     * and up to `maxAngles` angle views (lib/characters/compile.ts). Set only
+     * where the Model's own page says so, with the URL and the date it was read.
+     */
+    characters?: 'at-element-index';
+  };
   /** Luma: keyframes and a start frame are mutually exclusive. */
   keyframes?: { max: number; startImage: boolean };
   persons?: { min: number; max: number };

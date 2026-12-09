@@ -741,6 +741,10 @@ const RUNWARE_MODELS: ProviderModel[] = [
     // The video-edit example sends resolution "4k" and no duration.
     // referenceImages is at most 4 with a video. Element bundles are a separate
     // input and are not offered here.
+    // Elements for characters, re-read 2026-12-08 (.md of the page above):
+    // `inputs.elements` exists (id, description, frontalImage, images 1–3,
+    // `<<<element_1>>>`), but the page sets no rule and shows no example for
+    // elements on a `video` edit, the only Mode this entry offers. Left off.
     id: 'klingai:kling-video@o3-4k',
     label: 'Kling VIDEO 3.0 Omni 4K',
     fileCode: 'kling-o3-4k',
@@ -782,6 +786,15 @@ const RUNWARE_MODELS: ProviderModel[] = [
     // video-input rate, and this entry prices that mode from images alone.
     // The vendor allows 10 referenceImages; edit stays at the 4 every other
     // Kling edit here sends. Elements and voices are not offered.
+    // Elements for characters, re-read 2026-12-08 from
+    // https://runware.ai/docs/models/klingai-video-4-0-flash.md: `inputs.elements`
+    // (1–7; `id` 1–20 chars required, `description` 1–100, `frontalImage` plus
+    // `images` 1–3; prompt `<<<element_1>>>` "in order of appearance") is
+    // documented, but left off: `id` "create[s] a new element or reference[s]
+    // a previously created one" with no stated scope or lifetime, so a reused
+    // id could bring back another face; "order of appearance" does not say
+    // array or prompt order; and element images list no accepted formats
+    // (referenceImages say UUID, URL, Data URI or Base64). See NOTES (Phase 2).
     // Prompt limit is E/26000 + N/11000 <= 1, so 11,000 fits every language.
     id: 'klingai:kling-video@4.0-flash',
     label: 'Kling VIDEO 4.0 Flash',
@@ -1456,6 +1469,15 @@ function lumaUni1(variant: 'standard' | 'max'): ProviderModel[] {
 
 /**
  * Verified 2026-10-26 against /models/kwaivgi/kling-v4.0/{mode}/llms.txt.
+ *
+ * Subjects (Kling elements) on reference-to-video, read 2026-12-08 from
+ * https://www.atlascloud.ai/models/kwaivgi/kling-v4.0/reference-to-video/llms.txt:
+ * `elements` (max 7; `element_name`, `element_description`, `frontal_image`,
+ * `refer_images` 1–3, prompt `@element_N` in array order). Left off for
+ * characters: a subject created inline is stored in the person's Atlas account
+ * ("returned in data.element_results", listed as `type=mine`) and the page
+ * documents no way to delete it, so a face would stay at Atlas after the
+ * character is deleted here, against the spec's deletion rule.
  * The public catalog advertises $0.11/s, but Atlas's own /model/calculate
  * quotes $0.71435 / $1.06925 for 5s at 720p / 1080p (10s doubles both).
  * Use those resolution-specific quotes so the estimate does not understate
@@ -1907,7 +1929,10 @@ function seedance25Flash(): ProviderModel[] {
  *
  * Not offered: `video-edit` (input seconds are billed and the formula is
  * unpublished, as on Kling 4.0 Edit), reference videos (billed as input),
- * subjects and voices.
+ * subjects and voices. Subjects re-read 2026-12-08 from the reference llms.txt:
+ * documented as on Kling 4.0 (`@element_N`, array order), left off for the same
+ * reason: inline subjects are stored in the Atlas account with no documented
+ * delete.
  */
 function kling40Flash(): ProviderModel[] {
   const shared = {
@@ -2545,6 +2570,8 @@ export const PIAPI_MODELS: ProviderModel[] = [
     supportsAudio: true, aspectRatios: ['16:9', '9:16', '1:1'],
     price: '$0.10/sec silent / $0.15/sec audio at 720p · $0.15/sec silent / $0.20/sec audio at 1080p',
     rate: { per: 'second', usdByResolution: { '720p': 0.10, '1080p': 0.15 }, audioUsdByResolution: { '720p': 0.15, '1080p': 0.20 } },
+    // Elements, read 2026-12-08 from https://piapi.ai/docs/kling-api/kling-3-omni-api.md:
+    // the Omni task takes `images` (`@image_1`) only; no elements field.
     note: 'Address subjects as @image_1, @image_2, etc. Browser uploads require PiAPI Creator or higher.',
   },
 ];

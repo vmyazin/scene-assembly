@@ -19,7 +19,7 @@ import { consistencyStrength, identityViews } from '../../../../lib/characters/t
 import type { CloudCharacter } from '../../../../lib/account/contracts';
 import { CHARACTER_THUMBNAIL_EDGE, characterThumbnailAccess, characterViewObject } from '../../characters';
 import { providerLabel, type AgentProvider } from '../../../../lib/account/model-schema';
-import { referenceModels, viewsSentAlone } from '../../../../lib/characters/compile';
+import { castModels, viewsSentAlone } from '../../../../lib/characters/compile';
 import { ToolError } from '../errors';
 import { defineTool, type ToolContext } from '../tool';
 import { imagePreview } from './library';
@@ -29,7 +29,7 @@ const LINK_NOTE = 'Thumbnail links show a real person\'s face, expire after ten 
 
 /** The providers whose catalog has a model that takes characters, by their display names. */
 function castProviders(): string {
-  return [...new Set(referenceModels().map(support => support.provider))].map(provider => providerLabel(provider as AgentProvider)).join(', ');
+  return [...new Set(castModels().map(support => support.provider))].map(provider => providerLabel(provider as AgentProvider)).join(', ');
 }
 
 async function thumbnail(ctx: ToolContext, character: CloudCharacter) {
@@ -73,7 +73,7 @@ export const listCharactersTool = defineTool({
 export const getCharacterTool = defineTool({
   name: 'get_character',
   title: 'Get a character',
-  description: `One character in full: the list_characters fields, each look's outfit description, its views by slot, the master image inline as a small WebP, and models: every model on a connected provider that can take this character (provider, modelId, label, referenceCapacity, and viewsSent when it is the only character in the scene). Run those models with inputMode "reference". Pass characterId, or handle instead. ${LINK_NOTE}`,
+  description: `One character in full: the list_characters fields, each look's outfit description, its views by slot, the master image inline as a small WebP, and models: every model on a connected provider that can take this character (provider, modelId, label, inputMode, referenceCapacity, and viewsSent when it is the only character in the scene). Run each with the inputMode it lists: "reference" for models that take reference images, "edit" for edit models that take each character as its own element (characterGroups "elements", named @Element1, @Element2 in the prompt; these need a sourceVideo). referenceCapacity is how many characters and reference images fit together. Pass characterId, or handle instead. ${LINK_NOTE}`,
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({
@@ -90,6 +90,7 @@ export const getCharacterTool = defineTool({
     if (!character) throw characterNotFound();
     const models = (await characterModels(ctx)).map(({ support, descriptor }) => ({
       provider: support.provider, modelId: support.modelId, label: descriptor.label, mediaType: descriptor.mediaType,
+      inputMode: support.mode, ...(support.kind === 'elements' ? { characterGroups: 'elements' as const } : {}),
       referenceCapacity: support.capacity, viewsSent: viewsSentAlone(character, support),
     }));
     const master = await characterViewObject(ctx.env, agentActor(ctx), character.id, character.masterViewId, 'read');
@@ -103,7 +104,7 @@ export const getCharacterTool = defineTool({
       models,
     };
     const text = `${character.name} (@${character.handle}), ${structured.views} view${structured.views === 1 ? '' : 's'}. ${models.length
-      ? `${models.length} connected model${models.length === 1 ? '' : 's'} can take this character in reference mode.`
+      ? `${models.length} connected model${models.length === 1 ? '' : 's'} can take this character${models.some(model => model.inputMode === 'edit') ? ' (reference-image models in reference mode, element models in edit mode)' : ' in reference mode'}.`
       : `No connected provider has a model that takes characters. Ask the person to connect one of: ${castProviders()}.`}`;
     return {
       structured,

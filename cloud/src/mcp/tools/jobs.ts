@@ -138,7 +138,7 @@ async function submitPrepared(
 export const generate = defineTool({
   name: 'generate',
   title: 'Generate an image or video',
-  description: 'Start a background image or video job with this account\'s connected provider key. It returns at once with a job; call get_job with waitSeconds to follow it. Settings left out take the model\'s defaults, written into the request so the price and the run match. The estimate is charged against this agent\'s 24-hour spend limit before the job starts. Pass an idempotencyKey (any string you choose, reused on retry) so a retried call cannot start and pay for a second job. To put the person\'s characters in the scene, pass characters or write @handle in the prompt, in reference mode; call estimate_cost first to see the compiled prompt.',
+  description: 'Start a background image or video job with this account\'s connected provider key. It returns at once with a job; call get_job with waitSeconds to follow it. Settings left out take the model\'s defaults, written into the request so the price and the run match. The estimate is charged against this agent\'s 24-hour spend limit before the job starts. Pass an idempotencyKey (any string you choose, reused on retry) so a retried call cannot start and pay for a second job. To put the person\'s characters in the scene, pass characters or write @handle in the prompt, in the inputMode get_character lists for the model (reference, or edit for a model that takes characters as elements); call estimate_cost first to see the compiled prompt.',
   kind: 'submit',
   // Not idempotent as such: only a call that passes an idempotencyKey is, and a
   // client trusting the hint could retry a keyless call into a second paid job.

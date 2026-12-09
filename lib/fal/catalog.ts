@@ -776,7 +776,14 @@ export const FAL_VIDEO_MODELS: FalModelDefinition[] = withFileCodes([
       maxPromptLength: 2500,
       references: {
         images: { max: 4, wire: 'image_urls' },
-        elements: { minAngles: 1, maxAngles: 3, combinedMax: 4 },
+        // Characters: re-read 2026-12-08 from the llms.txt above and the queue
+        // OpenAPI (https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=fal-ai/kling-video/o3/pro/video-to-video/edit).
+        // `elements` is "Elements (characters/objects) to include. Reference in
+        // prompt as @Element1, @Element2." Each is `frontal_image_url` plus
+        // `reference_image_urls` ("1-3 images supported. At least one image is
+        // required."); "Maximum 4 total (elements + reference images) when using
+        // video." Images: min 300px a side, aspect 0.4–2.5, 50MB.
+        elements: { minAngles: 1, maxAngles: 3, combinedMax: 4, characters: 'at-element-index' },
         shotTypeCustomize: true,
       },
     },
@@ -796,7 +803,14 @@ export const FAL_VIDEO_MODELS: FalModelDefinition[] = withFileCodes([
       maxPromptLength: 2500,
       references: {
         images: { max: 4, wire: 'image_urls' },
-        elements: { minAngles: 1, maxAngles: 3, combinedMax: 4 },
+        // Characters: re-read 2026-12-08 from the llms.txt above and the queue
+        // OpenAPI (https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=fal-ai/kling-video/o3/4k/video-to-video/edit).
+        // `elements` is "Elements (characters/objects) to include. Reference in
+        // prompt as @Element1, @Element2." Each is `frontal_image_url` plus
+        // `reference_image_urls` ("1-3 images supported. At least one image is
+        // required."); "Maximum 4 total (elements + reference images) when using
+        // video." Images: min 300px a side, aspect 0.4–2.5, 50MB.
+        elements: { minAngles: 1, maxAngles: 3, combinedMax: 4, characters: 'at-element-index' },
         shotTypeCustomize: true,
       },
     },

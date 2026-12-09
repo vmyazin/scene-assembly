@@ -1,4 +1,5 @@
 // lib/fal/types.ts
+import type { ResultCast } from '../characters/types';
 import type { VideoEditCapability } from '../providers/video-edit';
 
 export type FalMediaType = 'image' | 'video';
@@ -87,6 +88,12 @@ export interface FalJob extends FalTask {
   slug?: string;
   /** Controls this ran with, snapshotted so a past run can be restored. */
   controlValues?: Record<string, string | number | boolean>;
+  /**
+   * The scene's characters, when it had any (an edit with elements). `prompt`
+   * is then the compiled prompt, and the finished result files this with it so
+   * it can be scored.
+   */
+  cast?: ResultCast;
   createdAt: number;
   updatedAt: number;
   pollAttempt: number;

@@ -34,7 +34,11 @@ async function seed(character: Character = MARA) {
   useCharacterStore.setState({ browser: [character], hydrated: true, storageError: null, persisted: null, accountScope: null, account: undefined, accountError: null });
 }
 
-/** Release runs after the write, without being awaited. */
+/**
+ * Release runs after the write, without being awaited. It hashes the key with
+ * `crypto.subtle` first, which can take longer than one macrotask under a full
+ * parallel run, so a call that must happen is waited for with `vi.waitFor`.
+ */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(async () => {
@@ -79,7 +83,7 @@ describe('invalidation', () => {
     await settle();
 
     expect(mara().providerMedia.map((entry) => entry.viewId)).toEqual(['mara-master']);
-    expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(2)] });
+    await vi.waitFor(() => expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(2)] }));
   });
 
   it('deleting a character deletes every copy made under this key, and only forgets the others', async () => {
@@ -89,7 +93,7 @@ describe('invalidation', () => {
     await settle();
 
     expect(store().browser).toEqual([]);
-    expect(route.releaseRunwareMedia).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(route.releaseRunwareMedia).toHaveBeenCalledTimes(1));
     expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(1)] });
   });
 
@@ -98,7 +102,7 @@ describe('invalidation', () => {
     await store().updateBrowser('mara', { looks: [] });
     await settle();
     expect(mara().providerMedia).toEqual([]);
-    expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(3)] });
+    await vi.waitFor(() => expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(3)] }));
   });
 
   it('makes no provider call without a key in this browser', async () => {
@@ -112,12 +116,10 @@ describe('invalidation', () => {
   it('releases an account character\'s copies this tab made with a browser key', async () => {
     rememberSessionMedia('acct', [await ref('v1', 4), await ref('v2', 5)]);
     releaseSessionMedia('acct', 'v1');
-    await settle();
-    expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(4)] });
+    await vi.waitFor(() => expect(route.releaseRunwareMedia).toHaveBeenCalledWith({ apiKey: KEY, media: [id(4)] }));
     expect(sessionMediaRefs('acct').map((entry) => entry.viewId)).toEqual(['v2']);
     releaseSessionMedia('acct');
-    await settle();
-    expect(route.releaseRunwareMedia).toHaveBeenLastCalledWith({ apiKey: KEY, media: [id(5)] });
+    await vi.waitFor(() => expect(route.releaseRunwareMedia).toHaveBeenLastCalledWith({ apiKey: KEY, media: [id(5)] }));
     expect(sessionMediaRefs('acct')).toEqual([]);
   });
 });
