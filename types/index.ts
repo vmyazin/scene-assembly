@@ -16,10 +16,10 @@ export interface GenerationConfig {
   // Only ratios the Gemini image model supports (per @google/genai ImageConfig).
   aspectRatio?: '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9' | '21:9';
   /**
-   * `1.5K` is Atlas Seedream 5.5's middle tier; no other engine publishes it.
+   * `1.5K` and `3K` are Atlas Seedream 5.5 tiers; no other engine publishes them.
    * `8K` is Nano Banana 3's top tier (Gemini, fal, Kie, Runware, Comet).
    */
-  imageSize?: '1K' | '1.5K' | '2K' | '4K' | '8K';
+  imageSize?: '1K' | '1.5K' | '2K' | '3K' | '4K' | '8K';
   useGoogleSearch?: boolean;
   /** fal Nano Banana 2.1 and 3 `thinking_level`. Medium is the vendor default. */
   thinkingLevel?: 'minimal' | 'medium' | 'high';

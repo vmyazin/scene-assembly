@@ -1,6 +1,7 @@
 // lib/providers/catalog.ts
 import { P_VIDEO_EDIT_MODEL } from './p-video-edit-promo';
 import {
+  ATLAS_HAPPYWAN_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_FLASH_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_REFERENCE_CLIPS,
   SEEDANCE_20_REFERENCE_CLIPS,
@@ -1622,8 +1623,11 @@ function kling40(): ProviderModel[] {
  * - Rates: LIST prices, the page's SKU table, which is also the `origin_price`
  *   of Atlas's public calculator (`POST /api/v1/model/calculate`, the same
  *   source as Seedream 5.0 Pro's $0.036): $0.02 up to 2.61 MP, $0.035 above
- *   it, and $0.008 per input image. Read again 2026-12-08: an edit at 2048²
- *   with 1 reference is origin $0.043, with 3 references $0.059.
+ *   it up to 4.63 MP, $0.079 above that (3K), and $0.008 per input image.
+ *   Read again 2026-12-08: an edit at 2048² with 1 reference is origin
+ *   $0.043, with 3 references $0.059. The 3K tier (`sku_3k`, "more than 4.63
+ *   million pixels", added by Atlas 2026-12-03) was read 2026-12-09 from the
+ *   same two pages: $0.079, so 2880² with 1 reference is $0.087.
  *   From 2026-11-12 to 2026-12-08 the rates here were the calculator's
  *   undated 20%-off `price` ($0.016 / $0.028 / $0.0064). Atlas's "$1M AI
  *   Giveback" sale (30% off through Dec 31, 2026; the calculator now returns
@@ -1636,16 +1640,22 @@ function kling40(): ProviderModel[] {
  *   model page `coming-soon`, so there is no second copy of this model there.
  *
  * 2K is first because it is the vendor default (`2048*2048`): a request with
- * no size renders, and is priced at, 2K. Layer decomposition is a separate
- * endpoint and is not offered.
+ * no size renders, and is priced at, 2K, and the first size is what an absent
+ * or unknown choice resolves to. 3K follows it, then the smaller tiers.
+ * Layer decomposition is a separate endpoint and is not offered.
  */
-export const SEEDREAM_55_LIST_USD = { '2k': 0.035, '1.5k': 0.02, '1k': 0.02, inputImage: 0.008 } as const;
+export const SEEDREAM_55_LIST_USD = { '3k': 0.079, '2k': 0.035, '1.5k': 0.02, '1k': 0.02, inputImage: 0.008 } as const;
 
 function seedream55(): ProviderModel[] {
-  const tiers = { '2k': SEEDREAM_55_LIST_USD['2k'], '1.5k': SEEDREAM_55_LIST_USD['1.5k'], '1k': SEEDREAM_55_LIST_USD['1k'] };
+  const tiers = {
+    '2k': SEEDREAM_55_LIST_USD['2k'],
+    '3k': SEEDREAM_55_LIST_USD['3k'],
+    '1.5k': SEEDREAM_55_LIST_USD['1.5k'],
+    '1k': SEEDREAM_55_LIST_USD['1k'],
+  };
   const shared = {
     kind: 'image' as const,
-    sizes: ['2K', '1.5K', '1K'].map((label) => ({ label, preset: label.toLowerCase() })),
+    sizes: ['2K', '3K', '1.5K', '1K'].map((label) => ({ label, preset: label.toLowerCase() })),
     backgrounds: [
       { label: 'Auto', value: 'auto' as const },
       { label: 'Opaque', value: 'opaque' as const },
@@ -1659,9 +1669,9 @@ function seedream55(): ProviderModel[] {
       label: 'Seedream 5.5',
       fileCode: 'seedream-v5_5',
       modes: ['text'],
-      price: '$0.02 / image @ 1K–1.5K · $0.035 @ 2K',
+      price: '$0.02 / image @ 1K–1.5K · $0.035 @ 2K · $0.079 @ 3K',
       rate: { usdByResolution: tiers, per: 'image' },
-      note: 'The current Seedream. 1K and 1.5K cost $0.02, 2K costs $0.035, Atlas’s list price. Transparent backgrounds are PNG. Seedream v5.0 Pro stays below as a fallback.',
+      note: 'The current Seedream. 1K and 1.5K cost $0.02, 2K costs $0.035 and 3K $0.079, Atlas’s list price. Transparent backgrounds are PNG. Seedream v5.0 Pro stays below as a fallback.',
     },
     {
       ...shared,
@@ -1669,7 +1679,7 @@ function seedream55(): ProviderModel[] {
       label: 'Seedream 5.5 Edit',
       fileCode: 'seedream-v5_5-edit',
       modes: ['image'],
-      price: '$0.02 / image @ 1K–1.5K · $0.035 @ 2K + $0.008 / input image',
+      price: '$0.02 / image @ 1K–1.5K · $0.035 @ 2K · $0.079 @ 3K + $0.008 / input image',
       rate: { usdByResolution: tiers, per: 'image', inputImageUsd: SEEDREAM_55_LIST_USD.inputImage },
       maxInputImages: 10,
       note: 'Editing only — it needs at least one reference. Up to 10, and every one adds $0.008, the first included. The picture keeps the shape you choose, not the reference’s.',
@@ -1947,6 +1957,106 @@ function seedance25Flash(): ProviderModel[] {
 }
 
 /**
+ * HappyWan on Atlas (Alibaba, December 2026): one model behind five endpoints,
+ * three of them here. Read 2026-12-09 from
+ * `https://www.atlascloud.ai/models/alibaba/happywan/{text,image,reference}-to-video`,
+ * their schemas under static.atlascloud.ai/model/schema/, and the public
+ * catalog at `https://api.atlascloud.ai/api/v1/models`.
+ *
+ * - Fields are the ones `atlas.ts` already sends: `duration`, `resolution`,
+ *   `aspect_ratio`, `image` / `last_image`, and `reference_images`,
+ *   `reference_videos`, `reference_audios`. No wire mapping of its own, except
+ *   that image-to-video never sends a ratio (see `SHAPE_FROM_FIRST_FRAME`).
+ * - **LIST prices, per second of video, from each page's SKU table**:
+ *   `sku_480p` $0.05, `sku_720p` $0.10, `sku_1080p` $0.20. The catalog API's
+ *   "origin $0.05, actual $0.045, discount 90" is the 480p list with a 10%
+ *   launch discount that has no published end, so it is not a rate and gets
+ *   no window in `model-promotions.ts`.
+ * - Duration is any whole 2–45, or `-1` ("smart"), the vendor default, which
+ *   is billed hold-then-settle: held at 45 s, settled on the length made.
+ *   Smart is not offered. A fixed length is held and charged at exactly its
+ *   own price, so the estimate here is the charge. 5 s is the default.
+ * - `generate_audio` defaults to true at the same price either way. The Atlas
+ *   adapter does not send it, so every clip has sound. No `supportsAudio`:
+ *   that flag draws a switch and puts `audio` in the request, which no Atlas
+ *   body maps to `generate_audio`, so the switch would do nothing.
+ * - `aspect_ratio` lists `auto` first (the default). It is not offered for the
+ *   reason given on Seedance 2.5: declaring `aspectRatios` makes a ratio always
+ *   sent, and `auto` is not one the account Worker accepts.
+ * - Reference-to-video bills reference-video seconds at the output rate
+ *   (capped at 45). That input is not in the estimate here, which prices the
+ *   generated length only; images and audio are not billed.
+ * - Prompts cite inputs as "图1", "视频1", "音频1" by position in each list.
+ *   The app has no prompt syntax for that, so the note says it in words.
+ *
+ * Not offered: `video-edit` and `video-extend` (follow-up), and the separate
+ * `alibaba/happywan-prime/*` family.
+ */
+function happyWan(): ProviderModel[] {
+  const usdByResolution = { '480p': 0.05, '720p': 0.1, '1080p': 0.2 };
+  const shared = {
+    label: 'HappyWan',
+    kind: 'video' as const,
+    price: '$0.05 / s @ 480p · $0.10 @ 720p · $0.20 @ 1080p',
+    rate: { usdByResolution, per: 'second' as const },
+    duration: { type: 'range' as const, min: 2, max: 45, default: 5 },
+    sizes: [
+      { label: '480p', preset: '480p' },
+      { label: '720p', preset: '720p' },
+      { label: '1080p', preset: '1080p' },
+    ],
+    // Chinese or English, up to 20,000 characters; longer is truncated.
+    maxPromptLength: 20_000,
+  };
+  const aspectRatios = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
+  const pricing = 'List price $0.05 / s at 480p, $0.10 at 720p and $0.20 at 1080p. Every clip has a generated soundtrack.';
+
+  return [
+    {
+      ...shared,
+      id: 'alibaba/happywan/text-to-video',
+      fileCode: 'happywan-t2v',
+      modes: ['text'],
+      aspectRatios,
+      note: `Alibaba’s all-in-one video model: 2–45 seconds in one pass. ${pricing}`,
+    },
+    {
+      ...shared,
+      id: 'alibaba/happywan/image-to-video',
+      fileCode: 'happywan-i2v',
+      // `last_image` is optional, so one still opens the clip and two bookend it.
+      // A last frame alone is valid at Atlas but is not a mode here.
+      modes: ['image', 'frames'],
+      maxInputImages: 2,
+      videoInputs: {
+        image: { field: 'frameImages', maxImages: 1 },
+        frames: { field: 'frameImages', maxImages: 2 },
+      },
+      // Empty on purpose: `auto`, the vendor default, matches the frame.
+      aspectRatios: [],
+      note: `HappyWan from a first frame, or a first and last frame, 2–45 seconds. The clip keeps the image’s shape. ${pricing}`,
+    },
+    {
+      ...shared,
+      id: 'alibaba/happywan/reference-to-video',
+      fileCode: 'happywan-r2v',
+      modes: ['reference'],
+      maxInputImages: 50,
+      aspectRatios,
+      videoInputs: {
+        reference: {
+          field: 'referenceImages',
+          maxImages: 50,
+          clientMaxImages: 5,
+        },
+      },
+      referenceClips: ATLAS_HAPPYWAN_REFERENCE_CLIPS,
+      note: `Up to 50 images, 10 videos and 10 audio clips (videos and audio 45 seconds combined each). Cite them by position as 图1, 视频1 and 音频1. Audio can be used on its own. Atlas also bills each second of reference video at the output rate, which this estimate leaves out. ${pricing}`,
+    },
+  ];
+}
+
+/**
  * Kling 4.0 Flash on Atlas, read 2026-11-19 from
  * `/models/kwaivgi/kling-v4.0-flash/{text,image,reference}-to-video/llms.txt`,
  * their schemas under static.atlascloud.ai/model/schema/, and the catalog API.
@@ -2160,6 +2270,8 @@ const ATLAS_MODELS: ProviderModel[] = [
   ...seedance25(),
   // The cheaper 2.5 lane. List rates; its dated sale is applied at call time.
   ...seedance25Flash(),
+  // Alibaba's 45-second model. List rates; reference video seconds are billed on top.
+  ...happyWan(),
   // Developer editions — same weights, cheaper ids. See the block above.
   ...nanoBanana21Developer(),
   ...nanoBanana2Developer('full'),

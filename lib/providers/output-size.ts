@@ -378,13 +378,25 @@ export const ATLAS_SEEDREAM_FLASH_DIMENSIONS: Record<string, Dimensions> = {
 };
 
 /**
- * Seedream 5.5 publishes 24 sizes: eight shapes in each of three tiers. The
- * tier is a billing boundary (2K is above 2.61 MP, 1.5K and 1K are below it),
- * so the table is keyed by tier first and the catalog's size preset picks it.
- * Every pair is in the `size` enum of both the text-to-image and edit schemas,
- * read 2026-11-12.
+ * Seedream 5.5 publishes 32 sizes: eight shapes in each of four tiers. The
+ * tier is a billing boundary (3K is above 4.63 MP, 2K above 2.61 MP, 1.5K and
+ * 1K at or below it), so the table is keyed by tier first and the catalog's
+ * size preset picks it. Every pair is in the `size` enum of both the
+ * text-to-image and edit schemas, read 2026-11-12; the 3K pairs (Atlas's
+ * "max" presets, each the largest of its ratio within 8,294,400 pixels, added
+ * 2026-12-03) were read 2026-12-09.
  */
 export const ATLAS_SEEDREAM_55_DIMENSIONS: Record<string, Record<string, Dimensions>> = {
+  '3k': {
+    '1:1': [2880, 2880],
+    '16:9': [3840, 2160],
+    '9:16': [2160, 3840],
+    '4:3': [3264, 2448],
+    '3:4': [2448, 3264],
+    '3:2': [3504, 2336],
+    '2:3': [2336, 3504],
+    '21:9': [4368, 1872],
+  },
   '2k': {
     '1:1': [2048, 2048],
     '16:9': [2816, 1584],
@@ -521,7 +533,7 @@ export const ATLAS_GPT_IMAGE_26_DIMENSIONS: Record<string, Dimensions> = {
 /** Atlas picks a table per model, since not every model shares one. */
 export const isSeedream = (model: string) => model.startsWith('bytedance/seedream-');
 
-/** Seedream 5.5 has three size tiers and its own body. It must not inherit Pro's pairs either. */
+/** Seedream 5.5 has four size tiers and its own body. It must not inherit Pro's pairs either. */
 export const isSeedream55 = (model: string) => model.startsWith('bytedance/seedream-v5.5/');
 
 /** Flash has its own size enum. It must not inherit Pro's pairs. */

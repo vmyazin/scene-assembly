@@ -123,14 +123,15 @@ const ASPECT_RATIO_FIELD: CarryOverField = {
 };
 /**
  * Every tier a remembered resolution may hold, wider than the fallback control
- * above: Nano Banana 3 offers 8K, and checking a remembered 8K against the
- * 1K–4K fallback reset it to 1K on reload. Each engine still narrows the
- * remembered value to its own list before anything is sent.
+ * above: Nano Banana 3 offers 8K and Seedream 5.5 1.5K and 3K, and checking a
+ * remembered one against the 1K–4K fallback reset it to 1K on reload. Each
+ * engine still narrows the remembered value to its own list before anything
+ * is sent.
  */
 const RESOLUTION_FIELD: CarryOverField = {
   key: 'resolution',
   type: 'select',
-  options: ['1K', '2K', '4K', '8K'].map((value) => ({ label: value, value })),
+  options: ['1K', '1.5K', '2K', '3K', '4K', '8K'].map((value) => ({ label: value, value })),
 };
 
 function draftedConfig(): GenerationConfig {
