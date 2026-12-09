@@ -166,6 +166,24 @@ function gptImage26(variant: 'sunburst' | 'flare'): KieModelDefinition {
   };
 }
 
+/**
+ * Nano Banana 3 on Kie, read 2026-12-09 from
+ * https://docs.kie.ai/market/google/nano-banana-3.md: one market model,
+ * `"model": "nano-banana-3"`, text-to-image with only a prompt and
+ * image-to-image once `image_input` (up to 14 URLs) is set. `resolution` is
+ * 1K/2K/4K/8K with an uppercase K; `background` is auto / transparent /
+ * opaque, and transparent returns a PNG (otherwise usually a JPEG). The
+ * schema has no seed, mask, thinking or output-format field, so none is listed.
+ * The separate `nano-banana-3-layer-decomposition` model is not offered.
+ * Price (https://kie.ai/pricing, read 2026-12-09): 4 / 6 / 9 / 18 credits, or
+ * $0.020 / $0.030 / $0.045 / $0.090, kept in `KIE_IMAGE_CREDITS`.
+ */
+const nanoBanana3Fields: KieFieldDefinition[] = [
+  selectField('aspect_ratio', 'Aspect ratio', 'auto', ['auto', '1:1', '2:3', '3:2', '1:4', '4:1', '3:4', '4:3', '4:5', '5:4', '1:8', '8:1', '9:16', '16:9', '21:9']),
+  selectField('resolution', 'Resolution', '1K', ['1K', '2K', '4K', '8K']),
+  selectField('background', 'Background', 'auto', ['auto', 'transparent', 'opaque']),
+];
+
 export const KIE_MODELS: KieModelDefinition[] = [
   {
     id: 'nano-banana-pro',
@@ -196,6 +214,17 @@ export const KIE_MODELS: KieModelDefinition[] = [
       [aspectRatios, { ...imageResolution, options: imageResolution.options?.slice(0, 2) }, outputFormat],
       8
     ),
+  },
+  {
+    // After the two Nano Banana rows Kie already had, so the first-run default
+    // (`nano-banana-pro`) and the list order people know do not move.
+    id: 'nano-banana-3',
+    label: 'Nano Banana 3',
+    fileCode: 'nano-banana-3',
+    provider: 'Google',
+    description: 'Text to image, or editing from up to 14 reference images, at 1K, 2K, 4K or 8K, with an optional transparent background. 4 credits ($0.02) at 1K, 6 at 2K, 9 at 4K, 18 ($0.09) at 8K.',
+    mediaType: 'image',
+    variants: paired('nano-banana-3', 'nano-banana-3', 'image_input', nanoBanana3Fields, 14),
   },
   ...(['sunburst', 'flare'] as const).map(gptImage26),
   {

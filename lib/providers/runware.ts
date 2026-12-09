@@ -239,7 +239,17 @@ function imageTask(request: ImageRequest, uuid: string): Record<string, unknown>
   // Ideogram's `settings.magicPrompt` is refused once reference images are
   // attached. This adapter never writes it, so neither mode can trip that rule.
   // The field is `quality` unless the catalog says otherwise (FLUX 3.1: `mode`).
-  if (quality) task.settings = { [model?.qualities?.field ?? 'quality']: quality };
+  const settings: Record<string, unknown> = {};
+  if (quality) settings[model?.qualities?.field ?? 'quality'] = quality;
+  // Only a model whose entry lists backgrounds (Nano Banana 3) gets one.
+  // Transparent needs an alpha channel, and Runware's default output is JPG,
+  // which the page refuses beside a transparent background.
+  const background = model?.backgrounds?.some((option) => option.value === request.background) ? request.background : undefined;
+  if (background) {
+    settings.background = background;
+    if (background === 'transparent') task.outputFormat = 'PNG';
+  }
+  if (Object.keys(settings).length > 0) task.settings = settings;
 
   return task;
 }

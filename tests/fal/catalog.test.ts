@@ -53,13 +53,14 @@ const VIDEO_ENDPOINTS = [
 describe('fal model catalog', () => {
   it('defaults the image catalog to Nano Banana 2.1 and keeps Nano Banana 2', () => {
     expect(FAL_IMAGE_MODEL.id).toBe('nano-banana-2.1');
-    expect(FAL_IMAGE_MODELS.map((model) => model.id)).toEqual(['nano-banana-2.1', 'mai-image-2.7', 'nano-banana-2']);
+    expect(FAL_IMAGE_MODELS.map((model) => model.id)).toEqual(['nano-banana-2.1', 'nano-banana-3', 'mai-image-2.7', 'nano-banana-2']);
     expect(FAL_IMAGE_MODELS.map((model) => model.label)).toEqual([
       'Nano Banana 2.1',
+      'Nano Banana 3',
       'MAI-Image-2.7',
       'Nano Banana 2',
     ]);
-    expect(FAL_IMAGE_MODELS.map((model) => model.deprecated ?? false)).toEqual([false, false, true]);
+    expect(FAL_IMAGE_MODELS.map((model) => model.deprecated ?? false)).toEqual([false, false, false, true]);
     expect(FAL_VIDEO_MODELS.map((model) => model.id)).toEqual([
       'veo-3-1',
       'veo-3-1-fast',

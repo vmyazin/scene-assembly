@@ -65,14 +65,18 @@ const RULES: RouteRule[] = [
     provider: 'fal',
     // The studio route names the catalog id (`nano-banana-2.1`), not the fal
     // endpoint. The endpoint check still covers `google/nano-banana-2.1`.
+    // Nano Banana 3 publishes the same `safety_tolerance` 1–6 enum
+    // (fal OpenAPI for google/nano-banana-3 and /edit, read 2026-12-09).
     test: (id, endpoint) =>
       id === 'nano-banana-2' ||
       id === 'nano-banana-2.1' ||
-      (endpoint ?? '').includes('nano-banana-2'),
+      id === 'nano-banana-3' ||
+      (endpoint ?? '').includes('nano-banana-2') ||
+      (endpoint ?? '').includes('nano-banana-3'),
     relaxable: true,
     key: 'safety_tolerance',
     relaxedValue: '6',
-    label: 'fal Nano Banana 2',
+    label: 'fal Nano Banana 2 and 3',
   },
   {
     provider: 'fal',
@@ -160,7 +164,7 @@ export function moderationCapability(route: ModerationRoute): ModerationCapabili
 
 /** Named in refusal copy for routes that have no knob of their own. */
 export const RELAXABLE_ENGINE_LIST =
-  'fal Nano Banana 2, fal Veo 3.1, fal Wan 2.7, Kie FLUX.2 Pro, Kie Z-Image, Kie GPT Image 2.6, Comet GPT Image 2.6, and Atlas FLUX.1 schnell';
+  'fal Nano Banana 2 and 3, fal Veo 3.1, fal Wan 2.7, Kie FLUX.2 Pro, Kie Z-Image, Kie GPT Image 2.6, Comet GPT Image 2.6, and Atlas FLUX.1 schnell';
 
 export interface ApplyModerationArgs {
   provider: string;

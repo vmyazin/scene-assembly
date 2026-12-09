@@ -49,7 +49,7 @@ describe('Ideogram 4.6 in the catalog', () => {
     const ids = modelsFor('runware', 'image').map((model) => model.id);
     for (const id of [IDEOGRAM_46_MODEL, IDEOGRAM_46_PRECISE_EDIT_MODEL]) expect(ids.filter((entry) => entry === id)).toHaveLength(1);
     // After the existing image models, so nobody's first-run list is reordered.
-    expect(ids).toEqual(['runware:z-image@turbo', 'bfl:flux@3-image-klein', 'runware:400@1', 'runware:108@22', IDEOGRAM_46_MODEL, IDEOGRAM_46_PRECISE_EDIT_MODEL, 'bfl:flux@3.1-image']);
+    expect(ids).toEqual(['runware:z-image@turbo', 'bfl:flux@3-image-klein', 'runware:400@1', 'runware:108@22', IDEOGRAM_46_MODEL, IDEOGRAM_46_PRECISE_EDIT_MODEL, 'bfl:flux@3.1-image', 'google:gemini-nano-banana@3']);
     const codes = PROVIDER_MODELS.runware.map((model) => model.fileCode);
     expect(new Set(codes).size).toBe(codes.length);
     expect(generation.fileCode).toBe('ideogram-4_6');

@@ -28,7 +28,7 @@ import { downloadImageResult, IMAGE_DOWNLOAD_ERROR } from '@/lib/results/downloa
 import { useImageResultFeed } from '@/lib/results/image-feed';
 import { useImageResultsStore } from '@/store/useImageResultsStore';
 import { runFalImage } from '@/lib/fal/browser';
-import { FAL_IMAGE_MODEL, FAL_IMAGE_MODELS, MAI_IMAGE_ASPECT_RATIOS, maiImageSize } from '@/lib/fal/catalog';
+import { FAL_IMAGE_MODEL, FAL_IMAGE_MODELS, MAI_IMAGE_ASPECT_RATIOS, falResolution, maiImageSize } from '@/lib/fal/catalog';
 import type { FalModelDefinition } from '@/lib/fal/types';
 import type { EngineUsage } from '@/lib/engines/gemini';
 import { captureImageResult } from '@/lib/spend/capture';
@@ -121,10 +121,16 @@ const ASPECT_RATIO_FIELD: CarryOverField = {
   type: 'select',
   options: ASPECT_RATIO_OPTIONS,
 };
+/**
+ * Every tier a remembered resolution may hold, wider than the fallback control
+ * above: Nano Banana 3 offers 8K, and checking a remembered 8K against the
+ * 1K–4K fallback reset it to 1K on reload. Each engine still narrows the
+ * remembered value to its own list before anything is sent.
+ */
 const RESOLUTION_FIELD: CarryOverField = {
   key: 'resolution',
   type: 'select',
-  options: RESOLUTION_OPTIONS,
+  options: ['1K', '2K', '4K', '8K'].map((value) => ({ label: value, value })),
 };
 
 function draftedConfig(): GenerationConfig {
@@ -157,15 +163,22 @@ function falImageValues(
   if (model.variants[0]?.fields.some((field) => field.key === 'image_size')) {
     return {
       image_size: maiImageSize(config.aspectRatio),
-      resolution: config.imageSize === '2K' || config.imageSize === '4K' ? '2K' : '1K',
+      resolution: falResolution(model, config.imageSize),
       ...extra,
     };
   }
+  // Only a model whose catalog lists `background` (Nano Banana 3) gets one.
+  const background = model.variants[0]?.fields
+    .find((field) => field.key === 'background')
+    ?.options?.some((option) => option.value === config.background)
+    ? config.background
+    : undefined;
   return {
     aspect_ratio: config.aspectRatio ?? 'auto',
-    resolution: config.imageSize ?? '1K',
+    resolution: falResolution(model, config.imageSize),
     enable_web_search: Boolean(config.useGoogleSearch),
     ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+    ...(background ? { background } : {}),
     ...extra,
   };
 }
@@ -364,7 +377,16 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
   const qualities = activeProviderCatalogModel?.qualities;
   const selectedQuality = resolveImageQuality(activeProviderCatalogModel, config.quality);
   const providerImageSizes = imageSizesForQuality(activeProviderCatalogModel, selectedQuality);
-  const backgrounds = activeProviderCatalogModel?.backgrounds;
+  // fal Nano Banana 3 lists `background` as a catalog field rather than on a
+  // provider entry; the chip and the request read the same options either way.
+  const falBackgroundField = activeEngineId === 'fal'
+    ? activeFalImageModel.variants[0]?.fields.find((field) => field.key === 'background')
+    : undefined;
+  const backgrounds = activeProviderCatalogModel?.backgrounds
+    ?? falBackgroundField?.options?.map((option) => ({
+      label: String(option.label).charAt(0).toUpperCase() + String(option.label).slice(1),
+      value: option.value as NonNullable<GenerationConfig['background']>,
+    }));
   // An empty list means the model ignores a ratio. MAI-Image-2.6 edit sends
   // `size: 'default'`, so a shape chip would label pixels the request never sends.
   const offersAspectRatio = activeProviderCatalogModel?.aspectRatios?.length !== 0;
@@ -381,7 +403,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
    * 4K there would be promising a rejected request.
    */
   // fal publishes a resolution list per model: Nano Banana 2.1 takes 1K, 2K and
-  // 4K, MAI-Image-2.7 only 1K and 2K.
+  // 4K, Nano Banana 3 adds 8K, MAI-Image-2.7 only 1K and 2K.
   const falResolutionOptions = activeEngineId === 'fal'
     ? activeFalImageModel.variants[0]?.fields.find((field) => field.key === 'resolution')?.options?.map((option) => ({ label: String(option.label), value: String(option.value) }))
     : undefined;
@@ -396,7 +418,9 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
       ? (providerImageSizes.find((size) => size.label === config.imageSize) ?? providerImageSizes[0]).label
       // Seedream 5.5's 1.5K is not a size any other engine takes. Left in the
       // shared setting after a switch, it would be sent to PiAPI or fal as written.
-      : (falResolutionOptions ?? RESOLUTION_OPTIONS).some((option) => option.value === config.imageSize) ? config.imageSize! : '1K';
+      : activeEngineId === 'fal'
+        ? falResolution(activeFalImageModel, config.imageSize)
+        : RESOLUTION_OPTIONS.some((option) => option.value === config.imageSize) ? config.imageSize! : '1K';
 
   /**
    * The ratio list, told what each ratio actually resolves to.
