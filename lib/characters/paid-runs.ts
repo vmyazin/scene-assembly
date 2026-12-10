@@ -13,7 +13,7 @@
  */
 import { PROVIDER_LABELS } from '@/lib/engines/registry';
 import { hasRetired } from '@/lib/models/retired';
-import { findModel, modeDuration, modelsFor } from '@/lib/providers/catalog';
+import { FLUX_31_IMAGE_MODEL, findModel, modeDuration, modelsFor } from '@/lib/providers/catalog';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import type { ProviderId, ProviderModel } from '@/lib/providers/types';
 import { resolveCatalogRate } from '@/lib/spend/resolve';
@@ -137,6 +137,58 @@ export function testShotPlan(connected: readonly ProviderId[], identityViews: nu
   const preferred = plans.find((plan) => plan.provider === DEFAULT_TEST_SHOT_MODEL.provider && plan.modelId === DEFAULT_TEST_SHOT_MODEL.modelId);
   if (preferred) return preferred;
   return plans.sort((a, b) => a.priceUsd - b.priceUsd)[0] ?? null;
+}
+
+export interface FillOption {
+  provider: ProviderId;
+  modelId: string;
+  /** "FLUX 3.1 Image · Runware" */
+  label: string;
+  size?: string;
+  quality?: string;
+  /** References the run sends: the master and the views so far, up to what the Model takes. */
+  references: number;
+  priceUsd: number;
+}
+
+/** The spec's default for Fill with AI: up to 10 references, Quality keeps many references consistent. */
+export const DEFAULT_FILL_MODEL = { provider: 'runware' as ProviderId, modelId: FLUX_31_IMAGE_MODEL };
+
+/**
+ * Image Models that can draw a new angle from the master and the views so
+ * far: an image-to-image Mode that takes two or more references, on a
+ * Provider this browser has a key for, with a published price for the run.
+ * FLUX 3.1 Image on Runware first when that key is here (Quality, its
+ * default), then cheapest first. The price is read through `withModelSale`,
+ * never from a constant, so the launch sale shows until it ends.
+ */
+export function fillOptions(connected: readonly ProviderId[], views: number, now = Date.now()): FillOption[] {
+  const options: FillOption[] = [];
+  for (const provider of connected) {
+    for (const listed of modelsFor(provider, 'image')) {
+      const model = withModelSale(listed, now);
+      const takes = model.maxInputImages ?? 0;
+      if (!model.modes.includes('image') || takes < 2 || model.deprecated || hasRetired(model, now)) continue;
+      const references = Math.max(1, Math.min(views, takes));
+      const quality = model.qualities?.default;
+      const price = (size?: string) =>
+        priced(resolveCatalogRate(model, undefined, 1, { inputMode: 'image', inputImages: references, pricedAt: now, ...(size ? { size } : {}), ...(quality ? { quality } : {}) }));
+      const size = cheapestSize(model, price);
+      const usd = price(size);
+      if (usd === null) continue;
+      options.push({
+        provider,
+        modelId: model.id,
+        label: `${model.label} · ${PROVIDER_LABELS[provider]}`,
+        ...(size ? { size } : {}),
+        ...(quality ? { quality } : {}),
+        references,
+        priceUsd: usd,
+      });
+    }
+  }
+  const preferred = (option: FillOption) => option.provider === DEFAULT_FILL_MODEL.provider && option.modelId === DEFAULT_FILL_MODEL.modelId;
+  return options.sort((a, b) => Number(preferred(b)) - Number(preferred(a)) || a.priceUsd - b.priceUsd || a.label.localeCompare(b.label));
 }
 
 /** "$0.03", or "$0.015" when a third digit carries information. */

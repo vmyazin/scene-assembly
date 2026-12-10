@@ -136,3 +136,83 @@ export function toResultMatch(match: ScoreServiceMatch, scorer: string, scoredBy
   if (match.status === 'unavailable') return match;
   return { ...match, scorer, scoredBy, scoredAt };
 }
+
+// ---------------------------------------------------------------------------
+// Shot chaining (spec, Consistency engine (c)): the frame an agent's chained
+// shot continues from. The Worker cannot decode video, so the container picks
+// the frame, checks it against every master with the same rules the studio
+// uses (`pickChainFrame` in ../chain.ts) and returns that one frame as a JPEG,
+// with the numbers. Still no embedding crosses the boundary; the frame is a
+// still of a result the account already holds.
+
+export const SCORER_FRAME_PATH = '/frame';
+/** A JPEG of one frame at most `CHAIN_FRAME_MAX_EDGE` on its long side is far smaller than this. */
+export const CHAIN_FRAME_MAX_BYTES = 6_000_000;
+/** The chained frame is sent to a video Model as a reference or a first frame, so it keeps more pixels than a scored frame. */
+export const CHAIN_FRAME_MAX_EDGE = 2048;
+
+/** The same request as a score: the previous shot through a scoped link, and the masters of its cast. */
+export type ChainFrameServiceRequest = ScoreServiceRequest;
+
+export interface ChainFrameServiceMatch {
+  characterId: string;
+  /** Raw cosine to the master, null when nothing could be measured. */
+  cosine: number | null;
+  status: 'holds' | 'not-face-checked' | 'drifted' | 'missing';
+}
+
+export type ChainFrameServiceResponse =
+  | {
+      ok: true;
+      scorer: string;
+      /** `last`: the closing frame holds. `earlier`: it does not, and `atSeconds` is the latest sampled frame that does. `none`: no sampled frame holds. */
+      pick: 'last' | 'earlier' | 'none';
+      atSeconds?: number;
+      /** The picked frame's checks, or the closing frame's when nothing holds. */
+      matches: ChainFrameServiceMatch[];
+      /** For `earlier`: why the closing frame was passed over. */
+      last?: ChainFrameServiceMatch[];
+      /** The picked frame, base64. Absent for `none`. */
+      frame?: { mimeType: 'image/jpeg'; base64: string };
+    }
+  | { ok: false; code: ScoreServiceFailureCode; detail: string };
+
+const CHAIN_STATUSES = ['holds', 'not-face-checked', 'drifted', 'missing'] as const;
+
+function chainMatches(value: unknown, characterIds: readonly string[]): ChainFrameServiceMatch[] | null {
+  if (!Array.isArray(value) || value.length !== characterIds.length) return null;
+  const parsed: ChainFrameServiceMatch[] = [];
+  for (const characterId of characterIds) {
+    const entry = value.find((item) => (item as { characterId?: unknown } | null)?.characterId === characterId) as Record<string, unknown> | undefined;
+    if (!entry || !(CHAIN_STATUSES as readonly unknown[]).includes(entry.status)) return null;
+    if (entry.cosine !== null && !cosineLike(entry.cosine)) return null;
+    parsed.push({ characterId, cosine: entry.cosine as number | null, status: entry.status as ChainFrameServiceMatch['status'] });
+  }
+  return parsed;
+}
+
+/** The container's chain answer, checked before anything is staged. Null means "treat it as a failed run". */
+export function parseChainFrameServiceResponse(body: unknown, characterIds: readonly string[]): Extract<ChainFrameServiceResponse, { ok: true }> | null {
+  if (!body || typeof body !== 'object') return null;
+  const { ok, scorer, pick, atSeconds, matches, last, frame } = body as Record<string, unknown>;
+  if (ok !== true || typeof scorer !== 'string' || !/^[\w.@-]{1,64}$/.test(scorer)) return null;
+  if (pick !== 'last' && pick !== 'earlier' && pick !== 'none') return null;
+  if (atSeconds !== undefined && (typeof atSeconds !== 'number' || !Number.isFinite(atSeconds) || atSeconds < 0)) return null;
+  const picked = chainMatches(matches, characterIds);
+  if (!picked) return null;
+  const closing = last === undefined ? undefined : chainMatches(last, characterIds);
+  if (closing === null) return null;
+  let image: { mimeType: 'image/jpeg'; base64: string } | undefined;
+  if (pick !== 'none') {
+    const { mimeType, base64 } = (frame ?? {}) as Record<string, unknown>;
+    if (mimeType !== 'image/jpeg' || typeof base64 !== 'string' || !base64 || base64.length > Math.ceil(CHAIN_FRAME_MAX_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+    image = { mimeType, base64 };
+  }
+  return {
+    ok: true, scorer, pick,
+    ...(typeof atSeconds === 'number' ? { atSeconds } : {}),
+    matches: picked,
+    ...(closing ? { last: closing } : {}),
+    ...(image ? { frame: image } : {}),
+  };
+}

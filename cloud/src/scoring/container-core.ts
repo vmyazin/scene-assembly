@@ -9,7 +9,9 @@
  * links and the answer holds numbers.
  */
 import {
+  CHAIN_FRAME_MAX_BYTES,
   parseScoreServiceRequest,
+  SCORER_FRAME_PATH,
   SCORER_HEALTH_PATH,
   SCORER_PORT,
   SCORER_SCORE_PATH,
@@ -43,8 +45,14 @@ export const SCORER_READY_PROBES = 30;
 export const SCORER_IDLE_MS = 120_000;
 /** The whole run, cold start included. Past it the score stays pending for the browser. */
 export const SCORER_RUN_TIMEOUT_MS = 90_000;
-/** A score answer is a few hundred bytes; anything larger is not one. */
-const MAX_ANSWER_BYTES = 16_384;
+/** A score answer is a few hundred bytes; anything larger is not one. A chain answer carries one JPEG frame, base64. */
+const MAX_ANSWER_BYTES: Record<ScorerPath, number> = { [SCORER_SCORE_PATH]: 16_384, [SCORER_FRAME_PATH]: Math.ceil(CHAIN_FRAME_MAX_BYTES / 3) * 4 + 16_384 };
+
+/** What the Durable Object forwards: a score, or the frame a chained shot continues from. */
+export type ScorerPath = typeof SCORER_SCORE_PATH | typeof SCORER_FRAME_PATH;
+export function scorerPath(url: string): ScorerPath {
+  return new URL(url).pathname === SCORER_FRAME_PATH ? SCORER_FRAME_PATH : SCORER_SCORE_PATH;
+}
 
 const refusal = (status: number, code: ScorerGateCode, detail: string): ScorerReply => ({ status, body: { ok: false, code, detail } });
 
@@ -67,7 +75,7 @@ async function ready(deps: ScorerDeps & { container: ScorerContainer; allowedOri
   return false;
 }
 
-export async function handleScore(deps: ScorerDeps, body: unknown, signal: AbortSignal): Promise<ScorerReply> {
+export async function handleScore(deps: ScorerDeps, body: unknown, signal: AbortSignal, path: ScorerPath = SCORER_SCORE_PATH): Promise<ScorerReply> {
   // Re-checked here because a Durable Object is reachable by name, not only through scoreAgentJob.
   // Without the media origin the container could be pointed at any address, so nothing runs.
   if (!deps.allowedOrigin) return refusal(503, 'unconfigured', 'No media origin is configured.');
@@ -82,11 +90,11 @@ export async function handleScore(deps: ScorerDeps, body: unknown, signal: Abort
     if (!await ready({ ...deps, container, allowedOrigin: deps.allowedOrigin }, signal)) {
       return signal.aborted ? refusal(504, 'timeout', 'The scorer took too long.') : refusal(503, 'unavailable', 'The scorer did not start.');
     }
-    const response = await container.getTcpPort(SCORER_PORT).fetch(`http://scorer${SCORER_SCORE_PATH}`, {
+    const response = await container.getTcpPort(SCORER_PORT).fetch(`http://scorer${path}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(request), signal,
     });
     const text = await response.text();
-    if (text.length > MAX_ANSWER_BYTES) return refusal(502, 'failed', 'The scorer returned an unreadable answer.');
+    if (text.length > MAX_ANSWER_BYTES[path]) return refusal(502, 'failed', 'The scorer returned an unreadable answer.');
     let answer: unknown;
     try { answer = JSON.parse(text); } catch { return refusal(502, 'failed', 'The scorer returned an unreadable answer.'); }
     return { status: response.status, body: answer };

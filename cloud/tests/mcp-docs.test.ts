@@ -144,6 +144,8 @@ function refusalCodes(): Found {
 const NOT_A_REFUSAL = new Map<string, string>([
   ['result_type', 'writeOutput: tool paths only store types sniffMime or the library already accepted; in the Workflow, failure.ts captureFailureReason renames it result_wrong_type on the job'],
   ['result_size', 'writeOutput: storeStreamedUpload (uploads.ts) renames it reference_fetch_failed; in the Workflow, failure.ts captureFailureReason renames it result_too_large on the job'],
+  ['character_not_found', 'characterViewAccess: masterLinks (scoring/client.ts) catches it and answers unavailable, which the tools turn into scorer_unavailable; the tools themselves say not_found'],
+  ['view_not_found', 'characterViewAccess: caught by masterLinks (scoring/client.ts) like character_not_found'],
 ]);
 
 describe('the MCP setup guide', () => {

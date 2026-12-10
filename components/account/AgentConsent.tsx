@@ -7,7 +7,7 @@ import { AccountSurface } from './AccountSurface';
 import { accountRequest } from '@/lib/account/client';
 import { RouteError } from '@/lib/providers/route-error';
 import type { AgentAuthorizationView } from '@/lib/account/contracts';
-import { UNPRICED_MODELS_HINT } from '@/lib/account/agent-copy';
+import { CHARACTER_EDITS_HINT, UNPRICED_MODELS_HINT } from '@/lib/account/agent-copy';
 import { formatUsdTotal } from '@/lib/spend/format';
 import { useAccountStore } from '@/store/useAccountStore';
 
@@ -15,7 +15,8 @@ const list = new Intl.ListFormat('en', { type: 'conjunction' });
 
 /**
  * The one decision an agent connection needs from a person: who is asking,
- * what it may spend, and whether it may run unpriced models or delete files.
+ * what it may spend, and whether it may run unpriced models, delete files or
+ * add angles to characters.
  * The Worker parked the request and bound it to this browser; approving here
  * records the decision, and the finish link completes it in the same browser.
  *
@@ -34,6 +35,7 @@ export default function AgentConsent({ requestId, navigate = url => window.locat
   const [budget, setBudget] = useState('');
   const [allowUnknownCost, setAllowUnknownCost] = useState(false);
   const [allowDelete, setAllowDelete] = useState(false);
+  const [allowCharacterEdits, setAllowCharacterEdits] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -49,6 +51,7 @@ export default function AgentConsent({ requestId, navigate = url => window.locat
         setBudget(String(authorization.defaults.budgetUsd));
         setAllowUnknownCost(authorization.defaults.allowUnknownCost);
         setAllowDelete(authorization.defaults.allowDelete);
+        setAllowCharacterEdits(authorization.defaults.allowCharacterEdits ?? false);
       })
       .catch(reason => { if (!controller.signal.aborted) setProblem(reason instanceof Error ? reason.message : 'This connection request could not be loaded.'); });
     return () => controller.abort();
@@ -71,7 +74,7 @@ export default function AgentConsent({ requestId, navigate = url => window.locat
     try {
       const { redirectTo } = await accountRequest<{ redirectTo: string }>(`agent-authorizations/${requestId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Account-Id': accountId },
-        body: JSON.stringify(decision === 'approve' ? { decision, budgetUsd, allowUnknownCost, allowDelete } : { decision }),
+        body: JSON.stringify(decision === 'approve' ? { decision, budgetUsd, allowUnknownCost, allowDelete, allowCharacterEdits } : { decision }),
       });
       navigate(redirectTo);
     } catch (reason) {
@@ -108,7 +111,7 @@ export default function AgentConsent({ requestId, navigate = url => window.locat
               <li>Cancel, resume or stop tracking jobs, including ones you started in the browser</li>
               <li>Copy files from any web link, including ones it finds itself, into your account’s temporary storage</li>
               <li>See your jobs, library and spend</li>
-              <li>See your characters and use them in scenes. It cannot create, change or delete them</li>
+              <li>See your characters and use them in scenes. It cannot create or delete them, and it changes them only if you allow it below</li>
               <li>Results it makes with a character are compared to that character’s master image on Scene Assembly’s servers to give a match score. Only the score is kept</li>
               <li>Read your providers’ remaining balances with your connected keys</li>
               <li>It cannot see or change your provider keys</li>
@@ -127,6 +130,13 @@ export default function AgentConsent({ requestId, navigate = url => window.locat
             <label htmlFor="agent-delete" className="mt-3 flex items-center justify-between gap-4 rounded-lg border border-[var(--border)] bg-[var(--background-elevated)]/60 p-3">
               <span className="block text-sm font-medium text-[var(--foreground)]">Allow deleting files from your library</span>
               <input id="agent-delete" type="checkbox" checked={allowDelete} onChange={event => setAllowDelete(event.target.checked)} className="h-4 w-4 accent-[var(--neon-cyan)]" />
+            </label>
+            <label htmlFor="agent-characters" className="mt-3 flex items-center justify-between gap-4 rounded-lg border border-[var(--border)] bg-[var(--background-elevated)]/60 p-3">
+              <span>
+                <span className="block text-sm font-medium text-[var(--foreground)]">Allow changing characters</span>
+                <span className="mt-1 block text-xs text-[var(--foreground-muted)]">{CHARACTER_EDITS_HINT}</span>
+              </span>
+              <input id="agent-characters" type="checkbox" checked={allowCharacterEdits} onChange={event => setAllowCharacterEdits(event.target.checked)} className="h-4 w-4 accent-[var(--neon-cyan)]" />
             </label>
             {problem && <p role="alert" className="mt-4 text-sm leading-relaxed text-[var(--neon-pink)]">{problem}</p>}
             <div className="mt-6 flex gap-3">

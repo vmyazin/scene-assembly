@@ -10,9 +10,13 @@ import { MAX_DESCRIPTION_LENGTH } from '@/lib/characters/rules';
 import { checkAdmission } from '@/lib/characters/scorer/score';
 import type { AngleSlot, CharacterLook } from '@/lib/characters/types';
 import { ANGLE_ORDER, SLOT_LABELS, admittedLabel, angleIntakeProblem, rejectionText, strengthReading } from '@/lib/characters/wizard';
-import { characterDeps } from '@/lib/characters/wizard-deps';
+import { characterDeps, type PreparedImage } from '@/lib/characters/wizard-deps';
 import { newCharacterId, useCharacterStore, type StoredView } from '@/store/useCharacterStore';
 
+import { addViewTo, storedView } from '@/lib/characters/add-view';
+import { useConnectionsDialog } from '@/store/useConnectionsDialog';
+
+import { FillModelPicker, FillSlot, useAngleFill } from './FillWithAi';
 import StrengthMeter from './StrengthMeter';
 import { BlobImage, useViewBlob } from './media';
 import { FilePick } from './wizard/parts';
@@ -51,6 +55,19 @@ export default function CharacterDetail({ character, onClose }: { character: Cas
     setDraft(character?.description ?? '');
     setRejection(null);
   }
+
+  const openConnections = useConnectionsDialog((state) => state.openConnections);
+  // Fill with AI: drawn from the master and the angles so far, master first.
+  const identity = character
+    ? [character.masterViewId, ...ANGLE_ORDER.flatMap((slot) => character.views.filter((view) => view.slot === slot).map((view) => view.id))]
+    : [];
+  const angleFill = useAngleFill({
+    owner: character?.id,
+    viewCount: identity.length,
+    references: async () => (character ? Promise.all(identity.map((viewId) => characterViewBlob(character, viewId))) : []),
+    description: character?.description ?? '',
+  });
+  const fillBusy = Object.values(angleFill.states).some((state) => state?.busy);
 
   const store = useCharacterStore.getState;
   const edit = async (change: Parameters<ReturnType<typeof store>['updateBrowser']>[1]) => {
@@ -111,6 +128,20 @@ export default function CharacterDetail({ character, onClose }: { character: Cas
     }
   };
 
+  /** An approved Fill with AI result joins the character with the match it was measured at. */
+  const keepFilled = async (slot: AngleSlot, prepared: PreparedImage | undefined, match: number | null) => {
+    if (!character || !prepared || match === null) return;
+    setSaving(true);
+    try {
+      await addViewTo(character, storedView(prepared, slot, 'ai-fill', match, now()));
+      angleFill.discard(slot);
+    } catch (error) {
+      setRejection(`Not added: ${message(error, 'the angle could not be saved.')}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const removeAngle = async (viewId: string) => {
     if (!character) return;
     try {
@@ -146,6 +177,9 @@ export default function CharacterDetail({ character, onClose }: { character: Cas
           <StrengthMeter reading={strengthReading(character.views.map((view) => view.slot))} />
           <ModalBody>
             <div className="space-y-5">
+              {ANGLE_ORDER.some((slot) => !character.views.some((view) => view.slot === slot)) && (
+                <FillModelPicker options={angleFill.options} chosen={angleFill.chosen} onChoose={angleFill.choose} onOpenConnections={() => openConnections()} />
+              )}
               <ul aria-label="Views" className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <li className="space-y-1.5">
                   <p className="text-[0.7rem] font-medium uppercase tracking-[0.14em] text-[var(--foreground-muted)]">Master image (locked)</p>
@@ -167,14 +201,33 @@ export default function CharacterDetail({ character, onClose }: { character: Cas
                             </button>
                           </div>
                         </>
+                      ) : angleFill.states[slot]?.candidate ? (
+                        <FillSlot
+                          label={label}
+                          state={angleFill.states[slot]}
+                          option={angleFill.chosen}
+                          disabled={saving}
+                          onFill={() => void angleFill.fill(slot)}
+                          onUse={(candidate) => void keepFilled(slot, candidate.prepared, candidate.match)}
+                          onDiscard={() => angleFill.discard(slot)}
+                        />
                       ) : (
                         <>
                           <div className="flex aspect-[5/6] w-full items-center justify-center rounded-lg border border-dashed border-[var(--border-hover)] text-xs text-[var(--foreground-muted)]">
                             {pending === slot ? <Loader2 size={18} className="animate-spin" aria-label="Comparing to the master image" /> : 'Empty'}
                           </div>
-                          <FilePick label={`Add photo for ${label}`} disabled={pending !== null} onFile={(file) => void addAngle(slot, file)} className="btn-secondary w-full justify-center text-xs">
+                          <FilePick label={`Add photo for ${label}`} disabled={pending !== null || fillBusy} onFile={(file) => void addAngle(slot, file)} className="btn-secondary w-full justify-center text-xs">
                             Add photo
                           </FilePick>
+                          <FillSlot
+                            label={label}
+                            state={angleFill.states[slot]}
+                            option={angleFill.chosen}
+                            disabled={pending !== null}
+                            onFill={() => void angleFill.fill(slot)}
+                            onUse={() => undefined}
+                            onDiscard={() => angleFill.discard(slot)}
+                          />
                         </>
                       )}
                     </li>

@@ -6,13 +6,23 @@ import type { Env } from '../security';
 export interface AgentRow {
   id: string; user_id: string; client_id: string; client_name: string;
   budget_micros: number; allow_unknown_cost: number; allow_delete: number;
+  /** "Allow changing characters" (migrations/0018). Reveals add_character_view and fill_character_angle. */
+  allow_character_edits: number;
   created_at: number; last_used_at: number | null; revoked_at: number | null;
 }
-export interface AgentSettings { budgetUsd: number; allowUnknownCost: boolean; allowDelete: boolean }
+export interface AgentSettings {
+  budgetUsd: number; allowUnknownCost: boolean; allowDelete: boolean;
+  /**
+   * "Allow changing characters". Optional on the wire because the browser and
+   * the Worker deploy separately: a page that predates the switch sends no
+   * value, which means off for a new agent and "leave it as it is" for an edit.
+   */
+  allowCharacterEdits?: boolean;
+}
 
 /** The limits the consent screen and the panel offer, in US dollars per rolling 24 hours. */
 export const AGENT_BUDGET = { minUsd: 0.5, maxUsd: 500, defaultUsd: 5 } as const;
-export const DEFAULT_AGENT_SETTINGS: AgentSettings = { budgetUsd: AGENT_BUDGET.defaultUsd, allowUnknownCost: false, allowDelete: false };
+export const DEFAULT_AGENT_SETTINGS: Required<AgentSettings> = { budgetUsd: AGENT_BUDGET.defaultUsd, allowUnknownCost: false, allowDelete: false, allowCharacterEdits: false };
 
 /** Budgets are integer micro-dollars in D1: sums of float dollars drift. */
 export const toMicros = (usd: number) => Math.round(usd * 1_000_000);
@@ -20,12 +30,13 @@ export const fromMicros = (micros: number) => micros / 1_000_000;
 
 export function parseAgentSettings(value: unknown): AgentSettings {
   const body = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  const { budgetUsd, allowUnknownCost, allowDelete } = body;
+  const { budgetUsd, allowUnknownCost, allowDelete, allowCharacterEdits } = body;
   if (typeof budgetUsd !== 'number' || !Number.isFinite(budgetUsd) || budgetUsd < AGENT_BUDGET.minUsd || budgetUsd > AGENT_BUDGET.maxUsd) {
     throw new AccountError(`Set a limit between $${AGENT_BUDGET.minUsd.toFixed(2)} and $${AGENT_BUDGET.maxUsd} per 24 hours.`, 400, 'invalid_budget');
   }
   if (typeof allowUnknownCost !== 'boolean' || typeof allowDelete !== 'boolean') throw new AccountError('Invalid agent settings.', 400, 'invalid_request');
-  return { budgetUsd: Math.round(budgetUsd * 100) / 100, allowUnknownCost, allowDelete };
+  if (allowCharacterEdits !== undefined && typeof allowCharacterEdits !== 'boolean') throw new AccountError('Invalid agent settings.', 400, 'invalid_request');
+  return { budgetUsd: Math.round(budgetUsd * 100) / 100, allowUnknownCost, allowDelete, ...(allowCharacterEdits !== undefined ? { allowCharacterEdits } : {}) };
 }
 
 const UNNAMED_AGENT = 'Unnamed agent';
@@ -50,9 +61,10 @@ export function normalizeClientName(name: string | null | undefined): string {
 export async function createAgent(env: Env, args: { userId: string; clientId: string; clientName: string; settings: AgentSettings }, now = Date.now()): Promise<AgentRow> {
   const id = crypto.randomUUID();
   const name = normalizeClientName(args.clientName);
-  await env.DB.prepare(`INSERT INTO account_agents (id,user_id,client_id,client_name,budget_micros,allow_unknown_cost,allow_delete,created_at)
-    VALUES (?,?,?,?,?,?,?,?)`)
-    .bind(id, args.userId, args.clientId, name, toMicros(args.settings.budgetUsd), args.settings.allowUnknownCost ? 1 : 0, args.settings.allowDelete ? 1 : 0, now).run();
+  await env.DB.prepare(`INSERT INTO account_agents (id,user_id,client_id,client_name,budget_micros,allow_unknown_cost,allow_delete,allow_character_edits,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`)
+    .bind(id, args.userId, args.clientId, name, toMicros(args.settings.budgetUsd), args.settings.allowUnknownCost ? 1 : 0, args.settings.allowDelete ? 1 : 0,
+      args.settings.allowCharacterEdits ? 1 : 0, now).run();
   return (await env.DB.prepare('SELECT * FROM account_agents WHERE id = ?').bind(id).first<AgentRow>())!;
 }
 
@@ -69,9 +81,11 @@ export async function touchAgent(env: Env, agentId: string, now = Date.now()) {
     .bind(now, agentId, now - 60_000).run();
 }
 
+/** A setting left out (`allowCharacterEdits` from a page that predates it) keeps its stored value. */
 export async function updateAgent(env: Env, userId: string, agentId: string, settings: AgentSettings): Promise<boolean> {
-  const updated = await env.DB.prepare('UPDATE account_agents SET budget_micros = ?, allow_unknown_cost = ?, allow_delete = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
-    .bind(toMicros(settings.budgetUsd), settings.allowUnknownCost ? 1 : 0, settings.allowDelete ? 1 : 0, agentId, userId).run();
+  const characterEdits = settings.allowCharacterEdits === undefined ? null : settings.allowCharacterEdits ? 1 : 0;
+  const updated = await env.DB.prepare('UPDATE account_agents SET budget_micros = ?, allow_unknown_cost = ?, allow_delete = ?, allow_character_edits = COALESCE(?, allow_character_edits) WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+    .bind(toMicros(settings.budgetUsd), settings.allowUnknownCost ? 1 : 0, settings.allowDelete ? 1 : 0, characterEdits, agentId, userId).run();
   return Boolean(updated.meta.changes);
 }
 

@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from '../security';
-import { handleScore, SCORER_RUN_TIMEOUT_MS, toResponse, type ScorerContainer } from './container-core';
+import { handleScore, SCORER_RUN_TIMEOUT_MS, scorerPath, toResponse, type ScorerContainer } from './container-core';
 
 /**
  * One instance per account: scoreAgentJob addresses it by owner id, so a
@@ -20,6 +20,6 @@ export class FaceScorerContainer extends DurableObject<Env> {
       state: this.state,
       allowedOrigin: this.env.PUBLIC_WORKER_ORIGIN,
       sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    }, body, signal));
+    }, body, signal, scorerPath(request.url)));
   }
 }

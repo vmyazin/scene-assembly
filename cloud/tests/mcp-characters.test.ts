@@ -10,9 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudJobRequest } from '../../lib/account/contracts';
 import { castDisabledReason, compileScene, type CompiledScene } from '../../lib/characters/compile';
-import { handleKey } from '../../lib/characters/handle';
 import { matchDisplayScore } from '../../lib/characters/thresholds';
-import type { Character } from '../../lib/characters/types';
 import type { ScoreServiceRequest } from '../../lib/characters/scorer/protocol';
 import { MARA, SHARED_SCENE, TOMAS, character as fixtureCharacter, view } from '../../tests/characters/fixtures';
 import { canAccessCharacter, deleteCharacter, publicCharacterMedia } from '../src/characters';
@@ -24,6 +22,7 @@ import { writeMatches } from '../src/scoring/scores';
 import type { Env } from '../src/security';
 import { accountCall, agentEnv, connectProvider, OWNER, seedAgent, seedUser, signIn } from './agent-fixtures';
 import { connectAgent, fakeTime, structured } from './mcp-harness';
+import { seedCharacter, viewBytes } from './character-fixtures';
 
 const OTHER = 'other';
 const NADIA = fixtureCharacter({ id: 'nadia', name: 'Nadia', handle: 'Nadia', views: [view('nadia-master', 'master')] });
@@ -31,33 +30,6 @@ const WEBP_OUT = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 9, 9]);
 const images = () => ({
   input: () => ({ transform() { return this; }, output: async () => ({ response: () => new Response(WEBP_OUT), contentType: () => 'image/webp' }) }),
 }) as never;
-
-/** Distinct bytes per view, so a staged copy can be traced back to the view it came from. */
-function viewBytes(characterId: string, viewId: string, length: number): Uint8Array {
-  const bytes = new Uint8Array(length);
-  const label = new TextEncoder().encode(`${characterId}/${viewId}`);
-  bytes.set(label.subarray(0, length));
-  return bytes;
-}
-
-/** An account character as the Worker stores it, every view uploaded. */
-function seedCharacter(db: DatabaseSync, objects: Map<string, { bytes: Uint8Array; contentType: string }>, character: Character, owner = OWNER) {
-  db.prepare(`INSERT INTO account_characters (id,user_id,visibility,client_id,client_revision,handle,handle_key,name,origin,description,description_locked_at,master_view_id,master_locked_at,real_person_consent_at,voice_consent_at,scorer,revision,deleted,created_at,updated_at)
-    VALUES (?,?,'private',?,1,?,?,?,?,?,?,?,?,NULL,NULL,NULL,1,0,?,?)`)
-    .run(character.id, owner, `client-${character.id}`, character.handle, handleKey(character.handle), character.name, character.origin, character.description,
-      character.descriptionLockedAt, character.masterViewId, character.masterLockedAt, character.createdAt, character.updatedAt);
-  for (const item of character.views) {
-    const key = `accounts/${owner}/characters/${character.id}/${item.id}`;
-    db.prepare(`INSERT INTO account_character_views (id,character_id,user_id,view_id,slot,object_key,mime_type,bytes,width,height,origin,match_cosine,state,deleted,added_at,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'ready',0,?,?)`)
-      .run(`${character.id}:${item.id}`, character.id, owner, item.id, item.slot, key, item.mimeType, item.bytes, item.width, item.height, item.origin, item.match, item.addedAt, item.addedAt);
-    objects.set(key, { bytes: viewBytes(character.id, item.id, item.bytes), contentType: item.mimeType });
-  }
-  character.looks.forEach((look, position) => {
-    db.prepare('INSERT INTO account_character_looks (character_id,look_id,position,label,description,view_id) VALUES (?,?,?,?,?,?)')
-      .run(character.id, look.id, position, look.label, look.description, look.viewId ?? null);
-  });
-}
 
 function setup(extra: Partial<Env> = {}) {
   const create = vi.fn(async () => ({}));
@@ -142,7 +114,7 @@ describe('list_characters and get_character', () => {
     // Only connected providers, only models that take reference images.
     expect(new Set(out.models.map(model => model.provider))).toEqual(new Set(['runware', 'atlas']));
     expect(out.models).toEqual(expect.arrayContaining([
-      expect.objectContaining({ provider: 'runware', modelId: 'alibaba:wan@3.0', referenceCapacity: 5, viewsSent: 4 }),
+      expect.objectContaining({ provider: 'runware', modelId: 'alibaba:wan@3.0', referenceCapacity: 10, viewsSent: 4 }), // vendor ten: views go by cached Runware media id
       expect.objectContaining({ provider: 'atlas', modelId: KLING.modelId, referenceCapacity: 10, viewsSent: 4 }),
     ]));
     expect(out.models.some(model => model.modelId === FLUX.modelId)).toBe(false);
@@ -187,11 +159,11 @@ describe('another account\'s characters', () => {
   });
 });
 
-describe('no character write tools', () => {
-  it('offers only the two read tools, to every agent whatever it was allowed', async () => {
-    const characterTools = TOOLS.filter(tool => /character/.test(tool.name));
-    expect(characterTools.map(tool => tool.name)).toEqual(['list_characters', 'get_character']);
-    for (const tool of characterTools) {
+describe('character tools by consent', () => {
+  it('offers only the two read tools unless the person allowed changing characters, and never a create, edit or delete tool', async () => {
+    const readTools = TOOLS.filter(tool => /character/.test(tool.name) && !tool.available);
+    expect(readTools.map(tool => tool.name)).toEqual(['list_characters', 'get_character']);
+    for (const tool of readTools) {
       expect(tool.kind).toBe('read');
       expect(tool.annotations.readOnlyHint).toBe(true);
     }
@@ -199,7 +171,10 @@ describe('no character write tools', () => {
     const trusted = await connectAgent(env, await seedAgent(env, { allowDelete: true, allowUnknownCost: true }, OWNER, 'Trusted'));
     const names = (await trusted.listTools()).tools.map(tool => tool.name);
     expect(names.filter(name => /character/.test(name))).toEqual(['list_characters', 'get_character']);
-    expect(names.filter(name => /^(create|add|update|edit|delete|remove|rename)_character/.test(name))).toEqual([]);
+    const editor = await connectAgent(env, await seedAgent(env, { allowCharacterEdits: true }, OWNER, 'Editor'));
+    const editorNames = (await editor.listTools()).tools.map(tool => tool.name);
+    expect(editorNames.filter(name => /character/.test(name))).toEqual(['list_characters', 'get_character', 'add_character_view', 'fill_character_angle']);
+    for (const list of [names, editorNames]) expect(list.filter(name => /^(create|update|edit|delete|remove|rename|replace)_character/.test(name))).toEqual([]);
   });
 });
 
@@ -245,8 +220,10 @@ describe('estimate_cost and generate compile exactly as the studio does', () => 
     const estimate = structured<{ compiled: { prompt: string; slots: unknown[]; referencesStartAt: number } }>(
       await client.callTool({ name: 'estimate_cost', arguments: { ...WAN, ...sharedArgs, references: [{ uploadId: staged.uploadId }] } }));
     expect(estimate.compiled.prompt).toBe(browser.prompt);
-    expect(estimate.compiled.slots).toHaveLength(4);
-    expect(estimate.compiled.referencesStartAt).toBe(4);
+    // Wan 3.0 on Runware takes cached media ids, so it compiles against its vendor ten, less the agent's one.
+    expect(browser.capacity).toBe(9);
+    expect(estimate.compiled.slots).toHaveLength(browser.images.length);
+    expect(estimate.compiled.referencesStartAt).toBe(browser.looseReferenceOffset);
 
     const put = await publicMedia(new Request(staged.putUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: Uint8Array.from([1, 2, 3, 4]) }), env);
     expect(put?.status).toBe(200);
@@ -255,8 +232,8 @@ describe('estimate_cost and generate compile exactly as the studio does', () => 
     const request = JSON.parse(jobRows(db)[0].request_json) as CloudJobRequest;
     expect(request.prompt).toBe(browser.prompt);
     // Character views first, then the agent's own reference: the order the tokens assume.
-    expect(request.referenceIds).toHaveLength(5);
-    expect(request.referenceIds[4]).toBe(staged.uploadId);
+    expect(request.referenceIds).toHaveLength(browser.images.length + 1);
+    expect(request.referenceIds[browser.images.length]).toBe(staged.uploadId);
   });
 
   it('resolves an @handle in the prompt alone, and leaves vendor tokens and unknown words as text', async () => {

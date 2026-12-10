@@ -19,6 +19,12 @@ vi.mock('@/lib/providers/browser', async (original) => ({
   ...(await original<typeof import('@/lib/providers/browser')>()),
   ...providers,
 }));
+// Runware's media store: each upload answers a fresh UUID. No network.
+const uploads = vi.hoisted(() => ({ uploadRunwareMedia: vi.fn() }));
+vi.mock('@/lib/providers/upload-video', async (original) => ({
+  ...(await original<typeof import('@/lib/providers/upload-video')>()),
+  ...uploads,
+}));
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), message: vi.fn() }) }));
 
 import ProviderVideoWorkspace from '@/components/ProviderVideoWorkspace';
@@ -64,6 +70,8 @@ beforeEach(() => {
   useDraftStore.setState({ prompt: '', references: [], controlValues: {} });
   useProviderJobsStore.getState().clearJobs();
   providers.submitProviderVideo.mockResolvedValue('task-1');
+  let uploaded = 0;
+  uploads.uploadRunwareMedia.mockImplementation(async () => `00000000-0000-4000-8000-${String(++uploaded).padStart(12, '0')}`);
   // The job stays queued: these tests are about what was sent.
   providers.getProviderVideoStatus.mockReturnValue(new Promise(() => {}));
 });
@@ -136,9 +144,10 @@ describe('cast strip and @mention', () => {
 
     const chips = screen.getAllByTestId('cast-chip');
     expect(chips.map((chip) => chip.textContent)).toEqual([expect.stringContaining('Mara'), expect.stringContaining('Tomas')]);
-    // Wan 3.0 takes five images: both masters, then angles in turn.
-    expect(chips[0]).toHaveTextContent('· 3 of 4');
-    expect(chips[1]).toHaveTextContent('· 2 of 3');
+    // Wan 3.0 on Runware takes ten images once views go by cached media id, so
+    // every view fits (it was five inline, which left Mara at 3 of 4).
+    expect(chips[0]).toHaveTextContent('· 4 of 4');
+    expect(chips[1]).toHaveTextContent('· 3 of 3');
     // The person's own references would be numbered after the cast's.
     expect(screen.queryByText('Add at least one character view.')).not.toBeInTheDocument();
   });
@@ -201,8 +210,10 @@ describe('compile at submit', () => {
     expect(sent.prompt).toMatch(/^Mara is the person in Image 1, also shown in /);
     expect(sent.prompt).not.toContain('@Mara');
     // Master and the three angles; the outfit image only goes with its look.
+    // Wan 3.0 takes Runware media ids, so each view was uploaded once and sent by id.
     expect(sent.images).toHaveLength(4);
-    expect(sent.images.every((image: string) => image.startsWith('data:image/webp'))).toBe(true);
+    expect(sent.images.every((image: string) => /^[0-9a-f-]{36}$/.test(image))).toBe(true);
+    expect(uploads.uploadRunwareMedia).toHaveBeenCalledTimes(4);
 
     const job = useProviderJobsStore.getState().jobs[0];
     expect(job.inputMode).toBe('reference');
@@ -222,5 +233,88 @@ describe('compile at submit', () => {
     const sent = providers.submitProviderVideo.mock.calls[0][0];
     expect(sent).toMatchObject({ prompt: 'A lighthouse at dusk', inputMode: 'text', model: LTX, images: [] });
     expect(useProviderJobsStore.getState().jobs[0].cast).toBeUndefined();
+  });
+});
+
+describe('provider media cache', () => {
+  const mara = () => useCharacterStore.getState().browser.find((item) => item.id === 'mara')!;
+  const generate = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Generate video/ }));
+    });
+  };
+
+  it('uploads a view once per key and sends the cached id next time, without making a new revision', async () => {
+    useAppStore.setState({ runwareVideoModel: WAN });
+    useDraftStore.setState({ prompt: '@Mara walks through the rain' });
+    const before = mara();
+    renderWorkspace('reference');
+
+    await generate();
+    await waitFor(() => expect(providers.submitProviderVideo).toHaveBeenCalledTimes(1));
+    const first = providers.submitProviderVideo.mock.calls[0][0].images as string[];
+    await waitFor(() => expect(mara().providerMedia).toHaveLength(4));
+    const refs = mara().providerMedia;
+    expect(refs.map((ref) => ref.remoteId)).toEqual(first);
+    expect(refs.every((ref) => ref.provider === 'runware' && ref.kind === 'media-uuid' && /^key:[0-9a-f]{32}$/.test(ref.connection) && /^[0-9a-f]{64}$/.test(ref.contentHash))).toBe(true);
+    // The key itself is never what the cache stores.
+    expect(JSON.stringify(refs)).not.toContain('rw-key');
+    expect(mara().revision).toBe(before.revision);
+    expect(mara().updatedAt).toBe(before.updatedAt);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Generate video/ })).toBeEnabled());
+    await generate();
+    await waitFor(() => expect(providers.submitProviderVideo).toHaveBeenCalledTimes(2));
+    expect(providers.submitProviderVideo.mock.calls[1][0].images).toEqual(first);
+    expect(uploads.uploadRunwareMedia).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not reuse an id made under another key', async () => {
+    useAppStore.setState({ runwareVideoModel: WAN });
+    useDraftStore.setState({ prompt: '@Mara walks through the rain' });
+    renderWorkspace('reference');
+    await generate();
+    await waitFor(() => expect(mara().providerMedia).toHaveLength(4));
+
+    act(() => useAppStore.setState({ runwareApiKey: 'another-key' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Generate video/ })).toBeEnabled());
+    await generate();
+    await waitFor(() => expect(providers.submitProviderVideo).toHaveBeenCalledTimes(2));
+    expect(uploads.uploadRunwareMedia).toHaveBeenCalledTimes(8);
+    expect(new Set(mara().providerMedia.map((ref) => ref.connection)).size).toBe(2);
+  });
+
+  it('falls back to sending the image when Runware refuses a cached id as stale, and forgets it', async () => {
+    useAppStore.setState({ runwareVideoModel: WAN });
+    useDraftStore.setState({ prompt: '@Mara walks through the rain' });
+    renderWorkspace('reference');
+    await generate();
+    await waitFor(() => expect(mara().providerMedia).toHaveLength(4));
+    const cached = mara().providerMedia.map((ref) => ref.remoteId);
+
+    const { RouteError } = await import('@/lib/providers/route-error');
+    providers.submitProviderVideo
+      .mockRejectedValueOnce(new RouteError('Invalid media UUID.', 400, 'inputs.referenceImages'))
+      .mockResolvedValueOnce('task-2');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Generate video/ })).toBeEnabled());
+    await generate();
+    await waitFor(() => expect(providers.submitProviderVideo).toHaveBeenCalledTimes(3));
+    expect(providers.submitProviderVideo.mock.calls[1][0].images).toEqual(cached);
+    const retried = providers.submitProviderVideo.mock.calls[2][0].images as string[];
+    // Four stale ids, an inline budget of five: every image goes as itself.
+    expect(retried.every((image) => image.startsWith('data:image/webp'))).toBe(true);
+    await waitFor(() => expect(mara().providerMedia).toHaveLength(0));
+  });
+
+  it('keeps sending inline images to a Model that takes no media id', async () => {
+    useAppStore.setState({ videoEngine: 'atlas', atlasApiKey: 'at-key', atlasVideoModel: 'bytedance/seedance-2.5/reference-to-video' } as never);
+    useDraftStore.setState({ prompt: '@Mara walks through the rain' });
+    render(<ProviderVideoWorkspace provider="atlas" label="Atlas Cloud" inputMode="reference" onBack={() => undefined} onOpenConnections={() => undefined} />);
+    await generate();
+    await waitFor(() => expect(providers.submitProviderVideo).toHaveBeenCalledTimes(1));
+    const sent = providers.submitProviderVideo.mock.calls[0][0];
+    expect(sent.images.every((image: string) => image.startsWith('data:image/webp'))).toBe(true);
+    expect(uploads.uploadRunwareMedia).not.toHaveBeenCalled();
+    expect(mara().providerMedia).toEqual([]);
   });
 });

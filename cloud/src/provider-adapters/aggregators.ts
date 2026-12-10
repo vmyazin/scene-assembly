@@ -16,6 +16,8 @@ import { inputUrls } from '../uploads';
 import { credentials } from './queued';
 import { inlineReferences, inlineInputs, recoverStagedImage, stageImage } from './media';
 import { isLocal } from '../security';
+import { forgetStaleCastMedia, submitCastWithMediaCache } from '../character-media';
+import { isStaleMediaTaskError } from '../../../lib/characters/provider-media';
 import { jobInputIds } from '../../../lib/account/contracts';
 import { moderationValueError } from '../../../lib/moderation/values';
 import { moderationCapability } from '../../../lib/moderation/capabilities';
@@ -298,6 +300,15 @@ export const aggregatorAdapter: GenerationAdapter = {
     let referenceVideos = provider === 'comet' ? [] : common.images.slice(r.referenceIds.length, r.referenceIds.length + videoIds.length);
     let referenceAudios = provider === 'comet' ? [] : common.images.slice(r.referenceIds.length + videoIds.length, r.referenceIds.length + videoIds.length + audioIds.length);
     common.images = common.images.slice(0, r.referenceIds.length);
+    // Shot chaining tier 2: the earlier shot's frame sits right after the cast's
+    // images (`ResultChain`) and goes as the first frame, beside the references.
+    // validateRequest allowed it only where the catalog `combinesWithFrames`.
+    let firstFrame: string | undefined;
+    if (provider === 'runware' && r.cast?.chain?.tier === 'first-frame') {
+      const at = r.cast.members.reduce((total, member) => total + member.viewIds.length, 0);
+      firstFrame = common.images[at];
+      common.images = [...common.images.slice(0, at), ...common.images.slice(at + 1)];
+    }
     const storedMedia: string[] = [];
     try {
       if (provider === 'runware' && isLocal(env) && (videoIds.length > 0 || audioIds.length > 0)) {
@@ -312,16 +323,19 @@ export const aggregatorAdapter: GenerationAdapter = {
       }
       const size = resolveSize(provider, r.modelId, r.values.size as string | undefined);
       const create = provider === 'piapi' ? piapiCreateVideo : provider === 'runware' ? runwareCreateVideo : provider === 'comet' ? cometCreateVideo : atlasCreateVideo;
-      const result = await create({
-        ...common, inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
+      // A Runware cast goes by cached media id where the Model's page documents
+      // one (cloud/src/character-media.ts); anything else is sent unchanged.
+      const sent = await submitCastWithMediaCache(env, job, r, common.apiKey, common.images, images => create({
+        ...common, images, ...(firstFrame ? {firstFrame} : {}), inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
         inputField: resolveVideoInput(provider, r.modelId, r.inputMode)?.field,
         durationSeconds: resolveDuration(provider, r.modelId, r.values.durationSeconds as number | undefined, r.inputMode),
         width: size?.width, height: size?.height, resolution: size?.preset,
         ...(referenceVideos.length > 0 ? {referenceVideos} : {}),
         ...(referenceAudios.length > 0 ? {referenceAudios} : {}),
         ...(r.values.draft === true ? {draft: true} : {}),
-      });
-      return {handle: {id: result.taskId, ...(storedMedia.length ? {storedMedia} : {})}};
+      }), storedMedia);
+      const result = sent.result;
+      return {handle: {id: result.taskId, ...(storedMedia.length ? {storedMedia} : {}), ...(sent.castMedia.length ? {castMedia: sent.castMedia} : {})}};
     } catch (error) {
       await releaseStored(common.apiKey, storedMedia);
       throw error;
@@ -336,6 +350,9 @@ export const aggregatorAdapter: GenerationAdapter = {
       const apiKey = await credentials(env, job);
       for (const id of stored) await runwareDeleteMedia(apiKey, id).catch(() => {});
     }
+    // Cached cast ids stay after the task: that is the cache. Only a task that
+    // failed on an id the provider no longer has drops them, so the next run uploads again.
+    if (result.state === 'error' && handle.castMedia?.length && isStaleMediaTaskError(result.error)) await forgetStaleCastMedia(env, job, handle.castMedia);
     if (result.state === 'error') return {state: 'failed', ...(result.error ? {reason: result.error} : {})};
     if (result.state !== 'success') return {state: 'running'};
     if (!result.urls.length) throw new Error('Missing output');

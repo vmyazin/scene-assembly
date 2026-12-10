@@ -31,7 +31,15 @@ export interface EditReferenceTrayProps {
   frameAnchorLimits?: { min: number; max: number; step: number };
   anchors?: Record<string, { choice: FrameAnchorChoice; timestamp: string }>;
   onAnchorChange?: (id: string, next: { choice: FrameAnchorChoice; timestamp: string }) => void;
+  /**
+   * What the scene's characters already take (lib/characters/compile.ts sends
+   * them first): elements, plain images and files. The person's own elements
+   * and images are named after them and share the same maximum.
+   */
+  cast?: { elements: number; images: number; files: number };
 }
+
+const NO_CAST = { elements: 0, images: 0, files: 0 };
 
 function stillFrom(file: File): EditStill {
   return { id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file) };
@@ -58,7 +66,8 @@ function probeAudioDuration(file: File): Promise<number> {
   });
 }
 
-function fileCount(draft: EditReferenceDraft): number {
+/** Image files the person attached in the tray, elements' stills included. */
+export function editDraftFileCount(draft: EditReferenceDraft): number {
   const elements = draft.elements.reduce((sum, element) => sum + (element.frontal ? 1 : 0) + element.angles.length, 0);
   const frames = draft.guide === 'keyframes' ? draft.keyframes.length : draft.startImage ? 1 : 0;
   return draft.images.length + elements + frames + draft.persons.length + (draft.litSphere ? 1 : 0);
@@ -77,7 +86,7 @@ function Thumb({ still, label, onRemove, disabled }: { still: EditStill; label: 
   );
 }
 
-export default function EditReferenceTray({ spec, draft, onChange, disabled, fileCap, promptSyntax, frameAnchorLimits, anchors, onAnchorChange }: EditReferenceTrayProps) {
+export default function EditReferenceTray({ spec, draft, onChange, disabled, fileCap, promptSyntax, frameAnchorLimits, anchors, onAnchorChange, cast = NO_CAST }: EditReferenceTrayProps) {
   const imageInput = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   const audioRequest = useRef(0);
@@ -85,12 +94,21 @@ export default function EditReferenceTray({ spec, draft, onChange, disabled, fil
   // The workspace owns the draft, including across a mode change that unmounts
   // this tray, so it is the one that revokes previews.
   useEffect(() => () => { alive.current = false; }, []);
-  const used = fileCount(draft);
+  const used = editDraftFileCount(draft) + cast.files;
   const room = Math.max(0, fileCap - used);
   const capped = fileCap < (spec.keyframes?.max ?? fileCap);
 
+  const castSlots = cast.elements + cast.images;
+  const slotsUsed = draft.images.length + draft.elements.length + castSlots;
+  // Plain images stop at the image cap, and on an element Model at the combined maximum too.
+  const imageRoom = Math.max(0, Math.min(
+    (spec.images?.max ?? 0) - draft.images.length - cast.images,
+    spec.elements ? spec.elements.combinedMax - slotsUsed : Number.POSITIVE_INFINITY,
+  ));
+  const elementName = (index: number) => `@Element${cast.elements + index + 1}`;
+
   const addImages = (files: File[]) => {
-    const next = files.slice(0, Math.min(room, (spec.images?.max ?? 0) - draft.images.length)).map(stillFrom);
+    const next = files.slice(0, Math.min(room, imageRoom)).map(stillFrom);
     if (next.length) onChange({ ...draft, images: [...draft.images, ...next] });
   };
 
@@ -100,18 +118,19 @@ export default function EditReferenceTray({ spec, draft, onChange, disabled, fil
         <div className="space-y-2">
           <h3 className="display text-base font-semibold">Reference images</h3>
           <p className="text-xs text-[var(--foreground-muted)]">
-            Up to {spec.images.max}. Address them as {editImageToken(promptSyntax, 0)}
-            {spec.images.max > 1 ? `, ${editImageToken(promptSyntax, 1)}` : ''}.
+            Up to {spec.images.max}. Address them as {editImageToken(promptSyntax, cast.images)}
+            {spec.images.max > 1 ? `, ${editImageToken(promptSyntax, cast.images + 1)}` : ''}.
+            {cast.images > 0 && ` ${editImageToken(promptSyntax, 0)}${cast.images > 1 ? ` to ${editImageToken(promptSyntax, cast.images - 1)}` : ''} ${cast.images === 1 ? 'is' : 'are'} the scene's characters.`}
           </p>
           <div className="flex flex-wrap gap-2">
             {draft.images.map((still, index) => (
-              <Thumb key={still.id} still={still} label={editImageToken(promptSyntax, index)} disabled={disabled} onRemove={() => {
+              <Thumb key={still.id} still={still} label={editImageToken(promptSyntax, cast.images + index)} disabled={disabled} onRemove={() => {
                 revoke(still);
                 onChange({ ...draft, images: draft.images.filter((item) => item.id !== still.id) });
               }} />
             ))}
           </div>
-          {draft.images.length < spec.images.max && (
+          {imageRoom > 0 && (
             <label className="btn-secondary inline-flex cursor-pointer">
               Add image
               <input ref={imageInput} type="file" accept={IMAGE_ACCEPT} multiple={spec.images.max > 1} className="sr-only" disabled={disabled || room === 0} onChange={(event) => {
@@ -145,13 +164,16 @@ export default function EditReferenceTray({ spec, draft, onChange, disabled, fil
         <div className="space-y-2" data-testid="edit-elements">
           <h3 className="display text-base font-semibold">Elements</h3>
           <p className="text-xs text-[var(--foreground-muted)]">
-            Images and elements together can be at most {spec.elements.combinedMax}. Each element is a front view plus {spec.elements.minAngles} to {spec.elements.maxAngles} angle images. Address an element as @Element1.
+            Images and elements together can be at most {spec.elements.combinedMax}. Each element is a front view plus {spec.elements.minAngles} to {spec.elements.maxAngles} angle images. Address an element as {elementName(0)}.
+            {cast.elements > 0 && ` @Element1${cast.elements > 1 ? ` to @Element${cast.elements}` : ''} ${cast.elements === 1 ? 'is' : 'are'} the scene's characters.`}
           </p>
-          <p className="text-xs text-[var(--foreground-muted)]">{draft.images.length + draft.elements.length} of {spec.elements.combinedMax} reference slots used.</p>
+          <p className="text-xs text-[var(--foreground-muted)]">
+            {slotsUsed} of {spec.elements.combinedMax} reference slots used{castSlots > 0 ? `, ${castSlots} by characters` : ''}.
+          </p>
           {draft.elements.map((element, index) => (
             <div key={element.id} className="space-y-2 rounded-lg border border-[var(--border)] p-3">
               <div className="flex items-center justify-between">
-                <p className="text-sm font-medium">@Element{index + 1}</p>
+                <p className="text-sm font-medium">{elementName(index)}</p>
                 <button type="button" className="btn-secondary" disabled={disabled} onClick={() => {
                   revoke(element.frontal);
                   element.angles.forEach(revoke);
@@ -191,7 +213,7 @@ export default function EditReferenceTray({ spec, draft, onChange, disabled, fil
               </div>
             </div>
           ))}
-          {draft.images.length + draft.elements.length < spec.elements.combinedMax && (
+          {slotsUsed < spec.elements.combinedMax && (
             <button type="button" className="btn-secondary" disabled={disabled} onClick={() => onChange({ ...draft, elements: [...draft.elements, { id: crypto.randomUUID(), frontal: null, angles: [] }] })}>Add element</button>
           )}
         </div>

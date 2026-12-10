@@ -63,17 +63,18 @@ A connection lasts 30 days from the day you approve it and is not extended by us
 
 ## What you approve
 
-The consent page shows the name the client gave itself, marked unverified, and the address it returns to. It lists what the agent will be able to do: start image and video jobs with your connected keys; cancel, resume or stop tracking jobs, including ones you started in the browser; copy files from any web link into your account's temporary storage; see your jobs, library and spend; see your characters and use them in scenes; and read your providers' remaining balances. It cannot see or change your provider keys, and it cannot create, change or delete characters.
+The consent page shows the name the client gave itself, marked unverified, and the address it returns to. It lists what the agent will be able to do: start image and video jobs with your connected keys; cancel, resume or stop tracking jobs, including ones you started in the browser; copy files from any web link into your account's temporary storage; see your jobs, library and spend; see your characters and use them in scenes; and read your providers' remaining balances. It cannot see or change your provider keys, and it cannot create or delete characters. It changes a character only if you allow it, below.
 
 Results an agent makes with one of your characters are compared to that character's master image on Scene Assembly's servers, to give each result a match score. Only the score is kept. Results you make in the browser are still scored in your browser.
 
-You choose three things:
+You choose four things:
 
 - **Spend limit per 24 hours.** In US dollars, from $0.50 to $500. The default is $5. A job that would go over the limit is refused before it starts.
 - **Allow models without a published price.** Off by default. Some models have no price Scene Assembly can know before they run: every model from Kie.ai, Runware, CometAPI, Cloudflare and Pollinations, and some fal.ai and Atlas Cloud models. These runs count toward the limit only once the provider reports what they cost, so the limit cannot stop them in advance. That is why the default is off. The consent page names the connected providers this affects.
 - **Allow deleting files from your library.** Off by default. Without it the agent is not offered `delete_asset` at all.
+- **Allow changing characters.** Off by default. With it the agent is offered `add_character_view` and `fill_character_angle`, which add an angle to an empty slot of one of your characters: an image from your library, or one the agent generates and pays for within the spend limit. Each must match the character's master image before it joins. Even with this on, an agent can never create or delete a character, replace an angle that already has an image, or change the master image or the description. Without it neither tool is offered.
 
-To change these later, open the Connected agents panel on your account page, edit the limit or the switches, and save. The change applies to the agent's next call, though a client may keep showing an old tool list, with or without `delete_asset`, until it reconnects. Disconnect is in the same panel and also takes effect on the agent's next call, which fails with HTTP 401. Jobs the agent already started keep running and stay in your library.
+To change these later, open the Connected agents panel on your account page, edit the limit or the switches, and save. The change applies to the agent's next call, though a client may keep showing an old tool list, with or without `delete_asset`, `add_character_view` and `fill_character_angle`, until it reconnects. Disconnect is in the same panel and also takes effect on the agent's next call, which fails with HTTP 401. Jobs the agent already started keep running and stay in your library.
 
 ## The usual loop
 
@@ -173,15 +174,15 @@ References go in order. `list_models` gives each mode's minimum and maximum coun
 
 ## Characters
 
-Characters are reusable people you set up in the Scene Assembly studio: a locked face description, a master image, up to four angle views, and optional looks (outfits). An agent can list them, read them and put them in a scene. It cannot create, change or delete them; that happens in the studio only. Only characters saved to your account are visible to agents. A character kept only in your browser is not.
+Characters are reusable people you set up in the Scene Assembly studio: a locked face description, a master image, up to four angle views, and optional looks (outfits). An agent can list them, read them and put them in a scene. It cannot create or delete them; that happens in the studio only. If you allowed it to change characters, it can also add angles (see [Adding angles](#adding-angles)). Only characters saved to your account are visible to agents. A character kept only in your browser is not.
 
-1. **Find one.** `list_characters` returns each character's `characterId`, `name`, `handle`, `description`, `looks` (`lookId` and `label`), how many `views` it has, its `strength` (`good`, `great` or `best`), and `master` with a short-lived `thumbnailUrl` to a 256 px image. `get_character` returns one in full: each look's outfit description, its view slots, the master inline as a small WebP, and `models`, every model on a connected provider that can take it, with `referenceCapacity` and `viewsSent` (how many of its images that model is sent when it is the only character in the scene).
+1. **Find one.** `list_characters` returns each character's `characterId`, `name`, `handle`, `description`, `looks` (`lookId` and `label`), how many `views` it has, its `strength` (`good`, `great` or `best`), and `master` with a short-lived `thumbnailUrl` to a 256 px image. `get_character` returns one in full: each look's outfit description, its view slots, the master inline as a small WebP, and `models`, every model on a connected provider that can take it, with the `inputMode` to run it in, `referenceCapacity` and `viewsSent` (how many of its images that model is sent when it is the only character in the scene). A model with `characterGroups: "elements"` is a fal.ai edit model that takes each character as its own element: it runs in `edit` mode on a `sourceVideo`, and `referenceCapacity` counts characters and your own reference images together.
 
    ```json
    { "handle": "Mara" }
    ```
 
-2. **Price the scene.** Pass `characters` to `estimate_cost`, or write `@handle` in the prompt; both give the same result. Each entry is `{ "characterId": … }` or `{ "handle": … }`, with an optional `lookId`. The run must use `inputMode: "reference"` on a model `get_character` lists. The response has `compiled`: the prompt that will be sent, which view of which character sits in which reference slot (`slots`), how many views each character gets (`characters`), anything that did not fit (`dropped`), warnings, and `referencesStartAt`, where your own `references` begin.
+2. **Price the scene.** Pass `characters` to `estimate_cost`, or write `@handle` in the prompt; both give the same result. Each entry is `{ "characterId": … }` or `{ "handle": … }`, with an optional `lookId`. The run must use the `inputMode` that `get_character` lists for the model: `reference`, or `edit` on an element model. The response has `compiled`: the prompt that will be sent, which view of which character sits in which reference slot (`slots`), how many views each character gets (`characters`), anything that did not fit (`dropped`), warnings, and `referencesStartAt`, where your own `references` begin.
 
    ```json
    { "provider": "runware", "modelId": "alibaba:wan@3.0", "mediaType": "video", "inputMode": "reference", "prompt": "@Mara hands @Tomas the umbrella outside the station.", "characters": [{ "characterId": "<from list_characters>", "lookId": "<from list_characters>" }] }
@@ -192,11 +193,27 @@ Characters are reusable people you set up in the Scene Assembly studio: a locked
 How a scene is compiled, the same way the studio does it:
 
 - Each character's master image goes first, in cast order, then the image of each chosen look, then the angle views, one per character in turn, until the model's reference slots are full. Your own `references` take slots too and come after the character images.
+- On Runware models that accept stored media, each character image is uploaded once to the media storage of the account's connected Runware key and sent by id after that, so those models take as many images as Runware lists for them, up to 16 a job. `referenceCapacity` already counts this. Removing a view or deleting the character in the studio deletes those copies. If Runware no longer has a copy, the image is sent directly instead.
 - The prompt starts with one line per character naming the image tokens that show them, followed by the locked face description and the look's outfit description, word for word. Each `@handle` in your prompt becomes the name and its master image token. An `@word` that names no character, such as `@Image1`, is left as written.
-- If a model cannot take the scene, the call is refused with `invalid_field` before anything is charged: a model without reference images (the message is the same one the studio shows), a mode other than `reference`, more characters than reference slots, or a prompt too long once the character lines are added. `field` says which argument to change. An unknown `characterId`, `handle` or one from another account is `not_found`.
+- If a model cannot take the scene, the call is refused with `invalid_field` before anything is charged: a model without reference images (the message is the same one the studio shows), a mode other than the one `get_character` lists, more characters than reference slots, or a prompt too long once the character lines are added. `field` says which argument to change. An unknown `characterId`, `handle` or one from another account is `not_found`.
+- On an element model each character becomes one element: the master as its front view and up to three angle views, named `@Element1`, `@Element2` in cast order, so several people in one edit stay apart. A character with no angle view cannot be an element and is sent as one reference image instead, with a warning. A look's image is a plain reference image. `compiled.elements` lists each element's token and slots, and `compiled.referencesFirstToken` is the token your own first reference image gets.
 - A model with no image-token syntax gets plain `Image 1` wording. With more than one character it may not be able to tell which image is which person, and `compiled.warnings` says so.
 
 **Match scores.** A saved result made with characters has `match` in `get_job` outputs, `list_assets` and `view_asset`: one entry per character with `characterId`, `name`, `score` (0 to 100), `drifted`, `status` and, for video, `weakestAtSeconds`. `status` is `pending` until the result has been scored, `scored` once it has a number, and `unavailable` when it cannot be scored (no face was found, or the character has been deleted). `drifted` means the face may not be the character's: look at the shot before using it, and generate again if it is wrong. For a job that is already saved, `get_job` with `waitSeconds` waits for a pending score instead of returning straight away. If the server cannot score a result, it stays `pending` until you next open that result in the studio, which scores it in the browser.
+
+**Continuing a shot.** Pass `chain: { "jobId": … }` to `generate` (and `estimate_cost`) to continue from an earlier shot: a saved video job on this account made with characters, in `reference` mode on a model `get_character` lists. Without `characters` or an `@handle` naming a character, the earlier shot's characters and looks are used. A chained shot has exactly the earlier shot's characters (looks may change), because the frame is checked against their master images only; anything else is `invalid_field` on `characters`. When `generate` runs, the earlier shot's last frame is compared to every character's master image on Scene Assembly's servers first. A frame where someone has drifted or is missing is never chained: the call is refused with `chain_drifted`, nothing is charged, and `matches` says who. If an earlier sampled frame still holds, the refusal gives `earlierFrameAtSeconds`, and `chain.useEarlierFrame: true` continues from that frame instead. If none holds, generate the earlier shot again. The frame is sent in one of two ways (`chain.tier`):
+
+- `first-frame`: the new shot opens on that frame and the characters are still sent as references. Only on a model whose `get_character` entry has `chainFirstFrame: true` (today Kling VIDEO 4.0 Flash on Runware). This is the default there.
+- `reference`: the frame is one more reference image, right after the character images, with the line "Continue from Image N: same framing, lighting and outfit." It carries the look forward rather than exact continuity. The default everywhere else.
+
+The frame takes one reference slot of its own, so one fewer angle view may fit. `estimate_cost` counts it and shows `compiled.chain` with its token and line; the frame itself is checked only by `generate`.
+
+### Adding angles
+
+Only when you allowed the agent to change characters. Agents fill empty angles only (`three-quarter-left`, `three-quarter-right`, `profile`, `full-body`); the master image is never replaced.
+
+- **`add_character_view`** takes a library image (`assetId`, PNG, JPEG or WebP) and a `slot`. The image is compared to the character's master image only, never to another angle, and joins only if it scores at least 60 (50 for `profile` and `full-body`, where faces are harder to read). A lower score, or no face, is refused with `below_admission` and nothing changes. The same file joins a character at most once, and a file you removed from a character cannot be added back by an agent.
+- **`fill_character_angle`** draws the missing angle with an image model from the master image and the angles the character already has. It is a paid job, priced and charged against the spend limit like `generate`, and an unpriced model needs "Allow models without a published price". `get_character` lists the empty slots and the models it can use with their price under `fill`; the default is FLUX 3.1 Image on Runware when connected, otherwise the cheapest priced model. When the job is saved, the image is compared to the master and added only at the same bar. `get_job` reports `fill`: `added`, `pending` (waiting for its match score), `refused` with the score, `not_added` (it matched, but the slot was filled meanwhile or the switch was turned off; `add_character_view` with its `assetId` tries again) or `removed`. The image stays in the library whatever the outcome.
 
 ## Budget
 
@@ -209,16 +226,18 @@ How a scene is compiled, the same way the studio does it:
 
 ## Tools
 
-The server offers 16 tools. `delete_asset` is offered only when you allowed the agent to delete files. No tool creates, changes or deletes a character.
+The server offers 18 tools. `delete_asset` is offered only when you allowed the agent to delete files, and `add_character_view` and `fill_character_angle` only when you allowed it to change characters. No tool creates or deletes a character.
 
 | Tool | What it does | Key inputs |
 | --- | --- | --- |
 | `list_models` | Models your connected providers can run. Filter by provider or model to get each mode's settings. | `provider`, `modelId`, `mediaType`, `inputMode` (all optional) |
 | `list_characters` | The account's characters, with handles, looks, how many views each has, and a short-lived thumbnail link. | None |
-| `get_character` | One character in full, its master inline, and the connected models that can take it. | `characterId` or `handle` |
+| `get_character` | One character in full, its master inline, and the connected models that can take it. With "Allow changing characters", also its empty angles and the fill models with their price. | `characterId` or `handle` |
+| `add_character_view` | Adds a library image to an empty angle of a character, only if it matches the master image. Hidden unless you allowed changing characters. | `characterId` or `handle`, `slot`, `assetId` |
+| `fill_character_angle` | Draws an empty angle with an image model and charges it to the agent's limit; it joins only if it matches the master image. Hidden unless you allowed changing characters. | `characterId` or `handle`, `slot`, `provider` and `modelId` (optional), `idempotencyKey` |
 | `estimate_cost` | Prices a request and checks it against the agent's limit, without running it. With characters, also returns the compiled prompt and which image goes in which slot. | The same fields as `generate` |
 | `add_reference` | Stages a reference image, reference video, reference audio, or a source video for edit mode (from a file, a link, or a section of a YouTube video), and returns an `uploadId`. | `url`, `upload` with `mimeType` and `bytes`, or `youtube` with `url`, `startSeconds` and `endSeconds` |
-| `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider`, `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `characters`, `idempotencyKey` |
+| `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider`, `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `characters`, `chain`, `idempotencyKey` |
 | `finalize_draft` | Renders one Seedance 2.5 draft at 1080p. A new job and a separate charge. Do not resend the prompt or media. The length is the one saved on that draft; a different `durationSeconds` is refused. | `jobId` or `draftId`, `idempotencyKey` |
 | `get_job` | A job's state and, once saved, its outputs with download links and, for a scene with characters, `match`. A Seedance draft includes `draftId`. Can wait for a change, including a pending match score. | `jobId`, `waitSeconds` (0 to 25) |
 | `list_jobs` | The account's recent jobs, newest first, including ones started in the browser. | `state` (`active`, `needs_attention`, `finished` or `all`), `limit` (up to 100) |
@@ -230,7 +249,7 @@ The server offers 16 tools. `delete_asset` is offered only when you allowed the 
 | `delete_asset` | Permanently deletes a file from the library. Hidden unless you allowed it. | `assetId` |
 | `get_spend` | Account spend totals, this agent's limit and what is left, and optionally ledger entries and provider balances. | `entries` (up to 50), `balances` |
 
-Each agent can make 300 read calls, 60 write calls (`add_reference`, `cancel_job`, `dismiss_job`, `delete_asset`) and 10 submissions (`generate`, `finalize_draft`, `resume_job`) per minute. An account runs at most 10 jobs at a time, shared with the browser.
+Each agent can make 300 read calls, 60 write calls (`add_reference`, `cancel_job`, `dismiss_job`, `delete_asset`, `add_character_view`) and 10 submissions (`generate`, `finalize_draft`, `resume_job`, `fill_character_angle`) per minute. An account runs at most 10 jobs at a time, shared with the browser.
 
 ### Seedance drafts
 
@@ -259,6 +278,17 @@ An HTTP 401 from the server is not a refusal. It means the connection was discon
 | `not_found` | No | No job, file or character with that id on this account. A character from another account is `not_found` too. For a character in `generate`, it can also mean the character or one of its images was removed after `estimate_cost`: call `list_characters` again. |
 | `draft_unavailable` | No | That job is not a Seedance 2.5 draft, or it has no `draftId` yet. Generate a 480p draft and wait until `get_job` returns one. |
 | `local_fixture_mode` | No | Only on a local development server with fake generation switched on, which runs image jobs and edits only. |
+
+### Characters
+
+| Code | Retryable | What it means and what to do |
+| --- | --- | --- |
+| `chain_drifted` | No | The earlier shot's last frame does not hold up against a master image: someone has drifted or is not in it. `matches` gives each character's `status` and `score`. With `earlierFrameAtSeconds`, pass `chain.useEarlierFrame: true` to continue from that earlier frame; without it, generate the earlier shot again. Nothing was charged. |
+| `scorer_unavailable` | Yes | The face comparison a chain or a new angle needs could not run just now, and neither is ever done unchecked. Try again in a minute. |
+| `below_admission` | No | The image does not match the master image closely enough to become that angle, or shows no face. `score` and `needs` are on the 0 to 100 scale. Nothing changed; try another image. |
+| `slot_taken` | No | That angle already has an image. `allowed` lists the empty ones. Agents never replace an angle. |
+| `view_exists` | No | That library file was already added to this character, and may since have been removed by the person. Use another image. |
+| `revision_conflict` | Yes | The character changed while the angle was being added. Call `get_character` and try again. |
 
 ### Providers
 
@@ -319,7 +349,8 @@ An HTTP 401 from the server is not a refusal. It means the connection was discon
 - **Keys stay on the server.** Jobs run with the provider keys stored on your account. No tool returns a key, and an agent cannot add, read or change one.
 - **Download links are short-lived and open.** A link from `get_job` or `view_asset` expires after ten minutes, and anyone holding it can download the file until then. Do not paste links anywhere public; call the tool again for a fresh one.
 - **Character thumbnails show a face.** A `thumbnailUrl` from `list_characters` or `get_character` is a 256 px copy of the master image, expires after ten minutes and works for whoever holds it. Never share one. The full-size images are never given to an agent; they are only copied into the jobs it starts.
-- **Agent results are scored on the server.** A result an agent makes with a character is compared to that character's master image by Scene Assembly's own scoring service, which reads both through short-lived links and keeps nothing. Only the numbers are stored; no face data is.
+- **Agent results are scored on the server.** A result an agent makes with a character is compared to that character's master image by Scene Assembly's own scoring service, which reads both through short-lived links and keeps nothing. Only the numbers are stored; no face data is. The same service checks a chained shot's frame and an angle an agent adds; for a chain it also returns that one frame, which is copied into the new job like any reference.
+- **Changing characters is a separate permission.** Off unless you turn it on, and limited to adding an angle that matches the master image. An agent never creates, deletes or replaces anything on a character.
 - **Upload links are credentials too.** A `putUrl` accepts one file for 15 minutes from whoever holds it.
 - **Links you pass are fetched by Scene Assembly's server**, with no cookies or credentials of yours, and never from Scene Assembly's own addresses.
 - **An agent sees the whole account's work:** your jobs, prompts, library, spend and characters, including what you made in the browser.

@@ -9,8 +9,12 @@
  * Nothing is kept after a request, and no embedding leaves this function.
  */
 import type { ResultMatch } from '../types';
+import { chainMasters, pickChainFrame, type ChainFrameCheck } from '../chain';
 import {
+  CHAIN_FRAME_MAX_BYTES,
   parseScoreServiceRequest,
+  type ChainFrameServiceMatch,
+  type ChainFrameServiceResponse,
   type ScoreServiceFailureCode,
   type ScoreServiceMatch,
   type ScoreServiceRequest,
@@ -43,6 +47,13 @@ export interface ScoreServiceHost<M> {
   decodeImage(media: M): Promise<PixelImage>;
   /** The clip's frames at the shared sample times, decoded one at a time. */
   videoFrames(media: M): AsyncIterable<ScoredFrame>;
+  /**
+   * One frame as a JPEG for a chained shot: the frame shown at `atSeconds`
+   * (the closing frame when a seek that close to the end finds nothing), or
+   * the image itself for a still. Long edge at most CHAIN_FRAME_MAX_EDGE.
+   * Only `/frame` uses it.
+   */
+  encodeFrame?(media: M, atSeconds: number | undefined): Promise<Uint8Array>;
   /** Called for everything `fetchMedia` returned, whatever happened, so nothing outlives the request. */
   release(media: M): Promise<void>;
   /** The one origin links may point at. */
@@ -119,6 +130,96 @@ export async function handleScoreRequest<M>(body: unknown, host: ScoreServiceHos
   } finally {
     await Promise.all(held.map((media) => host.release(media).catch(() => undefined)));
   }
+}
+
+function chainWire(check: ChainFrameCheck): ChainFrameServiceMatch[] {
+  return check.matches.map(({ characterId, cosine, status }) => ({ characterId, cosine, status }));
+}
+
+/** Base64 without Buffer, so this file stays host-independent. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
+
+async function chainFrame<M>(request: ScoreServiceRequest, host: ScoreServiceHost<M>, held: M[]): Promise<ChainFrameServiceReply> {
+  if (!host.encodeFrame) return { status: 500, body: { ok: false, code: 'failed', detail: DETAIL.failed } };
+  const scorer = await host.scorer();
+  const members: { characterId: string; name: string; master: PixelImage }[] = [];
+  for (const member of request.cast) {
+    const master = await host.fetchMedia(member.masterUrl, SERVICE_MAX_MASTER_BYTES);
+    held.push(master);
+    members.push({ characterId: member.characterId, name: member.characterId, master: await host.decodeImage(master) });
+  }
+  const masters = await chainMasters(scorer, members);
+  const result = await host.fetchMedia(request.result.url, SERVICE_MAX_RESULT_BYTES);
+  held.push(result);
+  // In time order with the closing frame last, as pickChainFrame expects.
+  const frames: { image: PixelImage; atSeconds?: number }[] = [];
+  if (request.result.kind === 'video') for await (const frame of host.videoFrames(result)) frames.push(frame);
+  else frames.push({ image: await host.decodeImage(result) });
+  if (frames.length === 0) throw new ScoreServiceError('decode_failed', 'no frame');
+  const pick = await pickChainFrame(scorer, masters, frames);
+  if (pick.kind === 'none') return { status: 200, body: { ok: true, scorer: scorer.id, pick: 'none', matches: chainWire(pick.last), ...(pick.last.atSeconds !== undefined ? { atSeconds: pick.last.atSeconds } : {}) } };
+  // The very frame that was checked, at its sample time, at the larger chain size.
+  const atSeconds = frames[pick.index].atSeconds;
+  const jpeg = await host.encodeFrame(result, atSeconds);
+  if (jpeg.byteLength === 0 || jpeg.byteLength > CHAIN_FRAME_MAX_BYTES) throw new ScoreServiceError('decode_failed', 'frame not encoded');
+  return {
+    status: 200,
+    body: {
+      ok: true, scorer: scorer.id, pick: pick.kind,
+      ...(atSeconds !== undefined ? { atSeconds } : {}),
+      matches: chainWire(pick.check),
+      ...(pick.kind === 'earlier' ? { last: chainWire(pick.last) } : {}),
+      frame: { mimeType: 'image/jpeg', base64: toBase64(jpeg) },
+    },
+  };
+}
+
+/**
+ * One `POST /frame`: the frame a chained shot continues from, checked against
+ * every master first (`pickChainFrame`). Always answers; never throws.
+ */
+export interface ChainFrameServiceReply {
+  status: number;
+  body: ChainFrameServiceResponse;
+}
+
+export async function handleChainFrameRequest<M>(body: unknown, host: ScoreServiceHost<M>): Promise<ChainFrameServiceReply> {
+  const refusal = (code: ScoreServiceFailureCode): ChainFrameServiceReply => ({ status: STATUS[code], body: { ok: false, code, detail: DETAIL[code] } });
+  const request = parseScoreServiceRequest(body, host.allowedOrigin);
+  if (!request) return refusal('invalid');
+  const held: M[] = [];
+  try {
+    return await chainFrame(request, host, held);
+  } catch (error) {
+    return refusal(error instanceof ScoreServiceError ? error.code : 'failed');
+  } finally {
+    await Promise.all(held.map((media) => host.release(media).catch(() => undefined)));
+  }
+}
+
+/** ffmpeg arguments that write the frame at `atSeconds` (the first frame without it) as one JPEG of the given size to standard output. */
+export function jpegFrameArgs(path: string, size: { width: number; height: number }, atSeconds?: number): string[] {
+  return [
+    '-v', 'error', '-nostdin', '-noautorotate',
+    ...(atSeconds !== undefined ? ['-ss', atSeconds.toFixed(3)] : []),
+    '-i', path,
+    '-frames:v', '1',
+    '-vf', `scale=${size.width}:${size.height}:flags=area`,
+    '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '3', 'pipe:1',
+  ];
+}
+
+/** ffmpeg arguments that read one raw RGBA frame of this size from standard input and write it as a JPEG: the closing-frame fallback. */
+export function jpegFromRawArgs(size: { width: number; height: number }): string[] {
+  return [
+    '-v', 'error',
+    '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${size.width}x${size.height}`, '-i', 'pipe:0',
+    '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '3', 'pipe:1',
+  ];
 }
 
 /** A frame's size once its long edge is at most `maxEdge`. Even numbers are not needed for raw frames. */

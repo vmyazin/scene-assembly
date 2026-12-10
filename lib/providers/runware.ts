@@ -177,7 +177,8 @@ async function runwareFetch(apiKey: string, tasks: Array<Record<string, unknown>
     throw new ProviderError(
       readableProviderError('runware', response.status, raw),
       response.ok ? 400 : response.status,
-      'runware'
+      'runware',
+      typeof firstError?.parameter === 'string' ? firstError.parameter : undefined
     );
   }
   return payload;
@@ -407,6 +408,14 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     // The route resolves this field from the catalog. Legacy callers omit it
     // and retain the historical frameImages behavior.
     inputs[request.inputField ?? 'frameImages'] = frames;
+  }
+  if (request.firstFrame !== undefined) {
+    // Shot chaining tier 2. Only beside reference images: a frame-mode run
+    // already sends its frames above.
+    if (request.inputField !== 'referenceImages' || frames.length === 0) {
+      throw new ProviderError('A first frame is sent beside character references only.', 400, 'runware');
+    }
+    inputs.frameImages = [request.firstFrame];
   }
   // UUID or URL only. Data URIs are rejected by Seedance for these two fields,
   // so the caller uploads them before this task is built.

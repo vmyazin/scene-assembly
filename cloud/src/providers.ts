@@ -3,30 +3,34 @@ import { LOCAL_VIDEO_BASE64 } from './local-video-fixture';
 import { falAdapter, kieAdapter, validateQueuedRequest } from './provider-adapters/queued';
 import { aggregatorAdapter, validateAggregatorRequest } from './provider-adapters/aggregators';
 import { synchronousAdapter, validateSynchronousRequest } from './provider-adapters/synchronous';
-import type { CloudJobRequest } from '../../lib/account/contracts';
+import { MAX_JOB_REFERENCE_IDS, type CloudJobFill, type CloudJobRequest } from '../../lib/account/contracts';
 import { AccountError, type JobRow } from './jobs';
 import { isLocal, type Env } from './security';
 import { writeOutput, type ProviderResult } from './assets';
 import { resolveFalVariant } from '../../lib/fal/catalog';
 import { resolveKieVariant } from '../../lib/kie/catalog';
-import { findModel } from '../../lib/providers/catalog';
+import { findModel, resolveVideoInput } from '../../lib/providers/catalog';
 import { editPromptMode, parseEditReferencePlan } from '../../lib/providers/edit-references';
 import { referenceClipsFor } from '../../lib/providers/reference-clips';
 import type { ProviderId } from '../../lib/providers/types';
 import { inspectPrompt } from '../../lib/moderation/floors';
 import { castOf } from './scoring/scores';
-import type { ResultCast } from '../../lib/characters/types';
+import { ANGLE_SLOTS, type ResultCast } from '../../lib/characters/types';
 
-export interface ProviderHandle { id: string; protocol?: string; notBefore?:number; sourceMedia?:string; storedMedia?:string[] }
+export interface ProviderHandle {
+  id: string; protocol?: string; notBefore?:number; sourceMedia?:string; storedMedia?:string[];
+  /** Cached character media ids the task was sent (cloud/src/character-media.ts). Never deleted when it ends. */
+  castMedia?: string[];
+}
 
 /** Shared reference list. A Luma edit may carry up to 64 keyframes; everything else stays at 16. */
 export function referenceIdCap(request: { provider?: string; modelId?: string; mediaType?: string; inputMode?: string }): number {
-  if (request.provider !== 'fal' || request.inputMode !== 'edit' || request.mediaType !== 'video' || typeof request.modelId !== 'string') return 16;
+  if (request.provider !== 'fal' || request.inputMode !== 'edit' || request.mediaType !== 'video' || typeof request.modelId !== 'string') return MAX_JOB_REFERENCE_IDS;
   try {
     const max = resolveFalVariant(request.modelId, 'video', 'edit').edit?.references?.keyframes?.max;
-    if (typeof max === 'number' && max > 16) return max;
+    if (typeof max === 'number' && max > MAX_JOB_REFERENCE_IDS) return max;
   } catch { /* an unknown model keeps the shared cap */ }
-  return 16;
+  return MAX_JOB_REFERENCE_IDS;
 }
 
 function idList(value: unknown, label: string): string[] {
@@ -111,7 +115,42 @@ function requestCast(r: Partial<CloudJobRequest>): ResultCast | null {
       ...(member.lookId !== undefined ? { lookId: member.lookId.slice(0, 64) } : {}),
       viewIds: member.viewIds.slice(0, 16).map((id) => id.slice(0, 64)),
     })),
+    ...(cast.chain ? { chain: cast.chain } : {}),
   };
+}
+
+/**
+ * A fill run's target (`CloudJobRequest.fill`): an image job whose cast is
+ * exactly that one character, so the saved image is scored against its master.
+ * Anything else is dropped, never refused: only an agent's job ever acts on it
+ * (cloud/src/scoring/fill.ts), and only with that agent's permission.
+ */
+function requestFill(r: Partial<CloudJobRequest>, cast: ResultCast | null): CloudJobFill | null {
+  const fill = r.fill as Partial<CloudJobFill> | undefined;
+  if (!fill || typeof fill !== 'object' || r.mediaType !== 'image') return null;
+  if (typeof fill.characterId !== 'string' || !(ANGLE_SLOTS as readonly unknown[]).includes(fill.slot)) return null;
+  if (cast?.members.length !== 1 || cast.members[0].characterId !== fill.characterId) return null;
+  return { characterId: fill.characterId, slot: fill.slot as CloudJobFill['slot'] };
+}
+
+/**
+ * A chained shot keeps the earlier shot's frame right after the cast's images
+ * (`ResultChain`). Refused when there is no image there, and for tier 2 unless
+ * the Model's catalog entry `combinesWithFrames`: the vendor pages for the
+ * other Models say a first frame "cannot be used with" reference images.
+ */
+function chainError(request: CloudJobRequest): string | null {
+  const chain = request.cast?.chain;
+  if (!chain) return null;
+  const castImages = request.cast!.members.reduce((total, member) => total + member.viewIds.length, 0);
+  if (request.inputMode !== 'reference' || request.mediaType !== 'video' || request.referenceIds.length <= castImages) return 'A chained shot needs the frame it continues from after the character images.';
+  if (chain.tier === 'first-frame') {
+    const catalog = (['runware', 'atlas', 'comet', 'piapi'] as const).find((id) => id === request.provider);
+    if (catalog !== 'runware' || resolveVideoInput(catalog, request.modelId, 'reference')?.combinesWithFrames !== true) {
+      return 'This model cannot open on a frame and take character references in one request.';
+    }
+  }
+  return null;
 }
 
 export function validateRequest(env:Env,value:unknown):CloudJobRequest {
@@ -144,6 +183,10 @@ export function validateRequest(env:Env,value:unknown):CloudJobRequest {
   const request: CloudJobRequest = {provider:r.provider!,modelId:r.modelId!,mediaType:r.mediaType as 'image'|'video',inputMode:r.inputMode as CloudJobRequest['inputMode'],prompt:r.prompt!.trim(),values,referenceIds:r.referenceIds!,...(r.sourceVideoId?{sourceVideoId:r.sourceVideoId}:{}),...(referenceVideoIds.length?{referenceVideoIds}:{}),...(referenceAudioIds.length?{referenceAudioIds}:{}),...(editReferencePlan?{editReferencePlan}:{})};
   const cast = requestCast(r);
   if (cast) request.cast = cast;
+  const fill = requestFill(r, cast);
+  if (fill) request.fill = fill;
+  const chained = chainError(request);
+  if (chained) throw new AccountError(chained, 400, 'invalid_settings');
   // fal, Kie and the synchronous adapters never look at these ids. inputUrls
   // would then hand a clip to them as another image on a paid run. Only a
   // catalog model that declares referenceClips for this mode may carry them.

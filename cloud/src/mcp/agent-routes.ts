@@ -19,7 +19,7 @@ export async function listAgents(env: Env, userId: string, now = Date.now()): Pr
     return {
       id: row.id, name: row.client_name, connectedAt: row.created_at, lastUsedAt: row.last_used_at,
       budgetUsd: status.limitUsd, usedUsd: status.usedUsd,
-      allowUnknownCost: row.allow_unknown_cost === 1, allowDelete: row.allow_delete === 1,
+      allowUnknownCost: row.allow_unknown_cost === 1, allowDelete: row.allow_delete === 1, allowCharacterEdits: row.allow_character_edits === 1,
     };
   }));
 }

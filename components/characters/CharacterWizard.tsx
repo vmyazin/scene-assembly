@@ -33,6 +33,7 @@ import { useAppStore } from '@/store/useAppStore';
 import { accountCharactersFor, newCharacterId, useCharacterStore, type CreatedCharacter, type NewCharacter } from '@/store/useCharacterStore';
 import { useConnectionsDialog } from '@/store/useConnectionsDialog';
 
+import { useAngleFill } from './FillWithAi';
 import StrengthMeter from './StrengthMeter';
 import { useStorageLocation } from './useCharacters';
 import AnglesStep, { type Rejection } from './wizard/AnglesStep';
@@ -137,6 +138,12 @@ export default function CharacterWizard({
   const handleProblem = handle ? handleError(handle) ?? (takenHandles.has(handleKey(handle)) ? `@${handle} is already another character's handle.` : null) : null;
 
   const angleViews = ANGLE_ORDER.flatMap((slot) => (angles[slot] ? [angles[slot]!] : []));
+  // Fill with AI: drawn from the master and the angles so far, master first.
+  const angleFill = useAngleFill({
+    viewCount: (master ? 1 : 0) + angleViews.length,
+    references: async () => (master ? [master.view.blob, ...angleViews.map((view) => view.blob)] : []),
+    description,
+  });
   const slots: ViewSlot[] = [...(master ? (['master'] as const) : []), ...angleViews.map((view) => view.slot)];
   const reading = strengthReading(slots, master?.checks ? masterWarnings(master.checks) : 0);
 
@@ -420,7 +427,7 @@ export default function CharacterWizard({
 
   // ---- Footer
 
-  const anglesBusy = Object.values(pending).some(Boolean);
+  const anglesBusy = Object.values(pending).some(Boolean) || Object.values(angleFill.states).some((state) => state?.busy);
   const startReady = Boolean(name.trim()) && Boolean(handle) && !handleProblem && origin !== null && (origin !== 'text' || brief.trim().length > 0);
   const masterReady = Boolean(master?.checks) && !(master?.checks && masterBlocked(master.checks));
   let primary: { label: string; disabled: boolean; reason?: string; run: () => void };
@@ -522,6 +529,20 @@ export default function CharacterWizard({
             onAdd={(slot, file) => void addAngle(slot, file)}
             onRemove={(slot) => setAngles((current) => ({ ...current, [slot]: undefined }))}
             onDismiss={(rejection) => setRejections((current) => current.filter((item) => item.id !== rejection))}
+            fill={{
+              options: angleFill.options,
+              chosen: angleFill.chosen,
+              states: angleFill.states,
+              onChoose: angleFill.choose,
+              onFill: (slot) => void angleFill.fill(slot),
+              onUse: (slot, candidate) => {
+                if (!candidate.admitted || !candidate.prepared || candidate.match === null) return;
+                setAngles((current) => ({ ...current, [slot]: draftView(candidate.prepared!, slot, 'ai-fill', 'AI fill', candidate.match) }));
+                angleFill.discard(slot);
+              },
+              onDiscard: angleFill.discard,
+              onOpenConnections: () => openConnections(),
+            }}
           />
         )}
         {step === 'look' && (

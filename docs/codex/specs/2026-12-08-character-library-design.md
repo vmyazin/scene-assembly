@@ -530,6 +530,26 @@ Implementation notes, not done here. `app/docs/mcp/guide.md` states "The server 
 - Shot chaining, both tiers.
 - MCP: the **Allow changing characters** switch with `add_character_view` and `fill_character_angle`; a chain parameter on `generate` that names the previous job.
 
+**Phase 2 multi-character: what the vendor pages say (read 2026-12-08).** Public pages only, no API calls.
+
+- **Enabled: fal.ai Kling O3 Pro Edit and Kling O3 4K Edit.** https://fal.ai/models/fal-ai/kling-video/o3/pro/video-to-video/edit/llms.txt, the 4K page, and the queue OpenAPI for each (`https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=…`): `elements` are "Elements (characters/objects) to include. Reference in prompt as @Element1, @Element2"; each is `frontal_image_url` plus `reference_image_urls` ("1-3 images supported. At least one image is required"); "Maximum 4 total (elements + reference images) when using video"; images at least 300 px a side, aspect 0.4 to 2.5. The capability is `EditReferenceSpec.elements.characters: 'at-element-index'`. A character with no angle cannot be an element and goes as one plain image, with a note; a look's image is a plain image, never an angle.
+- **Left off: Runware Kling VIDEO 4.0 Flash** (https://runware.ai/docs/models/klingai-video-4-0-flash.md). `inputs.elements` is documented, but an element `id` "create[s] a new element or reference[s] a previously created one" with no scope or lifetime, so reusing an id could bring back another face; `<<<element_1>>>` is numbered "in order of appearance" without saying array or prompt order; and element images name no accepted formats.
+- **Left off: Runware Kling VIDEO 3.0 Omni 4K** (https://runware.ai/docs/models/klingai-video-3-0-omni-4k.md). Elements are documented, but not for the `video` edit this entry offers.
+- **Left off: Atlas Cloud Kling 4.0 and Kling 4.0 Flash reference-to-video** (`https://www.atlascloud.ai/models/kwaivgi/kling-v4.0{,-flash}/reference-to-video/llms.txt`). `elements` (`@element_N`, array order) create a subject stored in the person's Atlas account, with no documented delete, against the deletion rule under Risks.
+- **Not offered: PiAPI Kling 3 Omni** (https://piapi.ai/docs/kling-api/kling-3-omni-api.md). `images` only, no elements.
+- **SkyReels V4 not added** (https://runware.ai/docs/models/skywork-skyreels-v4.md). The shape is clear: `inputs.referenceImages` is 1 to 3 groups of `{ type: 'image' | 'grid', tag: '@actor1', images: 1–5 }`. It stays out of the catalog because the page prices text and image runs and video-to-video runs but not reference runs (its own reference example, $3.77 for 8 s at 1080p, matches neither rate), and it requires every image to be at least 1.87 MP, which a 1024 px view is not.
+
+**Phase 2 media ids: what the vendor pages say (read 2026-12-08).** Public pages only, no API calls.
+
+- **Enabled: Runware Wan 3.0, Seedance 2.5, Seedance 2.5 Flash, HeyGen Video 1.0 and Kling VIDEO 4.0 Flash** (`https://runware.ai/docs/models/alibaba-wan3-0.md`, `bytedance-seedance-2-5`, `bytedance-seedance-2-5-flash`, `heygen-video-1-0`, `klingai-video-4-0-flash.md`, with https://runware.ai/docs/models-api/media-storage.md). Each page lists `inputs.referenceImages` as "List of reference images (UUID, URL, Data URI, or Base64)", and `mediaStorage` returns a `mediaUUID` to "reuse as input anywhere in the API". The capability is `ProviderVideoInputCapability.mediaIds`; with it, a cast compiles against the vendor `maxImages`, bounded by the Worker's 16-reference job ceiling. Not stated: an error for an unknown or deleted id, retention or expiry, upload size limits.
+- **Not set: Atlas Cloud, PiAPI, CometAPI.** No media cache exists for them here; they keep `clientMaxImages`.
+
+**Phase 2 shot chaining tier 2: what the vendor pages say (read 2026-12-08).** Public pages only, no API calls.
+
+- **Enabled: Runware Kling VIDEO 4.0 Flash** (https://runware.ai/docs/models/klingai-video-4-0-flash.md). The page lists no dependency against combining the two, gives one budget ("Files (total): up to 10 across frameImages, referenceImages") and one numbering ("Images are numbered across `frameImages` then `referenceImages`"); `frameImages` is the first frame only. No example request sends both. The capability is `ProviderVideoInputCapability.combinesWithFrames`. A tier 2 shot names the frame `<<<image_1>>>` and every reference one higher.
+- **Off: Runware Seedance 2.5, Seedance 2.5 Flash, Wan 3.0 and HeyGen Video 1.0** (their pages under https://runware.ai/docs/models/): each says "`frameImages` cannot be used with `referenceImages`". These chain by tier 1 only.
+- Atlas Cloud, PiAPI and CometAPI reference Models were not read for this; they chain by tier 1 only.
+
 **Phase 3: voice and ranking.**
 
 - Voice step in the wizard, with its own voice consent checkbox. Seedance 2.5 audio references through `referenceClips`; Kling voices if a vendor reading supports them.

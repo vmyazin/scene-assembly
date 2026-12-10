@@ -46,7 +46,10 @@ function mediaIds(value: unknown): string[] | null {
 function failure(error: unknown, fallback: string) {
   const status = error instanceof ProviderError ? error.status : 500;
   const message = error instanceof Error ? error.message : fallback;
-  return NextResponse.json({ success: false, error: message }, { status });
+  // The field the provider blamed lets the studio tell a stale cached media id
+  // (lib/characters/provider-media.ts) from any other refusal.
+  const parameter = error instanceof ProviderError ? error.parameter : undefined;
+  return NextResponse.json({ success: false, error: message, ...(parameter ? { parameter } : {}) }, { status });
 }
 
 export async function POST(request: NextRequest) {
@@ -70,9 +73,10 @@ export async function POST(request: NextRequest) {
   if (body.operation === 'discard') {
     const videos = mediaIds(body.referenceVideos);
     const audios = mediaIds(body.referenceAudios);
-    if (!videos || !audios) return NextResponse.json({ success: false, error: 'Reference media ids are invalid.' }, { status: 400 });
+    const media = mediaIds(body.media);
+    if (!videos || !audios || !media) return NextResponse.json({ success: false, error: 'Reference media ids are invalid.' }, { status: 400 });
     if (body.provider === 'runware') {
-      for (const id of [...videos, ...audios]) await runwareDeleteMedia(apiKey, id).catch(() => {});
+      for (const id of [...videos, ...audios, ...media]) await runwareDeleteMedia(apiKey, id).catch(() => {});
     }
     return NextResponse.json({ success: true });
   }
@@ -130,8 +134,13 @@ export async function POST(request: NextRequest) {
   const blocked = floorRejection(prompt);
   if (blocked) return blocked;
 
+  // A Runware reference Model whose page documents a stored-media id in that
+  // field also takes a character view the studio already uploaded (the media
+  // cache in lib/characters/provider-media.ts). Every other image is a data URI.
+  const takesMediaIds = body.provider === 'runware' && body.inputMode === 'reference'
+    && resolveVideoInput('runware', typeof body.model === 'string' ? body.model : '', 'reference')?.mediaIds === true;
   const images = Array.isArray(body.images)
-    ? body.images.filter((image): image is string => typeof image === 'string' && image.startsWith('data:'))
+    ? body.images.filter((image): image is string => typeof image === 'string' && (image.startsWith('data:') || (takesMediaIds && MEDIA_ID.test(image))))
     : [];
   const referenceVideos = mediaIds(body.referenceVideos);
   const referenceAudios = mediaIds(body.referenceAudios);
@@ -284,6 +293,20 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Shot chaining tier 2: a first frame beside the character references, only
+  // where the catalog says the vendor's page documents the two together.
+  let firstFrame: string | undefined;
+  if (body.firstFrame !== undefined) {
+    const combines = body.provider === 'runware' && inputMode === 'reference' && videoInput?.combinesWithFrames === true;
+    if (!combines || typeof body.firstFrame !== 'string' || !body.firstFrame.startsWith('data:image/')) {
+      return NextResponse.json({ success: false, error: 'This model cannot open on a frame and take character references in one request.' }, { status: 400 });
+    }
+    if (images.length === 0 || images.length + 1 > (videoInput?.maxImages ?? 0)) {
+      return NextResponse.json({ success: false, error: `This model accepts at most ${videoInput?.maxImages ?? 0} images, the first frame included.` }, { status: 400 });
+    }
+    firstFrame = body.firstFrame;
+  }
+
   // Whitelisted per model: Runware answers an unlisted width/height with
   // "Unsupported width/height combination for this model architecture".
   const size = resolveSize(
@@ -320,6 +343,7 @@ export async function POST(request: NextRequest) {
       model,
       prompt,
       images,
+      ...(firstFrame ? { firstFrame } : {}),
       inputMode,
       inputField: videoInput?.field,
       // Snapped to a length this model accepts — vendors reject anything else,

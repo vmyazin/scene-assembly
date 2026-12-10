@@ -47,12 +47,18 @@ export interface CharacterLook {
   viewId?: string;
 }
 
-/** Phase 2 (provider cache). Declared so the shape is stable; nothing writes it yet. */
+/**
+ * A copy of one view already uploaded to a provider (lib/characters/provider-media.ts).
+ * Keyed by the bytes' hash, the provider and the Connection; `viewId` is what
+ * removing a view or a character uses to find the copies to delete.
+ */
 export interface ProviderMediaRef {
   provider: 'runware' | 'fal' | 'atlas' | 'piapi';
   /** Guest: a hash of the API key. Account: connection id plus revision. Never the key. */
   connection: string;
   viewId: string;
+  /** Lower-case hex SHA-256 of the bytes that were uploaded. */
+  contentHash: string;
   kind: 'media-uuid' | 'kling-element';
   remoteId: string;
   createdAt: number;
@@ -85,7 +91,11 @@ export interface Character {
   visibility: 'private';
   /** Which embedding model produced the stored match values. */
   scorer: string | null;
-  /** Phase 2. Always empty for now. */
+  /**
+   * Provider copies of this character's views. Written for browser characters
+   * only; an account character's live in `account_character_media`. Never
+   * counts as an edit: it changes neither `revision` nor `updatedAt`.
+   */
   providerMedia: ProviderMediaRef[];
   revision: number;
   createdAt: number;
@@ -107,6 +117,33 @@ export interface ResultCast {
   /** The prompt as written, before `@handle` was compiled away. */
   prompt: string;
   members: ResultCastMember[];
+  /** Present when the shot continued from an earlier one (shot chaining). */
+  chain?: ResultChain;
+}
+
+/**
+ * Shot chaining (spec, Consistency engine (c)).
+ *
+ * - `reference` (tier 1): the previous shot's frame is one more reference
+ *   image, right after the cast's images, named in a fixed "Continue from"
+ *   line. Any Model that takes the cast.
+ * - `first-frame` (tier 2): the frame is the true opening frame and the cast
+ *   still goes as references, on a Model whose catalog entry sets
+ *   `combinesWithFrames`.
+ *
+ * Either way the frame sits right after the cast's images in what a job
+ * stores (`CloudJobRequest.referenceIds`), so the Worker can find it; for
+ * `first-frame` it sends that image as the first frame instead.
+ */
+export type ChainTier = 'reference' | 'first-frame';
+export const CHAIN_TIERS: readonly ChainTier[] = ['reference', 'first-frame'];
+
+export interface ResultChain {
+  tier: ChainTier;
+  /** What the frame came from, for the label ("Continues from rooftop-at-dusk"). Never a URL. */
+  from?: string;
+  /** The earlier job (an account job id), when the frame came from one. Lets MCP name it. */
+  fromJobId?: string;
 }
 export interface ResultCastMember {
   characterId: string;

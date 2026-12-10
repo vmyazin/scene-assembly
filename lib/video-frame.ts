@@ -347,3 +347,39 @@ export async function* sampleVideoFrames(
     URL.revokeObjectURL(objectUrl);
   }
 }
+
+/**
+ * Full-size PNG stills of a local clip at the instants `timesFor` chooses, in
+ * that order. For the character tools that keep a frame rather than only
+ * score it: continuing from a shot (the frame is sent) and adding a frame to a
+ * character as an angle (the frame is stored). Read from an object URL like
+ * every other read here, so the canvas is never tainted.
+ */
+export async function sampleVideoImages(
+  blob: Blob,
+  timesFor: (durationSeconds: number) => number[]
+): Promise<Array<{ atSeconds: number; blob: Blob }>> {
+  if (blob.size === 0 || blob.size > MAX_REMOTE_VIDEO_BYTES) {
+    throw new Error(FRAME_EXTRACTION_ERROR);
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const video = await loadVideo(objectUrl);
+    try {
+      if (!Number.isFinite(video.duration)) await seekTo(video, UNBOUNDED_SEEK_SECONDS);
+      // Still unknown: the instants cannot be placed, and a guess of 0 would
+      // pass the opening frame off as the closing one.
+      if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error(FRAME_EXTRACTION_ERROR);
+      const stills: Array<{ atSeconds: number; blob: Blob }> = [];
+      for (const time of timesFor(video.duration)) {
+        await seekTo(video, time);
+        stills.push({ atSeconds: time, blob: await drawToPng(video) });
+      }
+      return stills;
+    } finally {
+      releaseVideo(video);
+    }
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}

@@ -28,7 +28,7 @@ describe('connected agents routes', () => {
     await reserveCharge(env, agent, 'spent', { costUsd: 1.2, confidence: 'estimated' });
     const body = await (await call(env, 'agents', 'GET', await signedIn(env))).json();
     expect(body).toMatchObject({ accountId: OWNER, mcpUrl: 'http://localhost:8797/mcp', limits: { minUsd: 0.5, maxUsd: 500 } });
-    expect(body.agents).toEqual([expect.objectContaining({ id: agent.id, name: 'Claude Code', budgetUsd: 5, usedUsd: 1.2, allowUnknownCost: false, allowDelete: false })]);
+    expect(body.agents).toEqual([expect.objectContaining({ id: agent.id, name: 'Claude Code', budgetUsd: 5, usedUsd: 1.2, allowUnknownCost: false, allowDelete: false, allowCharacterEdits: false })]);
   });
 
   it('updates settings and refuses a limit outside the range', async () => {
@@ -38,6 +38,13 @@ describe('connected agents routes', () => {
     const updated = await call(env, `agents/${agent.id}`, 'POST', cookie, { budgetUsd: 12, allowUnknownCost: true, allowDelete: true });
     expect(updated.status).toBe(200);
     expect((await updated.json()).agent).toMatchObject({ budgetUsd: 12, allowUnknownCost: true, allowDelete: true });
+    // The switch turns on, and a page that predates it (no field) leaves it as it is.
+    const on = await call(env, `agents/${agent.id}`, 'POST', cookie, { budgetUsd: 12, allowUnknownCost: true, allowDelete: true, allowCharacterEdits: true });
+    expect((await on.json()).agent).toMatchObject({ allowCharacterEdits: true });
+    const older = await call(env, `agents/${agent.id}`, 'POST', cookie, { budgetUsd: 10, allowUnknownCost: true, allowDelete: true });
+    expect((await older.json()).agent).toMatchObject({ budgetUsd: 10, allowCharacterEdits: true });
+    const off = await call(env, `agents/${agent.id}`, 'POST', cookie, { budgetUsd: 10, allowUnknownCost: true, allowDelete: true, allowCharacterEdits: false });
+    expect((await off.json()).agent).toMatchObject({ allowCharacterEdits: false });
     const refused = await call(env, `agents/${agent.id}`, 'POST', cookie, { budgetUsd: 0.1, allowUnknownCost: false, allowDelete: false });
     expect(refused.status).toBe(400);
     expect((await refused.json()).code).toBe('invalid_budget');

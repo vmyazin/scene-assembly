@@ -13,8 +13,9 @@ import { discardUploads } from '../../uploads';
 import { attachCharge, budgetStatus, dropCharge, reserveCharge } from '../budget';
 import { ToolError } from '../errors';
 import { defineTool, type ToolContext } from '../tool';
-import { copyCastViews, resolveReferences } from './references';
+import { copyCastViews, resolveReferences, stageChainFrame } from './references';
 import { describeMatches, rowMatches } from './library';
+import { fillView } from '../../scoring/fill';
 import { budgetRefusal, connectedProviders, prepareRequest, requestShape } from './request';
 import { priceEditSource } from './source-duration';
 
@@ -24,6 +25,13 @@ const POLL_MS = 2000;
 /** Scoped to the agent, so two agents choosing the same key never collide. */
 export async function agentJobToken(agentId: string, idempotencyKey?: string) {
   return idempotencyKey ? hash(`agent:${agentId}:${idempotencyKey}`) : randomToken();
+}
+
+/** The job this agent already started with this idempotencyKey, if any. */
+export async function agentJobFor(ctx: ToolContext, idempotencyKey: string | undefined): Promise<JobRow | null> {
+  if (!idempotencyKey) return null;
+  const token = await agentJobToken(ctx.agent.id, idempotencyKey);
+  return ctx.env.DB.prepare('SELECT * FROM account_jobs WHERE user_id = ? AND request_token = ?').bind(ctx.agent.user_id, token).first<JobRow>();
 }
 
 /** A retry with the same key is the same run if everything but the freshly copied reference ids matches. */
@@ -77,7 +85,7 @@ interface StagedRequest { request: CloudJobRequest; copiedIds: string[]; ownJob?
  * rethrown and nothing is dropped. finalize_draft used to skip that guard, so
  * a thrown re-read left the reservation in place.
  */
-async function submitPrepared(
+export async function submitPrepared(
   ctx: ToolContext,
   request: CloudJobRequest,
   estimate: ReturnType<typeof estimateCloudJob>,
@@ -138,7 +146,7 @@ async function submitPrepared(
 export const generate = defineTool({
   name: 'generate',
   title: 'Generate an image or video',
-  description: 'Start a background image or video job with this account\'s connected provider key. It returns at once with a job; call get_job with waitSeconds to follow it. Settings left out take the model\'s defaults, written into the request so the price and the run match. The estimate is charged against this agent\'s 24-hour spend limit before the job starts. Pass an idempotencyKey (any string you choose, reused on retry) so a retried call cannot start and pay for a second job. To put the person\'s characters in the scene, pass characters or write @handle in the prompt, in reference mode; call estimate_cost first to see the compiled prompt.',
+  description: 'Start a background image or video job with this account\'s connected provider key. It returns at once with a job; call get_job with waitSeconds to follow it. Settings left out take the model\'s defaults, written into the request so the price and the run match. The estimate is charged against this agent\'s 24-hour spend limit before the job starts. Pass an idempotencyKey (any string you choose, reused on retry) so a retried call cannot start and pay for a second job. To put the person\'s characters in the scene, pass characters or write @handle in the prompt, in the inputMode get_character lists for the model (reference, or edit for a model that takes characters as elements); call estimate_cost first to see the compiled prompt. To continue from an earlier shot, pass chain: { jobId } naming that saved video job: its last frame is compared to every character\'s master image and chained only if nobody has drifted (refused with chain_drifted otherwise), as the opening frame where the model takes one with references (tier first-frame), or as one more reference (tier reference).',
   kind: 'submit',
   // Not idempotent as such: only a call that passes an idempotencyKey is, and a
   // client trusting the hint could retry a keyless call into a second paid job.
@@ -157,21 +165,24 @@ export const generate = defineTool({
       // however the character changes later. If anything after fails, they are discarded.
       const castIds = await copyCastViews(ctx, prepared.scene?.images ?? []);
       let references: Awaited<ReturnType<typeof resolveReferences>>;
+      // A chained shot's frame, checked against every master before it is staged.
+      const frameIds: string[] = [];
       try {
+        if (prepared.chain) frameIds.push(await stageChainFrame(ctx, prepared.chain));
         references = await resolveReferences(ctx, args.references, args.sourceVideo, args.referenceVideos, args.referenceAudios);
       } catch (error) {
-        await discardUploads(ctx.env, ctx.agent.user_id, castIds);
+        await discardUploads(ctx.env, ctx.agent.user_id, [...castIds, ...frameIds]);
         throw error;
       }
       return {
         request: {
           ...request,
-          referenceIds: [...castIds, ...references.referenceIds],
+          referenceIds: [...castIds, ...frameIds, ...references.referenceIds],
           ...(references.sourceVideoId ? { sourceVideoId: references.sourceVideoId } : {}),
           ...(references.referenceVideoIds.length ? { referenceVideoIds: references.referenceVideoIds } : {}),
           ...(references.referenceAudioIds.length ? { referenceAudioIds: references.referenceAudioIds } : {}),
         },
-        copiedIds: [...castIds, ...references.copiedIds],
+        copiedIds: [...castIds, ...frameIds, ...references.copiedIds],
       };
     });
   },
@@ -277,7 +288,7 @@ function costliestFinalizeMode(modelId: string, draftId: string): CloudJobReques
 export const getJobTool = defineTool({
   name: 'get_job',
   title: 'Get a job',
-  description: 'A job\'s state and, once it is saved, its outputs with download links that expire in a few minutes. An output made with characters has match: per character a 0 to 100 score, drifted, and status scored, pending or unavailable. Pass waitSeconds (up to 25) to hold the call until the state changes, instead of polling; for a job already saved with a pending score, until the score arrives.',
+  description: 'A job\'s state and, once it is saved, its outputs with download links that expire in a few minutes. An output made with characters has match: per character a 0 to 100 score, drifted, and status scored, pending or unavailable. A fill_character_angle job also has fill: whether the image was added to the character (added, pending, refused, not_added or removed) and why. Pass waitSeconds (up to 25) to hold the call until the state changes, instead of polling; for a job already saved with a pending score, until the score arrives.',
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({ jobId: z.string().min(1).max(64), waitSeconds: z.number().int().min(0).max(25).optional() }),
@@ -313,9 +324,10 @@ export const getJobTool = defineTool({
       const match = matches[index];
       return { assetId: asset.id, kind: asset.kind, mimeType: asset.mime_type, bytes: asset.bytes, ...(match ? { match } : {}), downloadUrl: access.url, expiresAt: access.expiresAt };
     }));
+    const fill = await fillView(ctx.env, job, assets);
     return {
-      structured: { job: jobView(job), outputs },
-      text: `${job.state === 'saved' ? `Job ${job.id} is saved with ${outputs.length} output${outputs.length === 1 ? '' : 's'}. Call view_asset to look at one.` : `Job ${job.id} is ${job.state}.`}${jobView(job).draftId ? ` draftId is ${jobView(job).draftId}. Call finalize_draft to render it at 1080p; that is a separate charge.` : ''}${outputs.map(output => describeMatches(output.match)).join('')}`,
+      structured: { job: jobView(job), outputs, ...(fill ? { fill } : {}) },
+      text: `${fill ? `${fill.message} ` : ''}${job.state === 'saved' ? `Job ${job.id} is saved with ${outputs.length} output${outputs.length === 1 ? '' : 's'}. Call view_asset to look at one.` : `Job ${job.id} is ${job.state}.`}${jobView(job).draftId ? ` draftId is ${jobView(job).draftId}. Call finalize_draft to render it at 1080p; that is a separate charge.` : ''}${outputs.map(output => describeMatches(output.match)).join('')}`,
       content: outputs.map(output => ({ type: 'resource_link' as const, uri: output.downloadUrl, name: output.assetId, mimeType: output.mimeType })),
     };
   },

@@ -5,12 +5,26 @@ import { Loader2, X } from 'lucide-react';
 import type { AngleSlot } from '@/lib/characters/types';
 import { ANGLE_ORDER, SLOT_LABELS, admittedLabel, type DraftView } from '@/lib/characters/wizard';
 
+import { FillModelPicker, FillSlot, type FillCandidate, type FillSlotState } from '../FillWithAi';
+import type { FillOption } from '@/lib/characters/paid-runs';
 import { BlobImage } from '../media';
 import { FilePick, StepIntro } from './parts';
 
 export interface Rejection {
   id: string;
   text: string;
+}
+
+/** Fill with AI for the empty slots (components/characters/FillWithAi.tsx). */
+export interface AngleFillProps {
+  options: FillOption[];
+  chosen: FillOption | undefined;
+  states: Partial<Record<AngleSlot, FillSlotState>>;
+  onChoose: (key: string) => void;
+  onFill: (slot: AngleSlot) => void;
+  onUse: (slot: AngleSlot, candidate: FillCandidate) => void;
+  onDiscard: (slot: AngleSlot) => void;
+  onOpenConnections?: () => void;
 }
 
 /** A dashed outline of the pose a slot wants. Decorative; the slot's name is the text. */
@@ -48,7 +62,9 @@ export default function AnglesStep({
   onAdd,
   onRemove,
   onDismiss,
+  fill,
 }: {
+  fill?: AngleFillProps;
   master: DraftView;
   angles: Partial<Record<AngleSlot, DraftView>>;
   pending: Partial<Record<AngleSlot, boolean>>;
@@ -60,8 +76,11 @@ export default function AnglesStep({
   return (
     <div className="space-y-4">
       <StepIntro title="Angles">
-        Add photos of the same face from other sides. Each one is compared to the master image before it joins. Profile and full body accept a slightly lower match, because face models are weaker there. All four are optional.
+        Add photos of the same face from other sides, or fill a slot with AI. Each one is compared to the master image before it joins. Profile and full body accept a slightly lower match, because face models are weaker there. All four are optional.
       </StepIntro>
+      {fill && ANGLE_ORDER.some((slot) => !angles[slot]) && (
+        <FillModelPicker options={fill.options} chosen={fill.chosen} onChoose={fill.onChoose} onOpenConnections={fill.onOpenConnections} />
+      )}
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-5" aria-label="Views">
         <li className="space-y-1.5">
           <p className="text-[0.7rem] font-medium uppercase tracking-[0.14em] text-[var(--foreground-muted)]">Master image (locked)</p>
@@ -84,14 +103,34 @@ export default function AnglesStep({
                     </button>
                   </div>
                 </>
+              ) : fill?.states[slot]?.candidate ? (
+                <FillSlot
+                  label={label}
+                  state={fill.states[slot]}
+                  option={fill.chosen}
+                  onFill={() => fill.onFill(slot)}
+                  onUse={(candidate) => fill.onUse(slot, candidate)}
+                  onDiscard={() => fill.onDiscard(slot)}
+                />
               ) : (
                 <>
                   <div className="flex aspect-[5/6] w-full items-center justify-center rounded-lg border border-dashed border-[var(--border-hover)]">
                     {pending[slot] ? <Loader2 size={18} className="animate-spin text-[var(--foreground-muted)]" aria-label="Comparing to the master image" /> : <Silhouette slot={slot} />}
                   </div>
-                  <FilePick label={`Add photo for ${label}`} disabled={pending[slot]} onFile={(file) => onAdd(slot, file)} className="btn-secondary w-full justify-center text-xs">
+                  <FilePick label={`Add photo for ${label}`} disabled={pending[slot] || fill?.states[slot]?.busy} onFile={(file) => onAdd(slot, file)} className="btn-secondary w-full justify-center text-xs">
                     Add photo
                   </FilePick>
+                  {fill && (
+                    <FillSlot
+                      label={label}
+                      state={fill.states[slot]}
+                      option={fill.chosen}
+                      disabled={pending[slot]}
+                      onFill={() => fill.onFill(slot)}
+                      onUse={(candidate) => fill.onUse(slot, candidate)}
+                      onDiscard={() => fill.onDiscard(slot)}
+                    />
+                  )}
                 </>
               )}
             </li>

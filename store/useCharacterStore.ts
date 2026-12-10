@@ -18,7 +18,9 @@ import {
 } from '@/lib/characters/account-client';
 import { handleKey } from '@/lib/characters/handle';
 import { createIndexedDbCharacterStorage, isCharacterIndexedDbAvailable } from '@/lib/characters/idb-storage';
+import { releaseProviderMedia, releaseSessionMedia } from '@/lib/characters/media-release';
 import { createMemoryCharacterStorage } from '@/lib/characters/memory-storage';
+import { orphanedMediaRefs, withMediaRef } from '@/lib/characters/provider-media';
 import {
   CharacterRuleError,
   assertCharacterEdit,
@@ -28,7 +30,7 @@ import {
   type CharacterEdit,
 } from '@/lib/characters/rules';
 import type { CharacterStorage } from '@/lib/characters/storage';
-import type { Character, CharacterView } from '@/lib/characters/types';
+import type { Character, CharacterView, ProviderMediaRef } from '@/lib/characters/types';
 import { useAccountStore } from '@/store/useAccountStore';
 
 /** A view as the browser holds it: always with its bytes. */
@@ -96,6 +98,16 @@ interface CharacterState {
 
   /** The explicit, one-way "Add to account". The browser copy stays and stays independent. */
   addToAccount: (browserId: string) => Promise<AddedToAccount>;
+
+  /**
+   * The provider media cache of a browser character (lib/characters/provider-media.ts).
+   * Not an edit: `revision` and `updatedAt` stay, so "Add to account" never sees
+   * a cached upload as a change. A character that is gone, or a view it no
+   * longer has, is ignored.
+   */
+  recordProviderMedia: (id: string, ref: ProviderMediaRef) => Promise<void>;
+  /** Drop cache entries a provider refused. Their copies are already unreachable. */
+  forgetProviderMedia: (id: string, remove: (ref: ProviderMediaRef) => boolean) => Promise<void>;
 }
 
 /** Chosen once so tests can swap in the memory adapter before anything hydrates. */
@@ -201,7 +213,11 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
     return character;
   }
 
-  /** Change one browser character and write it back, as its next revision. */
+  /**
+   * Change one browser character and write it back, as its next revision.
+   * Provider copies of any view the change removed are deleted, best effort,
+   * once the character is saved without them.
+   */
   function revise(id: string, change: (current: Character) => Character): Promise<Character> {
     return serial(async () => {
       const current = localCharacter(id);
@@ -210,7 +226,21 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
       if (next.masterViewId !== current.masterViewId || !next.views.some((view) => view.id === current.masterViewId)) {
         fail('The master image is locked. A different face is a different character.', 'master_locked');
       }
-      return write({ ...next, revision: current.revision + 1, updatedAt: Date.now() });
+      const { kept, removed } = orphanedMediaRefs({ views: next.views, providerMedia: next.providerMedia ?? [] });
+      const saved = await write({ ...next, providerMedia: kept, revision: current.revision + 1, updatedAt: Date.now() });
+      if (removed.length) void releaseProviderMedia(removed);
+      return saved;
+    });
+  }
+
+  /** Rewrite a browser character's cache without making it a new revision. */
+  function recache(id: string, change: (refs: ProviderMediaRef[], current: Character) => ProviderMediaRef[]): Promise<void> {
+    return serial(async () => {
+      const current = get().browser.find((item) => item.id === id);
+      if (!current) return;
+      const refs = change(current.providerMedia ?? [], current);
+      if (refs === current.providerMedia) return;
+      await write({ ...current, providerMedia: refs });
     });
   }
 
@@ -387,6 +417,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
 
     removeBrowser: (id) =>
       serial(async () => {
+        const media = get().browser.find((item) => item.id === id)?.providerMedia ?? [];
         try {
           await characterStorage().remove(id);
         } catch (error) {
@@ -394,6 +425,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
           throw error;
         }
         set((state) => ({ browser: state.browser.filter((item) => item.id !== id) }));
+        if (media.length) void releaseProviderMedia(media);
       }),
 
     updateAccount: async (id, edit) => {
@@ -421,6 +453,8 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
       const current = accountCharacter(scope, id);
       const saved = await reconciled(scope, () => removeAccountCharacterView(scope, id, viewId, current.revision));
       applyAccount(scope, upsert(saved));
+      // The account deletes its own provider copies; these are the ones a browser key made in this tab.
+      releaseSessionMedia(id, viewId);
       return saved;
     },
 
@@ -428,6 +462,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
       const scope = accountScope();
       await deleteAccountCharacter(scope, id);
       applyAccount(scope, (characters) => characters.filter((item) => item.id !== id));
+      releaseSessionMedia(id);
     },
 
     addToAccount: async (browserId) => {
@@ -436,6 +471,15 @@ export const useCharacterStore = create<CharacterState>((set, get) => {
       applyAccount(scope, upsert(added.character));
       return added;
     },
+
+    recordProviderMedia: (id, ref) =>
+      recache(id, (refs, current) => (current.views.some((view) => view.id === ref.viewId) ? withMediaRef(refs, ref) : refs)),
+
+    forgetProviderMedia: (id, remove) =>
+      recache(id, (refs) => {
+        const kept = refs.filter((ref) => !remove(ref));
+        return kept.length === refs.length ? refs : kept;
+      }),
   };
 });
 

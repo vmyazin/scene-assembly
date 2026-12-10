@@ -59,7 +59,7 @@ describe('agent consent page', () => {
       'Cancel, resume or stop tracking jobs, including ones you started in the browser',
       'Copy files from any web link, including ones it finds itself, into your account’s temporary storage',
       'Read your providers’ remaining balances with your connected keys',
-      'See your characters and use them in scenes. It cannot create, change or delete them',
+      'See your characters and use them in scenes. It cannot create or delete them, and it changes them only if you allow it below',
       'Results it makes with a character are compared to that character’s master image on Scene Assembly’s servers to give a match score. Only the score is kept',
     ]));
     expect(screen.getByText(UNPRICED_MODELS_HINT)).toBeInTheDocument();
@@ -92,8 +92,24 @@ describe('agent consent page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('http://localhost:8897/oauth/finish?request=req-1'));
     const [, init] = vi.mocked(accountRequest).mock.calls.at(-1)!;
-    expect(JSON.parse(String(init!.body))).toEqual({ decision: 'approve', budgetUsd: 12, allowUnknownCost: true, allowDelete: false });
+    expect(JSON.parse(String(init!.body))).toEqual({ decision: 'approve', budgetUsd: 12, allowUnknownCost: true, allowDelete: false, allowCharacterEdits: false });
     expect(new Headers(init!.headers).get('X-Account-Id')).toBe('owner-1');
+  });
+
+  it('offers "Allow changing characters", off by default, with what it allows', async () => {
+    signIn(); answer();
+    const navigate = vi.fn();
+    render(<AgentConsent requestId="req-1" navigate={navigate} />);
+    const toggle = await screen.findByLabelText(/allow changing characters/i);
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/only empty angles are filled/i)).toBeInTheDocument();
+    expect(screen.getByText(/never create or delete a character/i)).toBeInTheDocument();
+    expect(screen.getByText(/changes them only if you allow it below/i)).toBeInTheDocument();
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    const [, init] = vi.mocked(accountRequest).mock.calls.at(-1)!;
+    expect(JSON.parse(String(init!.body))).toMatchObject({ decision: 'approve', allowCharacterEdits: true });
   });
 
   it('denies', async () => {

@@ -13,15 +13,22 @@ import {
   type CompileInput,
   type ReferenceSupport,
 } from '@/lib/characters/compile';
+import { MAX_JOB_REFERENCE_IDS } from '@/lib/account/contracts';
 import { PROVIDER_MODELS } from '@/lib/providers/catalog';
 import { clipToken } from '@/lib/providers/reference-clips';
 import type { ProviderId, VideoPromptSyntax } from '@/lib/providers/types';
 
 import { MARA, RAIN_COAT, SHARED_SCENE, TOMAS, character, view } from './fixtures';
 
-/** A Model read from the catalog by what it declares, so the tests follow the catalog. */
-function modelWith(syntax: VideoPromptSyntax | undefined, capacity?: number): ReferenceSupport {
-  const found = referenceModels().find((model) => model.promptSyntax === syntax && (capacity === undefined || model.capacity === capacity));
+/**
+ * A Model read from the catalog by what it declares, so the tests follow the catalog.
+ * One that sends its images inline unless `byId` asks for one whose views go as
+ * cached media ids (and so compile against the vendor maximum).
+ */
+function modelWith(syntax: VideoPromptSyntax | undefined, capacity?: number, byId = false): ReferenceSupport {
+  const fits = (model: ReferenceSupport) => model.promptSyntax === syntax && (capacity === undefined || model.capacity === capacity);
+  // Only Runware's Kling writes `<<<image_1>>>`, and it sends by id: any Model with the syntax then.
+  const found = referenceModels().find((model) => fits(model) && model.sendsById === byId) ?? referenceModels().find(fits);
   if (!found) throw new Error(`No reference Model declares ${syntax ?? 'no syntax'}${capacity ? ` with ${capacity} slots` : ''}.`);
   return found;
 }
@@ -157,6 +164,14 @@ describe('capacity', () => {
         message: 'This Model takes 5 reference images and the scene has 6 characters. Remove a character or choose a Model with more.',
       },
     });
+  });
+
+  it('blocks more than ten characters even where the Model takes more references by id', () => {
+    const eleven = Array.from({ length: 11 }, (_, index) => character({ id: `c${index}`, name: `Person ${index}`, handle: `person_${String.fromCharCode(97 + index)}` }));
+    const result = compileScene({ provider: 'runware', modelId: 'bytedance:seedance@2.5', prompt: 'A crowd', cast: eleven.map((item) => ({ characterId: item.id })), characters: eleven });
+    expect(result).toMatchObject({ ok: false, block: { code: 'too-many-characters', capacity: 10, characters: 11, message: 'A scene can have up to 10 characters, so each one can be checked against its master image. Remove 1.' } });
+    const ten = compileScene({ provider: 'runware', modelId: 'bytedance:seedance@2.5', prompt: 'A crowd', cast: eleven.slice(0, 10).map((item) => ({ characterId: item.id })), characters: eleven });
+    expect(ten.ok).toBe(true);
   });
 
   it('says so when the person\'s own references are what leaves too few slots', () => {
@@ -348,6 +363,7 @@ describe('Models without reference images', () => {
     });
     expect(compileScene({ provider, modelId: model.id, prompt: 'A quiet ocean, @Image1 style', characters: [MARA] })).toEqual({
       ok: true, prompt: 'A quiet ocean, @Image1 style', images: [], members: [], dropped: [], warnings: [], capacity: 0, looseReferenceOffset: 0,
+      sendsById: false, inlineCapacity: 0,
     });
   });
 });
@@ -371,12 +387,17 @@ describe('catalog-wide', () => {
   // A new catalog entry is covered here without editing this file.
   it.each(declared.map(({ provider, model }) => [provider, model.id, model] as const))('compiles a one-character scene for %s %s', (provider, modelId, model) => {
     const capability = model.videoInputs!.reference!;
-    const capacity = capability.clientMaxImages ?? Math.min(capability.maxImages, 5);
+    const inline = capability.clientMaxImages ?? Math.min(capability.maxImages, 5);
+    // Views sent as cached media ids fill the vendor maximum, up to what one account job carries.
+    const byId = capability.mediaIds === true && provider === 'runware';
+    const capacity = byId ? Math.max(inline, Math.min(capability.maxImages, MAX_JOB_REFERENCE_IDS)) : inline;
     const result = compileScene({ provider, modelId, prompt: '@Mara walks through a market', characters: [MARA] });
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.capacity).toBe(capacity);
+    expect(result.sendsById).toBe(byId);
+    expect(result.inlineCapacity).toBe(inline);
     expect(result.images.length).toBe(Math.min(capacity, 4));
     expect(result.images.length).toBeLessThanOrEqual(capability.maxImages);
     expect(result.images[0]).toMatchObject({ index: 0, viewId: 'mara-master', role: 'master', token: clipToken(capability.promptSyntax, 'Image', 0) });

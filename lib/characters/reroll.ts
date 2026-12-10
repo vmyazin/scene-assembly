@@ -37,6 +37,11 @@ export function hasDrift(match: readonly ResultMatch[] | undefined): boolean {
 
 export function rerollFromRecord(record: GalleryRecord): RerollRequest | null {
   if (!record.cast?.members.length) return null;
+  // An edit (a cast compiled to Kling elements) needs its source clip again,
+  // and the browser does not keep it, so it cannot be resubmitted as it was.
+  if (record.inputMode === 'edit') return null;
+  // A chained shot also sent the earlier shot's frame, which is not kept with it.
+  if (record.cast.chain) return null;
   return {
     kind: 'browser',
     recordId: record.id,
@@ -53,6 +58,10 @@ export function rerollFromRecord(record: GalleryRecord): RerollRequest | null {
 export function rerollFromAsset(asset: { id: string; metadata: CloudJobRequest }): RerollRequest | null {
   const { cast } = asset.metadata;
   if (!cast?.members.length) return null;
+  // The studio's reroll resends the cast's views, not an edit's source clip.
+  if (asset.metadata.inputMode === 'edit') return null;
+  // A chained shot's frame is not a character view, so the studio's reroll cannot resend it.
+  if (cast.chain) return null;
   return { kind: 'cloud', assetId: asset.id, request: { ...asset.metadata, cast } };
 }
 

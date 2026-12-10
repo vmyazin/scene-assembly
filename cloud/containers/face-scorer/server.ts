@@ -1,7 +1,7 @@
 /**
  * The face scorer service: a small HTTP server run by Cloudflare Containers.
  * The Durable Object in cloud/src/scoring/container.ts starts it, waits for
- * GET /health and forwards POST /score.
+ * GET /health and forwards POST /score, and POST /frame for a chained shot.
  *
  * This file is only the Node shell: HTTP, downloads to a temp directory, and
  * ffmpeg for decoding. What is compared with what lives in
@@ -9,7 +9,7 @@
  * score and a browser score mean the same thing. Nothing is kept between
  * requests and nothing is logged about a request but its outcome code.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -20,10 +20,13 @@ import { pipeline } from 'node:stream/promises';
 
 import { SFACE_MODEL, verifyModelBytes, YUNET_MODEL } from '../../../lib/characters/scorer/models';
 import { createOrtFaceScorer, type OrtRuntime } from '../../../lib/characters/scorer/ort';
-import { SCORER_HEALTH_PATH, SCORER_PORT, SCORER_SCORE_PATH } from '../../../lib/characters/scorer/protocol';
+import { CHAIN_FRAME_MAX_BYTES, CHAIN_FRAME_MAX_EDGE, SCORER_FRAME_PATH, SCORER_HEALTH_PATH, SCORER_PORT, SCORER_SCORE_PATH } from '../../../lib/characters/scorer/protocol';
 import { SCORE_FRAME_MAX_EDGE, scoreSampleTimes } from '../../../lib/characters/scorer/schedule';
 import {
+  handleChainFrameRequest,
   handleScoreRequest,
+  jpegFromRawArgs,
+  jpegFrameArgs,
   parseProbe,
   probeArgs,
   rawFrameArgs,
@@ -130,6 +133,35 @@ async function* videoFrames(media: Media): AsyncGenerator<ScoredFrame> {
   }
 }
 
+/** ffmpeg with bytes on standard input, for the closing-frame fallback below. */
+function runWithInput(args: string[], input: Uint8Array | Uint8ClampedArray, maxBuffer: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'ignore'], timeout: FFMPEG_TIMEOUT_MS });
+    const chunks: Buffer[] = [];
+    let length = 0;
+    child.stdout.on('data', (chunk: Buffer) => {
+      length += chunk.byteLength;
+      if (length > maxBuffer) child.kill();
+      else chunks.push(chunk);
+    });
+    child.on('error', () => reject(new ScoreServiceError('decode_failed', 'ffmpeg failed')));
+    child.on('close', (code) => (code === 0 && length <= maxBuffer ? resolve(Buffer.concat(chunks)) : reject(new ScoreServiceError('decode_failed', 'ffmpeg failed'))));
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(input);
+  });
+}
+
+/** The checked frame as a JPEG at the chain size. A seek at the very end can find nothing, as in videoFrames: then the closing frame. */
+async function encodeFrame(media: Media, atSeconds: number | undefined): Promise<Uint8Array> {
+  const info = await probe(media);
+  const size = scaledFrameSize(info.width, info.height, CHAIN_FRAME_MAX_EDGE);
+  const jpeg = await run('ffmpeg', jpegFrameArgs(media.path, size, atSeconds), CHAIN_FRAME_MAX_BYTES);
+  if (jpeg.byteLength > 0 || !atSeconds) return new Uint8Array(jpeg);
+  const raw = pixels(await run('ffmpeg', tailFrameArgs(media.path, size), size.width * size.height * 4 * 32), size);
+  if (!raw) throw new ScoreServiceError('decode_failed', 'no frame');
+  return new Uint8Array(await runWithInput(jpegFromRawArgs(size), raw.data, CHAIN_FRAME_MAX_BYTES));
+}
+
 async function loadScorer(): Promise<FaceScorer> {
   const [yunet, sface] = await Promise.all([YUNET_MODEL, SFACE_MODEL].map(async (model) => {
     const bytes = new Uint8Array(await readFile(join(MODEL_DIR, model.file)));
@@ -170,6 +202,7 @@ async function main() {
     fetchMedia,
     decodeImage,
     videoFrames,
+    encodeFrame,
     release: (media) => rm(media.dir, { recursive: true, force: true }),
     allowedOrigin: ALLOWED_ORIGIN,
   };
@@ -192,6 +225,12 @@ async function main() {
       if (request.method === 'POST' && path === SCORER_SCORE_PATH) {
         const reply = await handleScoreRequest(await readBody(request), host);
         console.log(`score ${reply.body.ok ? 'ok' : reply.body.code}`);
+        send(response, reply.status, reply.body);
+        return;
+      }
+      if (request.method === 'POST' && path === SCORER_FRAME_PATH) {
+        const reply = await handleChainFrameRequest(await readBody(request), host);
+        console.log(`frame ${reply.body.ok ? reply.body.pick : reply.body.code}`);
         send(response, reply.status, reply.body);
         return;
       }

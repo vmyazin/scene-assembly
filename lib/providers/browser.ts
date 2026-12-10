@@ -10,6 +10,8 @@ import type { ProviderId, ProviderMode, ProviderTask } from './types';
 interface VideoRouteResponse {
   success?: boolean;
   error?: string;
+  /** The request field the provider blamed, when it named one. */
+  parameter?: string;
   taskId?: string;
   task?: ProviderTask;
 }
@@ -24,7 +26,8 @@ async function post(body: Record<string, unknown>): Promise<VideoRouteResponse> 
   if (!response.ok || !data.success) {
     throw new RouteError(
       data.error || 'That provider could not complete the request.',
-      response.status
+      response.status,
+      typeof data.parameter === 'string' ? data.parameter : undefined
     );
   }
   return data;
@@ -50,6 +53,11 @@ export async function submitProviderVideo(args: {
   frameAnchors?: string;
   keepOriginalSound?: boolean;
   sourceDurationSeconds?: number;
+  /**
+   * Shot chaining tier 2: a data URI sent as the first frame of a reference
+   * run, beside `images`. Only Models whose catalog entry `combinesWithFrames`.
+   */
+  firstFrame?: string;
 }): Promise<string> {
   const data = await post({ operation: 'create', ...args });
   if (!data.taskId) throw new Error('The provider did not return a task ID.');
@@ -88,6 +96,8 @@ export async function releaseRunwareMedia(args: {
   apiKey: string;
   referenceVideos?: string[];
   referenceAudios?: string[];
+  /** Cached character views (lib/characters/provider-media.ts) whose view or character is gone. */
+  media?: string[];
 }): Promise<void> {
   await post({ operation: 'discard', provider: 'runware', ...args });
 }

@@ -9,7 +9,9 @@
 export class RouteError extends Error {
   constructor(
     message: string,
-    public readonly status: number
+    public readonly status: number,
+    /** The request field the provider blamed, when the route passed one on. */
+    public readonly parameter?: string
   ) {
     super(message);
     this.name = 'RouteError';

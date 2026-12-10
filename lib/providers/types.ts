@@ -33,7 +33,20 @@ export interface EditReferenceSpec {
   prompt?: 'required' | 'optional' | 'absent';
   images?: { max: number; wire: 'image_urls' | 'reference_image_url' | 'images' | 'reference_image' };
   /** Kling elements: one frontal still plus 1–3 angle stills. Combined with images. */
-  elements?: { minAngles: number; maxAngles: number; combinedMax: number };
+  elements?: {
+    minAngles: number;
+    maxAngles: number;
+    combinedMax: number;
+    /**
+     * The vendor documents an element as a character (a subject's identity)
+     * and names how the prompt addresses it: `at-element-index` is `@Element1`,
+     * `@Element2`, in the order of the `elements` array. Where set, a cast
+     * compiles to one element per character: the master as the frontal still
+     * and up to `maxAngles` angle views (lib/characters/compile.ts). Set only
+     * where the Model's own page says so, with the URL and the date it was read.
+     */
+    characters?: 'at-element-index';
+  };
   /** Luma: keyframes and a start frame are mutually exclusive. */
   keyframes?: { max: number; startImage: boolean };
   persons?: { min: number; max: number };
@@ -75,6 +88,23 @@ export interface ProviderVideoInputCapability {
   /** Ordered opening, intermediate, and closing frames, rather than subject references. */
   orderedKeyframes?: boolean;
   promptSyntax?: VideoPromptSyntax;
+  /**
+   * The vendor documents a stored-media id (Runware's `mediaUUID`, from its
+   * `mediaStorage` upload) as accepted in this field in place of image bytes.
+   * Set only where the Model's own page says so, with the URL and the date it
+   * was read. A cast whose views are sent by id is not bound by the data-URI
+   * cap `clientMaxImages` exists for (lib/characters/compile.ts).
+   */
+  mediaIds?: true;
+  /**
+   * The vendor documents one request carrying a true first frame
+   * (`frameImages`) together with these reference images. Shot chaining tier 2
+   * (lib/characters/compile.ts) opens a shot on the previous one's last frame
+   * and still sends the cast only where this is set. Set only on a `reference`
+   * entry, only where the Model's own page says so, with the URL and the date
+   * it was read: most pages say the two "cannot be used" together.
+   */
+  combinesWithFrames?: true;
 }
 
 /**
@@ -461,6 +491,12 @@ export interface VideoRequest {
   prompt: string;
   /** Frame/reference images as data URLs, in order. */
   images?: string[];
+  /**
+   * Shot chaining tier 2: the true first frame of a reference run, sent as
+   * `frameImages` beside `images` as `referenceImages`. Only for a Model whose
+   * reference capability `combinesWithFrames`; the caller checks the catalog.
+   */
+  firstFrame?: string;
   /** Reference videos already stored with the provider (Runware UUID or a hosted URL). */
   referenceVideos?: string[];
   /** Reference audio clips, same transport as reference videos. */
@@ -533,7 +569,9 @@ export class ProviderError extends Error {
   constructor(
     message: string,
     public readonly status: number,
-    public readonly provider: ProviderId
+    public readonly provider: ProviderId,
+    /** The request field the vendor blamed, when it names one (Runware's `errors[].parameter`). */
+    public readonly parameter?: string
   ) {
     super(message);
     this.name = 'ProviderError';

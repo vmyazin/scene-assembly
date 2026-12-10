@@ -1,7 +1,15 @@
 import type { EditReferencePlan } from '../providers/edit-references';
 import type { ClipOrigin } from '../youtube/clip';
 import type { Rating, RatingCounts } from '../results/rating';
-import type { CharacterLook, CharacterOrigin, CharacterView, ResultCast, ResultMatch } from '../characters/types';
+import type { AngleSlot, CharacterLook, CharacterOrigin, CharacterView, ResultCast, ResultMatch } from '../characters/types';
+
+/**
+ * The most reference ids one account job may carry. The Worker refuses more
+ * (`referenceIdCap` in cloud/src/providers.ts), and the character compiler
+ * stops a cast sent by media id at the same number, so a scene the studio
+ * compiles is a scene the Worker accepts.
+ */
+export const MAX_JOB_REFERENCE_IDS = 16;
 // lib/account/contracts.ts
 /** Serializable contract shared by browser and Worker; never contains provider keys. */
 export type CloudProvider = 'gemini' | 'fal' | 'kie' | 'runware' | 'atlas' | 'comet' | 'piapi' | 'cloudflare' | 'pollinations' | 'local-test';
@@ -29,7 +37,15 @@ export interface CloudJobRequest {
    * are unchanged. Optional because the browser and the Worker deploy separately.
    */
   cast?: ResultCast;
+  /**
+   * A connected agent's Fill with AI run (MCP `fill_character_angle`): once
+   * saved, the image is compared to this character's master and joins it in
+   * `slot` only at the slot's admission bar. Optional for the same reason as
+   * `cast`, which a fill also carries (the one character), so it is scored.
+   */
+  fill?: CloudJobFill;
 }
+export interface CloudJobFill { characterId: string; slot: AngleSlot }
 export type CloudJobState = 'queued' | 'submitting' | 'running' | 'saving' | 'saved' | 'needs_attention' | 'failed' | 'cancelled';
 /** The agent that started a job, kept after it disconnects so old work stays attributed. */
 export interface StartedBy { agentId: string; name: string | null }
@@ -144,12 +160,13 @@ export function jobInputIds(request: Pick<CloudJobRequest, 'referenceIds' | 'sou
 }
 
 /** One connected MCP client, as the account page's panel shows it. */
-export interface ConnectedAgent { id: string; name: string; connectedAt: number; lastUsedAt: number | null; budgetUsd: number; usedUsd: number; allowUnknownCost: boolean; allowDelete: boolean }
+/** `allowCharacterEdits` is optional: a Worker that predates the switch does not send it, which reads as off. */
+export interface ConnectedAgent { id: string; name: string; connectedAt: number; lastUsedAt: number | null; budgetUsd: number; usedUsd: number; allowUnknownCost: boolean; allowDelete: boolean; allowCharacterEdits?: boolean }
 
 /** A pending agent connection, as the consent page shows it. */
 export interface AgentAuthorizationView {
   id: string; clientName: string; clientDomain: string | null; redirectHost: string; redirectIsLoopback: boolean; expiresAt: number;
   unknownPriceProviders: { label: string; scope: 'all' | 'some' }[];
-  defaults: { budgetUsd: number; allowUnknownCost: boolean; allowDelete: boolean };
+  defaults: { budgetUsd: number; allowUnknownCost: boolean; allowDelete: boolean; allowCharacterEdits?: boolean };
   limits: { minUsd: number; maxUsd: number };
 }
