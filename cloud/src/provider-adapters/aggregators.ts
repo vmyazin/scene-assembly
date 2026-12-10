@@ -333,6 +333,8 @@ export const aggregatorAdapter: GenerationAdapter = {
         ...(referenceVideos.length > 0 ? {referenceVideos} : {}),
         ...(referenceAudios.length > 0 ? {referenceAudios} : {}),
         ...(r.values.draft === true ? {draft: true} : {}),
+        // FLUX 3.1 Video's mode; the adapter writes the default when absent.
+        ...(model.qualities && typeof r.values.quality === 'string' ? { quality: r.values.quality } : {}),
       }), storedMedia);
       const result = sent.result;
       return {handle: {id: result.taskId, ...(storedMedia.length ? {storedMedia} : {}), ...(sent.castMedia.length ? {castMedia: sent.castMedia} : {})}};

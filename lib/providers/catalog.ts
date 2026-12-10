@@ -1,7 +1,9 @@
 // lib/providers/catalog.ts
 import { P_VIDEO_EDIT_MODEL } from './p-video-edit-promo';
+import { RUNWARE_FLUX_31_VIDEO_DIMENSIONS, RUNWARE_FLUX_31_VIDEO_MODEL } from './output-size';
 import {
   ATLAS_HAPPYWAN_REFERENCE_CLIPS,
+  FLUX_31_VIDEO_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_FLASH_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_REFERENCE_CLIPS,
   SEEDANCE_20_REFERENCE_CLIPS,
@@ -133,6 +135,134 @@ function flux31Image(): ProviderModel[] {
       imageInput: 'reference',
       maxPromptLength: 10_000,
       note: 'Black Forest Labs. Text-to-image or an edit from up to 10 reference images, from about 1 MP to native 4K. Fast is $0.015 and Quality $0.03 at 1K; 4K is $0.11 and $0.28. Mask and box editing is not offered here.',
+    },
+  ];
+}
+
+export const FLUX_31_VIDEO_MODEL = RUNWARE_FLUX_31_VIDEO_MODEL;
+
+/**
+ * Runware's list prices per second of video, keyed by `settings.mode` then
+ * size tier. `text` is the page's "T2V & I2V" row (prompt only, or a first
+ * frame); `reference` is its "References" row (any reference image, video or
+ * audio in the request).
+ */
+export const FLUX_31_VIDEO_LIST_USD: Record<'text' | 'reference', Record<'quality' | 'fast', Record<string, number>>> = {
+  text: {
+    quality: { '720p': 0.12, '1080p': 0.22, '2K': 0.28, '4K': 0.41 },
+    fast: { '720p': 0.10, '1080p': 0.20, '2K': 0.26, '4K': 0.39 },
+  },
+  reference: {
+    quality: { '720p': 0.13, '1080p': 0.23, '2K': 0.30, '4K': 0.44 },
+    fast: { '720p': 0.11, '1080p': 0.21, '2K': 0.28, '4K': 0.42 },
+  },
+};
+
+/** The size control's order per tier: the two common frames first, the extremes last. */
+const FLUX_31_VIDEO_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '9:21', '2:1'] as const;
+
+/**
+ * FLUX 3.1 Video on Runware, read 2026-12-10 from
+ * https://runware.ai/docs/models/bfl-flux-3-1-video (page, `.md`, `schema.json`)
+ * and its guides (image-to-video, reference images, editing video). Released
+ * 2026-12-09. One AIR; the inputs pick the task.
+ *
+ * LIST prices per second (the catalog keeps list; the page's "50% OFF until
+ * December 23, 2026" lives in `model-promotions.ts`, `FLUX_31_VIDEO_PROMOTION`):
+ *
+ *                       720p   1080p  2K     4K
+ *   Quality T2V & I2V   $0.12  $0.22  $0.28  $0.41
+ *   Quality References  $0.13  $0.23  $0.30  $0.44
+ *   Fast    T2V & I2V   $0.10  $0.20  $0.26  $0.39
+ *   Fast    References  $0.11  $0.21  $0.28  $0.42
+ *
+ * "A request with any reference input is billed at the References rate, and
+ * one without at the T2V & I2V rate. The references add no charge of their
+ * own." So `rate` prices Text and Image (first frame) mode and `referenceRate`
+ * prices Reference mode, each by `usdByQuality`. Duration is always sent as a
+ * whole number, and "with `duration` set, those seconds are billed", so the
+ * estimate is the charge. The page's examples agree: 9 s 720p text $1.08, 5 s
+ * 720p first frame $0.60, 5 s 1080p references $1.15 (all Quality, list).
+ *
+ * Sent: `settings.mode` (`fast` | `quality`, the vendor default), always, via
+ * `qualities.field`, so the estimate and the charge name one tier. Text sends
+ * the pixel pair from `RUNWARE_FLUX_31_VIDEO_DIMENSIONS` so the size control
+ * decides the shape; a first frame, reference images or a reference video
+ * send `resolution` (`720p`, `1080p`, `2k`, `4k`) and the input decides it
+ * (`tierWithInputs: 'media'`). The page forbids the two forms together.
+ * `inputs.frameImages` is the first frame only (one image), and cannot be
+ * combined with any reference list.
+ *
+ * Audio: "every clip comes back as an MP4 at 24 fps with an audio track, since
+ * the model has no setting to turn sound off". No `supportsAudio`: that flag
+ * draws a switch and writes `audio`, which this model cannot honour.
+ *
+ * Prompt: at most 32,768 UTF-8 bytes and `E / 32768 + N / 10922 <= 1`. 10,922
+ * UTF-16 units satisfies both for any text (a unit is at most 3 bytes).
+ *
+ * Not offered: `duration: "auto"` (it bills the delivered length, so the cost
+ * cannot be known up front), a last frame (the page supports only `first`),
+ * `settings.safetyTolerance`, `numberResults` above 1, and a separate Edit
+ * video mode. An edit is a reference run with one clip ("Keep video 1 exactly
+ * as it is... Change ..."), duration set to the clip's length; motion transfer
+ * is the same with "Video 1 is the motion only". Both work in Reference mode;
+ * a dedicated edit mode needs the source length plumbed into `duration` and
+ * is a follow-up (docs/claude/specs/2026-12-10-flux-3-1-video.md).
+ */
+function flux31Video(): ProviderModel[] {
+  const sizes: ProviderSize[] = (Object.keys(RUNWARE_FLUX_31_VIDEO_DIMENSIONS) as Array<keyof typeof RUNWARE_FLUX_31_VIDEO_DIMENSIONS>)
+    .flatMap((tier) => FLUX_31_VIDEO_RATIOS.map((ratio) => {
+      const [width, height] = RUNWARE_FLUX_31_VIDEO_DIMENSIONS[tier][ratio];
+      return { label: `${tier} · ${ratio}`, width, height };
+    }));
+  const list = FLUX_31_VIDEO_LIST_USD;
+  return [
+    {
+      id: FLUX_31_VIDEO_MODEL,
+      label: 'FLUX 3.1 Video',
+      fileCode: 'flux-3_1-video',
+      kind: 'video',
+      modes: ['text', 'image', 'reference'],
+      // Text and first frame, as HeyGen's string; the reference row is in the note.
+      price: '$0.12 / s @ quality 720p · $0.22 1080p · $0.28 2K · $0.41 4K · fast $0.10 · $0.20 · $0.26 · $0.39',
+      rate: {
+        per: 'second',
+        usdByResolution: { ...list.text.quality },
+        usdByQuality: { quality: { ...list.text.quality }, fast: { ...list.text.fast } },
+      },
+      referenceRate: {
+        per: 'second',
+        usdByResolution: { ...list.reference.quality },
+        usdByQuality: { quality: { ...list.reference.quality }, fast: { ...list.reference.fast } },
+      },
+      qualities: {
+        default: 'quality',
+        field: 'mode',
+        label: 'Mode',
+        options: [
+          { label: 'Fast', value: 'fast' },
+          { label: 'Quality', value: 'quality' },
+        ],
+        note: 'Quality is the vendor default. Fast costs a little less and returns sooner. The price follows the mode, the resolution and whether any reference is attached.',
+      },
+      maxInputImages: 8,
+      maxPromptLength: 10_922,
+      videoInputs: {
+        // "This model only supports the first frame."
+        image: { field: 'frameImages', maxImages: 1 },
+        // Runware documents `inputs.referenceImages` as "List of reference
+        // images (UUID, URL, Data URI, or Base64)", so a mediaStorage UUID can
+        // stand in for the bytes. Read 2026-12-10 from the page above. Not
+        // `combinesWithFrames`: "frameImages cannot be used with
+        // referenceImages, referenceVideos, or referenceAudios".
+        reference: { field: 'referenceImages', maxImages: 8, clientMaxImages: 5, promptSyntax: 'image-index', mediaIds: true },
+      },
+      referenceClips: FLUX_31_VIDEO_REFERENCE_CLIPS,
+      tierWithInputs: 'media',
+      // Any whole 5–20. 5 is the vendor's floor and the app's usual default.
+      duration: { type: 'range', min: 5, max: 20, default: 5 },
+      sizes,
+      note: 'Black Forest Labs. 5–20 seconds up to 4K, always with sound (24 fps, no audio switch). Text, a first frame, or up to 8 references in total across images, videos and audio, cited as image 1, video 1 and audio 1. To edit a clip, attach it as video 1 and write “Keep video 1 exactly as it is… Change …” with the duration set to its length; for motion transfer, “Video 1 is the motion only, not its performer or setting.” With a first frame or references the output keeps the input’s shape and only the resolution is sent. With any reference the list price is Quality $0.13 / s at 720p, $0.23 at 1080p, $0.30 at 2K and $0.44 at 4K; Fast $0.11, $0.21, $0.28 and $0.42.',
     },
   ];
 }
@@ -910,6 +1040,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
       note: 'Edits a 3–20 s source at 24–60 fps. Each edge is 700–4553 px, the aspect is between 1:2.5 and 2.5:1, and the frame is at most 8.29 MP. Up to 4 reference images. Output is 720p. List price is $0.126 per second.',
     },
   },
+  // Newest video model, after the others so nobody's first-run list moves.
+  ...flux31Video(),
 ];
 
 /**

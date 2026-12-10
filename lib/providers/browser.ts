@@ -48,6 +48,8 @@ export async function submitProviderVideo(args: {
   size?: string;
   audio?: boolean;
   draft?: boolean;
+  /** A quality the model's catalog entry lists (FLUX 3.1 Video: `fast` | `quality`). */
+  quality?: string;
   aspectRatio?: string;
   /** Comma-separated pins, one per reference image. Omitted when every pin is automatic. */
   frameAnchors?: string;

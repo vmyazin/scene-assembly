@@ -122,7 +122,7 @@ The `idempotencyKey` is any string you choose, up to 200 characters, and it belo
 
 ## References
 
-Some input modes take reference images, and edit mode takes a source video. Models that list reference video or audio (Seedance 2.5 on Runware, and the Atlas Seedance reference-to-video models) also take `referenceVideos` and `referenceAudios` on `generate`. Stage a file with `add_reference`, then pass the `uploadId` it returns.
+Some input modes take reference images, and edit mode takes a source video. Models that list reference video or audio (Seedance 2.5 and FLUX 3.1 Video on Runware, and the Atlas Seedance reference-to-video models) also take `referenceVideos` and `referenceAudios` on `generate`. FLUX 3.1 Video takes at most 8 references in total across images, videos and audio (`clips.maxFiles` when `list_models` is given its `provider` and `modelId`), and its Fast/Quality switch is `values.quality` (`fast` or `quality`). Stage a file with `add_reference`, then pass the `uploadId` it returns.
 
 **From a link.** Scene Assembly downloads the file straight away.
 

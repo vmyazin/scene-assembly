@@ -32,6 +32,7 @@ describe('media ids in the catalog', () => {
       models.flatMap((model) => Object.entries(model.videoInputs ?? {}).filter(([, input]) => input?.mediaIds).map(([mode]) => `${provider}/${model.id}/${mode}`)));
     expect(declared.sort()).toEqual([
       'runware/alibaba:wan@3.0/reference',
+      'runware/bfl:flux@3.1-video/reference',
       'runware/bytedance:seedance@2.5-flash/reference',
       'runware/bytedance:seedance@2.5/reference',
       'runware/heygen:video@1.0/reference',

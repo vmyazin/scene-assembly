@@ -8,7 +8,7 @@ import {
   type ProviderTask,
   type VideoRequest,
 } from './types';
-import { RUNWARE_IMAGE_DIMENSIONS, isFlux31Image, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
+import { RUNWARE_IMAGE_DIMENSIONS, isFlux31Image, isFlux31Video, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
 import { findModel, imageSizesForQuality, resolveImageQuality } from './catalog';
 import { sizeTier } from './types';
 import {
@@ -82,7 +82,10 @@ const SEEDANCE_EDIT_RESOLUTIONS: Record<string, readonly string[]> = {
  */
 function applyTierWithInputs(task: Record<string, unknown>, request: VideoRequest): void {
   const rule = findModel('runware', request.model)?.tierWithInputs;
-  if (!rule || !(request.images?.length)) return;
+  // A reference video sets the shape like an image does (FLUX 3.1 Video). Audio
+  // alone has no shape, so an audio-only run keeps the pair the size names.
+  const visual = (request.images?.length ?? 0) > 0 || (rule === 'media' && (request.referenceVideos?.length ?? 0) > 0);
+  if (!rule || !visual) return;
   if (rule === 'frames' && request.inputField === 'referenceImages') return;
   if (typeof task.width !== 'number' || typeof task.height !== 'number') return;
   const size = findModel('runware', request.model)?.sizes?.find((entry) => entry.width === task.width && entry.height === task.height);
@@ -411,9 +414,14 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
   }
   if (request.firstFrame !== undefined) {
     // Shot chaining tier 2. Only beside reference images: a frame-mode run
-    // already sends its frames above.
+    // already sends its frames above. And only where the catalog says the
+    // vendor takes both: FLUX 3.1 Video, like most, rejects frameImages beside
+    // any reference list.
     if (request.inputField !== 'referenceImages' || frames.length === 0) {
       throw new ProviderError('A first frame is sent beside character references only.', 400, 'runware');
+    }
+    if (isFlux31Video(request.model)) {
+      throw new ProviderError('FLUX 3.1 Video cannot take a first frame and references in one request.', 400, 'runware');
     }
     inputs.frameImages = [request.firstFrame];
   }
@@ -424,6 +432,12 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
   if (Object.keys(inputs).length > 0) task.inputs = inputs;
   if (request.model === RUNWARE_VEO_LITE_MODEL) applyVeoLiteTask(task, request, width, height);
   applyTierWithInputs(task, request);
+  // Only a model that lists qualities gets one, and it always gets one: the
+  // price follows the mode, so the vendor default never decides the charge.
+  // FLUX 3.1 Video names the field `mode`.
+  const catalogModel = findModel('runware', request.model);
+  const quality = resolveImageQuality(catalogModel, request.quality);
+  if (quality) task.settings = { [catalogModel?.qualities?.field ?? 'quality']: quality };
   if (request.draft === true) {
     if (request.model !== SEEDANCE_25_MODEL) throw new ProviderError('Draft preview is only available for Seedance 2.5.', 400, 'runware');
     const draftError = seedanceDraftDimensionError(
@@ -432,7 +446,7 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
       typeof task.resolution === 'string' ? task.resolution : undefined,
     );
     if (draftError) throw new ProviderError(draftError, 400, 'runware');
-    task.settings = { draft: true };
+    task.settings = { ...(task.settings as Record<string, unknown> | undefined), draft: true };
   }
 
   await runwareFetch(request.apiKey, [task]);

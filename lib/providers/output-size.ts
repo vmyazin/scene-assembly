@@ -314,6 +314,42 @@ export const RUNWARE_FLUX_31_DEFAULT_TIER = '1k';
 
 export const isFlux31Image = (model: string) => model === 'bfl:flux@3.1-image';
 
+/**
+ * FLUX 3.1 Video on Runware takes `width`/`height` only as one of the exact
+ * pairs its page lists, eight ratios per tier, and refuses `resolution` beside
+ * them. Copied verbatim from the "Dimensions" table of
+ * https://runware.ai/docs/models/bfl-flux-3-1-video, read 2026-12-10; most
+ * pairs are only approximately their ratio (`720p (~16:9)` is 1280 × 704).
+ * Keys are the tier labels the catalog sizes and rates use.
+ *
+ * A text-to-video run sends the pair, so the chosen size decides the shape:
+ * with `resolution` alone and no input media the model picks a ratio itself.
+ * A run with a first frame, reference images or a reference video sends the
+ * tier instead (`tierWithInputs: 'media'`), and the input sets the shape.
+ */
+export const RUNWARE_FLUX_31_VIDEO_DIMENSIONS: Record<'720p' | '1080p' | '2K' | '4K', Record<string, Dimensions>> = {
+  '720p': {
+    '16:9': [1280, 704], '9:16': [704, 1280], '1:1': [960, 960], '4:3': [1088, 800],
+    '3:4': [800, 1088], '21:9': [1440, 608], '9:21': [608, 1440], '2:1': [1344, 672],
+  },
+  '1080p': {
+    '16:9': [1920, 1088], '9:16': [1088, 1920], '1:1': [1440, 1440], '4:3': [1632, 1216],
+    '3:4': [1216, 1632], '21:9': [2176, 928], '9:21': [928, 2176], '2:1': [2016, 1024],
+  },
+  '2K': {
+    '16:9': [2560, 1440], '9:16': [1440, 2560], '1:1': [1920, 1920], '4:3': [2176, 1632],
+    '3:4': [1632, 2176], '21:9': [2912, 1248], '9:21': [1248, 2912], '2:1': [2720, 1376],
+  },
+  '4K': {
+    '16:9': [3840, 2176], '9:16': [2176, 3840], '1:1': [2880, 2880], '4:3': [3264, 2432],
+    '3:4': [2432, 3264], '21:9': [4352, 1856], '9:21': [1856, 4352], '2:1': [4032, 2048],
+  },
+};
+
+export const RUNWARE_FLUX_31_VIDEO_MODEL = 'bfl:flux@3.1-video';
+
+export const isFlux31Video = (model: string) => model === RUNWARE_FLUX_31_VIDEO_MODEL;
+
 /** The tier a request with no size, or a size this model does not publish, renders. */
 export const RUNWARE_IDEOGRAM_46_DEFAULT_TIER = '2k';
 

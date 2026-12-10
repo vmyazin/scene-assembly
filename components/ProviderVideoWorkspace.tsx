@@ -61,7 +61,7 @@ import { downloadFilenameBase } from '@/lib/download-name';
 import { requestPromptSlug } from '@/lib/micro-ai/browser';
 import { getProviderVideoStatus, pollDelayMs, releaseRunwareMedia, submitProviderVideo } from '@/lib/providers/browser';
 import { followProviderVideo } from '@/lib/providers/follow-video';
-import { findModel, generatedEditSeconds, modeDuration, modelsFor } from '@/lib/providers/catalog';
+import { findModel, generatedEditSeconds, modeDuration, modelsFor, resolveImageQuality } from '@/lib/providers/catalog';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
 import ModelListbox from '@/components/ModelListbox';
@@ -176,6 +176,18 @@ function controlFieldsFor(model: ProviderModel | undefined): ModelControlField[]
   }
   const sizeNamesAspect = model.sizes?.some((size) => size.label.includes('·')) ?? false;
   if (model.aspectRatios?.length && !sizeNamesAspect) fields.push({ key: 'aspectRatio', label: 'Aspect ratio', type: 'select', defaultValue: model.aspectRatios[0], options: model.aspectRatios.map(value => ({ label: value, value })) });
+  // FLUX 3.1 Video's Fast/Quality `settings.mode`, the same catalog block the
+  // image workspace draws. Always set, so the estimate and the charge agree.
+  if (model.qualities) {
+    fields.push({
+      key: 'quality',
+      label: model.qualities.label ?? 'Quality',
+      type: 'select',
+      defaultValue: model.qualities.default,
+      ...(model.qualities.note ? { description: model.qualities.note } : {}),
+      options: model.qualities.options.map((option) => ({ label: option.label, value: option.value })),
+    });
+  }
   if (model.supportsAudio) {
     const silent = model.rate?.usdByResolution;
     const spoken = model.rate?.audioUsdByResolution;
@@ -319,7 +331,7 @@ export default function ProviderVideoWorkspace({
       if (selectedModel?.draftPreview) next.push(draftField);
       return next;
     }
-    const fields = controlFieldsFor({...selectedModel, duration: undefined, durations: undefined, sizes: selectedModel.videoEdit.sizes, aspectRatios: undefined, supportsAudio: false});
+    const fields = controlFieldsFor({...selectedModel, duration: undefined, durations: undefined, sizes: selectedModel.videoEdit.sizes, aspectRatios: undefined, supportsAudio: false, qualities: undefined});
     if (selectedModel.videoEdit.aspectRatios?.length) {
       const required = selectedModel.videoEdit.requireAspectRatio === true;
       fields.push({
@@ -538,11 +550,13 @@ export default function ProviderVideoWorkspace({
         ? Math.min(requestedOutput, sourceSeconds)
         : sourceSeconds ?? requestedOutput)
     : (typeof values.duration === 'number' ? values.duration : undefined);
+  // The mode the request will name (the default when nothing valid is stored).
+  const selectedQuality = isEdit ? undefined : resolveImageQuality(selectedModel, values.quality);
   const estimate = resolveCatalogRate(
     selectedModel,
     pricedSeconds,
     1,
-    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, inputImages: (compiled?.ok ? compiled.images.length + (compiled.chain ? 1 : 0) : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
+    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, ...(selectedQuality ? { quality: selectedQuality } : {}), inputImages: (compiled?.ok ? compiled.images.length + (compiled.chain ? 1 : 0) : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
   );
   // Same clock as the button figure. Null after the sale, and for every other model.
   const editSaleNote = isEdit ? pVideoEditPromotionNote(selectedModel?.id) : null;
@@ -674,6 +688,7 @@ export default function ProviderVideoWorkspace({
       draft: stored.draft === true || stored.draftPreview === true,
       size: typeof stored.size === 'string' ? stored.size : undefined,
       audio: stored.audio === true,
+      quality: resolveImageQuality(model, stored.quality),
       inputImages: request.kind === 'browser'
         ? request.cast.members.reduce((total, member) => total + member.viewIds.length, 0)
         : request.request.referenceIds.length,
@@ -720,6 +735,7 @@ export default function ProviderVideoWorkspace({
       size: typeof stored.size === 'string' && stored.size ? stored.size : undefined,
       ...(stored.draft === true ? { draft: true } : {}),
       ...(model.supportsAudio ? { audio: stored.audio === true } : {}),
+      ...(model.qualities ? { quality: resolveImageQuality(model, stored.quality) } : {}),
       ...(ratio ? { aspectRatio: ratio } : {}),
     });
     // Same views, same order; by cached id where the shot's Model takes ids.
@@ -894,7 +910,9 @@ export default function ProviderVideoWorkspace({
     }
     if (clipCapability) {
       const clipSet = referenceClipSetError(clipCapability, {
-        images: inputMode === 'text' ? 0 : references.length,
+        // The cast's views travel as reference images too, so they count
+        // against a total like FLUX 3.1 Video's eight.
+        images: (scene?.ok ? scene.images.length + (scene.chain?.tier === 'reference' ? 1 : 0) : 0) + (inputMode === 'text' ? 0 : references.length),
         videos: clipVideos.length,
         audios: clipAudios.length,
       });
@@ -944,6 +962,7 @@ export default function ProviderVideoWorkspace({
           ...(isEdit && source?.durationSeconds && (selectedModel.videoEdit?.draftPreview || selectedModel.videoEdit?.measureForPrice || selectedModel.videoEdit?.rate?.per === 'second') ? {sourceDurationSeconds: source.durationSeconds} : {}),
           ...(encodedAnchors ? { frameAnchors: encodedAnchors } : {}),
           ...(!isEdit && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
+          ...(selectedQuality ? { quality: selectedQuality } : {}),
           ...(aspectRatio ? { aspectRatio } : {}),
           ...editControls,
           ...relaxed.attach(),
@@ -1027,6 +1046,7 @@ export default function ProviderVideoWorkspace({
           ...(editHasControl(selectedModel.videoEdit, 'keepOriginalSound') ? { keepOriginalSound: values.keepOriginalSound !== false } : {}),
           ...(isEdit && source?.durationSeconds && (selectedModel.videoEdit?.measureForPrice || selectedModel.videoEdit?.draftPreview || selectedModel.videoEdit?.rate?.per === 'second') ? { sourceDurationSeconds: source.durationSeconds } : {}),
           ...(!isEdit && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
+          ...(selectedQuality ? { quality: selectedQuality } : {}),
           ...(aspectRatio ? { aspectRatio } : {}),
           ...relaxed.attach(),
         });

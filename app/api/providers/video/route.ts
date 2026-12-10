@@ -333,6 +333,13 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // A model that lists qualities (FLUX 3.1 Video's Fast/Quality mode) takes
+  // one of them; the adapter writes the default when none is sent. Any other
+  // model refuses the field rather than ignoring a price-changing choice.
+  if (body.quality !== undefined && !modelRecord?.qualities?.options.some((option) => option.value === body.quality)) {
+    return NextResponse.json({ success: false, error: `"${String(body.quality)}" is not a mode ${modelRecord?.label ?? model} publishes.` }, { status: 400 });
+  }
+
   if (model === SEEDANCE_25_MODEL && body.draft === true && !isSeedanceDraftSize(size?.label)) {
     return NextResponse.json({ success: false, error: 'A Seedance draft is 480p only. Pick a 480p size, or turn Draft off.' }, { status: 400 });
   }
@@ -361,6 +368,7 @@ export async function POST(request: NextRequest) {
       resolution: size?.preset,
       ...(body.provider === 'piapi' || modelRecord?.supportsAudio ? {audio: body.audio === true} : {}),
       ...(model === SEEDANCE_25_MODEL && body.draft === true ? {draft: true} : {}),
+      ...(modelRecord?.qualities && typeof body.quality === 'string' ? { quality: body.quality } : {}),
       aspectRatio: typeof body.aspectRatio === 'string' ? body.aspectRatio : undefined,
       ...(moderation === 'relaxed' ? {moderation} : {}),
     });

@@ -243,8 +243,10 @@ describe('FLUX 3.1 Image pricing and the launch sale', () => {
 
   it('reports the sale end as the next price boundary, so open tabs redraw', () => {
     expect(nextPromotionBoundary(DURING)).toBe(SALE_END);
-    // Atlas's Giveback (Dec 8 – Dec 31 15:59 UTC) is the last window open after it.
-    expect(nextPromotionBoundary(SALE_END)).toBe(Date.parse('2026-12-31T15:59:00Z'));
+    // FLUX 3.1 Video's launch sale (to Dec 23 16:00 UTC) closes next, then
+    // Atlas's Giveback (Dec 8 – Dec 31 15:59 UTC).
+    expect(nextPromotionBoundary(SALE_END)).toBe(Date.parse('2026-12-23T16:00:00Z'));
+    expect(nextPromotionBoundary(Date.parse('2026-12-23T16:00:00Z'))).toBe(Date.parse('2026-12-31T15:59:00Z'));
   });
 
   it('shows the cheapest figure in the picker: the sale’s fast 1K while it runs, list after', () => {

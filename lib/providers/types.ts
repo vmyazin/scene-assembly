@@ -137,6 +137,13 @@ export interface ReferenceClipsCapability {
   modes: ProviderMode[];
   /** Seedance 2.0 refuses audio unless an image or a reference video is also attached. */
   audioRequiresVisual: boolean;
+  /**
+   * One budget across reference images, videos and audio together, where the
+   * vendor publishes one. FLUX 3.1 Video: "Files (total): up to 8 across
+   * referenceImages, referenceVideos, referenceAudios". Absent means each list
+   * is bounded by its own `max` only.
+   */
+  maxFiles?: number;
   video?: ReferenceClipLimit;
   audio?: ReferenceClipLimit;
 }
@@ -392,8 +399,10 @@ export interface ProviderModel {
    */
   backgrounds?: readonly { label: string; value: 'auto' | 'opaque' | 'transparent' }[];
   /**
-   * Rendering qualities the image endpoint publishes, cheapest first, sent as
-   * `settings.quality`. `default` is the one selected until someone changes
+   * Rendering qualities the endpoint publishes, cheapest first, sent as
+   * `settings.quality` (or `settings[field]`). Image models and, since
+   * FLUX 3.1 Video, Runware video models: the video workspace draws the same
+   * select and the video adapter writes the same setting. `default` is the one selected until someone changes
    * it, and it is always written to the request so the estimate and the
    * charge name the same tier. `sizes` lists the size labels a quality can
    * render when that is not all of them: Ideogram 4.6 stops very low at 2K.
@@ -434,7 +443,9 @@ export interface ProviderModel {
   /**
    * Runware only. With frame images the vendor refuses `width`/`height` and
    * takes the `resolution` tier, because the first frame fixes the shape.
-   * `media` extends that to reference images. Absent keeps the pixel pair.
+   * `media` extends that to reference images and reference videos (FLUX 3.1
+   * Video). Reference audio alone has no shape, so it keeps the pixel pair.
+   * Absent keeps the pixel pair.
    */
   tierWithInputs?: 'frames' | 'media';
   /**
@@ -502,6 +513,12 @@ export interface VideoRequest {
   /** Reference audio clips, same transport as reference videos. */
   referenceAudios?: string[];
   durationSeconds?: number;
+  /**
+   * Rendering quality, for a video model whose catalog entry lists `qualities`
+   * (FLUX 3.1 Video's Fast/Quality `settings.mode`). The adapter always writes
+   * one, the default when this is absent or unlisted.
+   */
+  quality?: string;
   /** Explicit pixels, when the model publishes a table of exact sizes. */
   width?: number;
   height?: number;
