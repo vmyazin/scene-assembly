@@ -103,6 +103,16 @@
   the estimate. Seedream 5.5 keeps 2K first, because the first size is the
   fallback.
 
+- **FLUX 3.1 Video, a video model with a Fast/Quality mode, or a total
+  reference-file cap** → first read `docs/claude/specs/2026-12-10-flux-3-1-video.md`.
+  Mode reuses `qualities` (`field: 'mode'`), now drawn and sent by the video
+  workspace too; Reference mode bills `referenceRate`, a first frame `rate`.
+  Text and audio-only runs send the size's pixel pair, a frame, reference
+  image or reference video sends `resolution`, because the vendor refuses both
+  together. `ReferenceClipsCapability.maxFiles` is one budget across images,
+  videos and audio (8 here). No Edit mode yet: it needs the source length in
+  `duration`. Sale ends at the schema's `2026-12-23T16:00:00Z`.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

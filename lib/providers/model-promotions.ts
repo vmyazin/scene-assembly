@@ -122,6 +122,49 @@ export const FLUX_31_IMAGE_PROMOTION: ModelPromotion = {
   note: '50% off through Dec 17: Quality $0.015 at 1K, $0.03 at 2K and $0.14 at 4K; Fast $0.0075, $0.02 and $0.055.',
 };
 
+export const FLUX_31_VIDEO_MODEL_ID = 'bfl:flux@3.1-video';
+
+/**
+ * Read 2026-12-10 from https://runware.ai/docs/models/bfl-flux-3-1-video:
+ * "50% OFF until December 23, 2026", every rate on the page struck through
+ * beside a lower one. The visible text names no zone; the model's
+ * `schema.json` carries the instant, `info.x-pricing.sale.endsAt =
+ * "2026-12-23T16:00:00Z"` (midnight Dec 24 in UTC+8), with `percentOff: 50`
+ * and a `saleAmount` beside every rate. It is used as published, so the last
+ * 8 hours of Dec 23 UTC estimate at list, never under it. Rates are the
+ * page's own sale figures (here exactly half of list, to the tenth of a cent).
+ *
+ * The sale covers both rate rows: "T2V & I2V" (`rate`) and "References"
+ * (`referenceRate`), each by `settings.mode` (`usdByQuality`). `saleCopy`
+ * replaces each wholesale, so each carries both qualities.
+ *
+ * `startsAt` is the day the model launched (2026-12-09, `x-released-at`): the
+ * sale ran from launch, and a job saved since then keeps its price.
+ */
+export const FLUX_31_VIDEO_PROMOTION: ModelPromotion = {
+  modelIds: [FLUX_31_VIDEO_MODEL_ID],
+  startsAt: Date.parse('2026-12-09T00:00:00Z'),
+  endsAt: Date.parse('2026-12-23T16:00:00Z'),
+  price: '$0.06 / s @ quality 720p · $0.11 1080p · $0.14 2K · $0.205 4K · fast $0.05 · $0.10 · $0.13 · $0.195',
+  rate: {
+    per: 'second',
+    usdByResolution: { '720p': 0.06, '1080p': 0.11, '2K': 0.14, '4K': 0.205 },
+    usdByQuality: {
+      quality: { '720p': 0.06, '1080p': 0.11, '2K': 0.14, '4K': 0.205 },
+      fast: { '720p': 0.05, '1080p': 0.10, '2K': 0.13, '4K': 0.195 },
+    },
+  },
+  referenceRate: {
+    per: 'second',
+    usdByResolution: { '720p': 0.065, '1080p': 0.115, '2K': 0.15, '4K': 0.22 },
+    usdByQuality: {
+      quality: { '720p': 0.065, '1080p': 0.115, '2K': 0.15, '4K': 0.22 },
+      fast: { '720p': 0.055, '1080p': 0.105, '2K': 0.14, '4K': 0.21 },
+    },
+  },
+  note: '50% off through Dec 23: Quality $0.06 / s at 720p, $0.11 at 1080p, $0.14 at 2K and $0.205 at 4K, Fast $0.05, $0.10, $0.13 and $0.195; with references Quality $0.065, $0.115, $0.15 and $0.22, Fast $0.055, $0.105, $0.14 and $0.21.',
+};
+
 /**
  * Atlas's "$1M AI Giveback", read 2026-12-08 from the campaign page and the
  * calculator (`POST https://api.atlascloud.ai/api/v1/model/calculate`), whose
@@ -223,6 +266,7 @@ export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   HEYGEN_VIDEO_PROMOTION,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
   FLUX_31_IMAGE_PROMOTION,
+  FLUX_31_VIDEO_PROMOTION,
   ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
   ATLAS_KLING_40_GIVEBACK_PROMOTION,
   ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,

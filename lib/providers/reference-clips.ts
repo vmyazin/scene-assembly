@@ -126,6 +126,39 @@ export const ATLAS_HAPPYWAN_REFERENCE_CLIPS: ReferenceClipsCapability = {
   },
 };
 
+/**
+ * Runware FLUX 3.1 Video, read 2026-12-10 from
+ * https://runware.ai/docs/models/bfl-flux-3-1-video and its `schema.json`
+ * (`x-constraints`): `inputs.referenceVideos` MP4 or MOV, each at most 50 MiB
+ * (52,428,800 bytes) and 20 s; `inputs.referenceAudios` each at most 20 MiB
+ * and 20 s; up to 8 per list and 8 files in total across reference images,
+ * videos and audio. Any one list may be the only reference.
+ *
+ * Bytes are the app's own caps where those are lower (audio stays at 15 MB);
+ * video is the vendor's 50 MiB because that is under the app's 100 MB. The page
+ * publishes no shortest length, no combined length, and no pixel, ratio or
+ * frame-rate bound, so none is invented: `minSeconds` is 1 only so a clip the
+ * probe reads as a single frame is refused, and `maxTotalSeconds` is the
+ * per-file cap times the count (no combined bound).
+ */
+export const FLUX_31_VIDEO_REFERENCE_CLIPS: ReferenceClipsCapability = {
+  // Reference mode only. A clip in Text mode would turn the run into a
+  // reference run, billed at the reference rate the Text estimate does not use.
+  modes: ['reference'],
+  audioRequiresVisual: false,
+  maxFiles: 8,
+  video: {
+    max: 8, minSeconds: 1, maxSeconds: 20, maxTotalSeconds: 160,
+    maxBytes: Math.min(REFERENCE_VIDEO_MAX_BYTES, 50 * 1024 * 1024),
+    accept: REFERENCE_VIDEO_MIMES, formatsLabel: 'MP4 or MOV', token: 'Video',
+  },
+  audio: {
+    max: 8, minSeconds: 1, maxSeconds: 20, maxTotalSeconds: 160,
+    maxBytes: Math.min(REFERENCE_AUDIO_MAX_BYTES, 20 * 1024 * 1024),
+    accept: REFERENCE_AUDIO_MIMES, formatsLabel: 'MP3 or WAV', token: 'Audio',
+  },
+};
+
 /** Atlas Seedance 2.0 reference-to-video. Audio is refused unless an image or video is attached. */
 export const SEEDANCE_20_REFERENCE_CLIPS: ReferenceClipsCapability = {
   modes: ['reference'],
@@ -217,11 +250,18 @@ export function referenceClipCountError(spec: ReferenceClipLimit, count: number)
   return null;
 }
 
-/** Whole-set rule that a single file cannot see: 2.0 audio needs a picture or a video. */
+/**
+ * Whole-set rules that a single file cannot see: 2.0 audio needs a picture or
+ * a video, and FLUX 3.1 Video takes 8 files in total across all three lists.
+ */
 export function referenceClipSetError(
   capability: ReferenceClipsCapability,
   counts: { images: number; videos: number; audios: number },
 ): string | null {
+  const total = counts.images + counts.videos + counts.audios;
+  if (capability.maxFiles !== undefined && total > capability.maxFiles) {
+    return `This model takes up to ${capability.maxFiles} references in total across images, videos and audio. Remove ${total - capability.maxFiles}.`;
+  }
   if (counts.audios > 0 && capability.audioRequiresVisual && counts.images === 0 && counts.videos === 0) {
     return 'Add a reference image or reference video. This model cannot use audio on its own.';
   }

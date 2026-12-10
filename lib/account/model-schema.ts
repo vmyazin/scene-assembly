@@ -43,7 +43,11 @@ export interface ModeDescriptor {
   references: { min: number; max: number };
   sourceVideo: boolean;
   /** Reference video and audio. Absent means this mode refuses both. */
-  clips?: { video?: { max: number }; audio?: { max: number }; audioRequiresVisual: boolean };
+  clips?: {
+    video?: { max: number }; audio?: { max: number }; audioRequiresVisual: boolean;
+    /** One cap across reference images, videos and audio (FLUX 3.1 Video: 8). */
+    maxFiles?: number;
+  };
 }
 export interface ModelDescriptor {
   provider: AgentProvider; modelId: string; label: string; mediaType: 'image' | 'video';
@@ -184,6 +188,11 @@ function aggregatorVideoFields(provider: ProviderId, model: ProviderModel, mode?
   else if (duration?.type === 'range') fields.push({ key: 'durationSeconds', label: 'Duration (seconds)', type: 'number', min: duration.min, max: duration.max, step: 1, default: duration.default });
   else if (model.durations?.length) fields.push(select('durationSeconds', 'Duration (seconds)', model.durations, { default: model.durations[0] }));
   if (model.supportsAudio) fields.push({ key: 'audio', label: 'Audio', type: 'boolean' });
+  // FLUX 3.1 Video's Fast/Quality `settings.mode`. The key stays `quality`, as
+  // on image models, so the validator, the ledger and the draft share one name.
+  if (model.qualities) {
+    fields.push(select('quality', model.qualities.label ?? 'Quality', model.qualities.options.map(option => option.value), { default: model.qualities.default }));
+  }
   // Off by default so a normal request is not a 480p preview. checkValues
   // forces a 480p size when an agent turns it on, which is what lets the
   // one-option schema test pass against a 720p or 1080p catalog default.
@@ -217,6 +226,7 @@ function clipDescriptor(model: ProviderModel, mode: InputMode): ModeDescriptor['
     ...(clips.video ? { video: { max: clips.video.max } } : {}),
     ...(clips.audio ? { audio: { max: clips.audio.max } } : {}),
     audioRequiresVisual: clips.audioRequiresVisual,
+    ...(clips.maxFiles !== undefined ? { maxFiles: clips.maxFiles } : {}),
   };
 }
 
@@ -405,6 +415,7 @@ export function checkReferences(mode: ModeDescriptor, count: number, hasSourceVi
   if (mode.clips?.video && videos > mode.clips.video.max) return `Add up to ${mode.clips.video.max} reference videos.`;
   if (mode.clips?.audio && audios > mode.clips.audio.max) return `Add up to ${mode.clips.audio.max} reference audio clips.`;
   if (audios > 0 && mode.clips?.audioRequiresVisual && count === 0 && videos === 0) return 'Add a reference image or reference video. This model cannot use audio on its own.';
+  if (mode.clips?.maxFiles !== undefined && count + videos + audios > mode.clips.maxFiles) return `This mode takes up to ${mode.clips.maxFiles} references in total across images, videos and audio.`;
   const { min, max } = mode.references;
   const clipsStandIn = videos > 0 || (audios > 0 && Boolean(mode.clips && !mode.clips.audioRequiresVisual));
   if (count >= min && count <= max) return null;
