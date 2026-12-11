@@ -427,3 +427,15 @@ The account Worker also owns `FaceScorerContainer` (`cloud/containers/face-score
 - The container fetches only from `PUBLIC_WORKER_ORIGIN`, which the Durable Object passes as `SCORER_ALLOWED_ORIGIN`. It follows no redirects and keeps nothing.
 
 Locally, set `DEV_FAKE_SCORER=1` in `cloud/.dev.vars` for deterministic fake scores instead of the container.
+
+## Google Drive backup (cloud library)
+
+Automatic add-only backup of the cloud library to each user's Google Drive (`docs/claude/specs/2026-12-11-google-drive-backup-design.md`):
+
+- **Migration first.** Apply `0019_google_drive_backup.sql` (`pnpm --dir cloud exec wrangler d1 migrations apply scene-assembly-accounts --remote`) before the Worker that reads it deploys. It only creates `account_backup_oauth`, `account_backups`, and `account_backup_items`, so it is safe ahead of the Worker.
+- **Google Cloud Console setup.** On the OAuth project used for `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`:
+  1. Enable the **Google Drive API**.
+  2. Add `https://www.googleapis.com/auth/drive.file` (non-sensitive scope) to the OAuth consent screen.
+  3. Add the Authorized redirect URI: `https://sceneassembly.mzork.com/api/account/backup/google-drive/callback` (plus preview and `http://localhost:3097/api/account/backup/google-drive/callback` on the matching clients).
+  4. **Publish the OAuth consent screen to Production** (brand verification only for `drive.file`). While the audience remains External / Testing, Google expires refresh tokens after 7 days and automatic backup will require reconnecting weekly.
+- **Local dev.** Set `DEV_FAKE_BACKUP=1` in `cloud/.dev.vars` to test connect, backfill, pause/resume, verify-and-resync, and disconnect locally without Google OAuth credentials.

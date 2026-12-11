@@ -3,7 +3,8 @@ import type { Env } from './security';
 export const PROVIDERS = ['gemini', 'fal', 'kie', 'runware', 'atlas', 'comet', 'piapi', 'cloudflare', 'pollinations'] as const;
 export type Provider = typeof PROVIDERS[number];
 export interface Secret { apiKey: string; accountId?: string }
-interface Envelope { ciphertext: string; nonce: string; key_version: string }
+export type BackupProvider = 'google-drive';
+export interface Envelope { ciphertext: string; nonce: string; key_version: string }
 export interface Connection extends Envelope { id: string; user_id: string; provider: Provider; revision: number }
 function bytes(value: string) { return Uint8Array.from(atob(value), c => c.charCodeAt(0)); }
 function base64(value: Uint8Array) { return btoa(String.fromCharCode(...value)); }
@@ -26,6 +27,30 @@ export async function encryptSecret(env: Env, owner: string, provider: Provider,
 export async function decryptSecret(env: Env, owner: string, provider: Provider, envelope: Envelope): Promise<Secret> {
   const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.nonce), additionalData: context(owner, provider, envelope.key_version) }, await key(env, envelope.key_version), bytes(envelope.ciphertext));
   return JSON.parse(new TextDecoder().decode(plaintext));
+}
+function backupContext(owner: string, provider: BackupProvider, version: string) {
+  return new TextEncoder().encode(JSON.stringify(['scene-assembly-backup', owner, provider, version]));
+}
+/** Encrypt a backup OAuth refresh token using the same key ring with a separate AAD domain. */
+export async function encryptBackupToken(env: Env, owner: string, provider: BackupProvider, refreshToken: string): Promise<Envelope> {
+  const version = env.ACCOUNT_ENCRYPTION_VERSION || '1';
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: backupContext(owner, provider, version) },
+    await key(env, version),
+    new TextEncoder().encode(JSON.stringify({ refreshToken })),
+  );
+  return { ciphertext: base64(new Uint8Array(ciphertext)), nonce: base64(nonce), key_version: version };
+}
+export async function decryptBackupToken(env: Env, owner: string, provider: BackupProvider, envelope: Envelope): Promise<string> {
+  const plaintext = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: bytes(envelope.nonce), additionalData: backupContext(owner, provider, envelope.key_version) },
+    await key(env, envelope.key_version),
+    bytes(envelope.ciphertext),
+  );
+  const parsed = JSON.parse(new TextDecoder().decode(plaintext)) as { refreshToken?: unknown };
+  if (typeof parsed.refreshToken !== 'string' || !parsed.refreshToken) throw new Error('Invalid backup token');
+  return parsed.refreshToken;
 }
 export async function listConnections(env: Env, owner: string) {
   const result = await env.DB.prepare('SELECT id, provider, revision, hint, updated_at AS updatedAt FROM account_connections WHERE user_id = ? ORDER BY provider').bind(owner).all();

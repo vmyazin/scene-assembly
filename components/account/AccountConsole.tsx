@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Cloud, LogOut, WalletCards } from 'lucide-react';
+import { toast } from 'sonner';
 
 import CloudAssetGrid from './CloudAssetGrid';
 import CloudJobCardGrid from './CloudJobCardGrid';
@@ -12,6 +13,7 @@ import LibraryFilters, { type LibraryFilterId } from './LibraryFilters';
 import AccountAvatar from './AccountAvatar';
 import AccountConnections from './AccountConnections';
 import AccountDeletion from './AccountDeletion';
+import BackupPanel from './BackupPanel';
 import ConnectedAgentsPanel from './ConnectedAgentsPanel';
 import BrowserImportDialog from './BrowserImportDialog';
 import { accountRequest } from '@/lib/account/client';
@@ -130,6 +132,18 @@ export default function AccountConsole({
     read();
     window.addEventListener('hashchange', read);
     return () => window.removeEventListener('hashchange', read);
+  }, []);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('backup');
+    if (!result) return;
+    if (result === 'connected') toast.success('Google Drive connected. Existing files will back up automatically.');
+    else if (result === 'cancelled') toast.message('Google Drive connection cancelled.');
+    else if (result === 'account-changed') toast.error('Your signed-in account changed during Google Drive setup. Try connecting again.');
+    else toast.error('Could not connect Google Drive. Please try again.');
+    params.delete('backup');
+    const search = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
   }, []);
   const [importing, setImporting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -281,6 +295,10 @@ export default function AccountConsole({
           ) : (
             <p className="mt-2 text-xs text-[var(--foreground-muted)]">Checking your storage…</p>
           )}
+        </RailBlock>
+
+        <RailBlock>
+          <BackupPanel ownerId={ownerId} />
         </RailBlock>
 
         <RailBlock>

@@ -141,7 +141,7 @@ export async function applyIngress(request: Request, env: Env, options: IngressO
 
   const now = options.now ?? Date.now();
   const limits = { ...INGRESS_LIMITS, ...options.limits };
-  if (path === '/api/account/sign-in/google' && request.method === 'POST') {
+  if ((path === '/api/account/sign-in/google' || path === '/api/account/backup/google-drive/start') && request.method === 'POST') {
     return { request, response: await consume(env, 'global:oauth-start', limits.oauthStarts, now) };
   }
 

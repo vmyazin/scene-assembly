@@ -28,6 +28,8 @@ export interface Env {
   FACE_SCORER?: DurableObjectNamespace;
   /** Local only: '1' swaps the scorer container for a deterministic fake, like DEV_FAKE_GENERATION. */
   DEV_FAKE_SCORER?: string;
+  /** Local only: '1' swaps Google Drive OAuth & API calls for an in-memory fake, like DEV_FAKE_GENERATION. */
+  DEV_FAKE_BACKUP?: string;
 }
 export function isLocal(env: Env): boolean {
   return typeof __LOCAL_DEV__ !== 'undefined' && __LOCAL_DEV__ === true
@@ -38,10 +40,10 @@ export function validOrigin(env: Env): boolean {
   const url = new URL(env.APP_ORIGIN);
   return url.origin === env.APP_ORIGIN && (url.protocol === 'https:' || isLocal(env));
 }
-export function cookieName(env: Env, kind: 'session' | 'oauth') {
+export function cookieName(env: Env, kind: 'session' | 'oauth' | 'backup_oauth') {
   return `${isLocal(env) ? '' : '__Host-'}sa_${kind}`;
 }
-export function cookie(env: Env, kind: 'session' | 'oauth', value: string, seconds: number) {
+export function cookie(env: Env, kind: 'session' | 'oauth' | 'backup_oauth', value: string, seconds: number) {
   return `${cookieName(env, kind)}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${isLocal(env) ? '' : '; Secure'}`;
 }
 export function readCookie(request: Request, name: string): string | undefined {

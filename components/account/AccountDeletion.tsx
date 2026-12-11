@@ -22,7 +22,7 @@ export default function AccountDeletion({ownerId,variant='panel'}:{ownerId:strin
     }catch(error){setError(error instanceof Error?error.message:'Could not delete your account.');}
     finally{pending.current=false;setBusy(false);setConfirming(false);}
   }
-  const dialog=<ConfirmDialog open={confirming} title="Permanently delete your account?" description="All sessions will end and saved keys and cloud files will become inaccessible immediately. File removal continues in the background. Generations already accepted by a provider may still be billed. Download anything you want to keep first." confirmLabel={busy?'Deleting…':'Delete account'} onConfirm={()=>void remove()} onCancel={()=>{if(!busy)setConfirming(false);}}/>;
+  const dialog=<ConfirmDialog open={confirming} title="Permanently delete your account?" description="All sessions will end and saved keys and cloud files will become inaccessible immediately. File removal continues in the background. Files already backed up to Google Drive stay in your Drive. Generations already accepted by a provider may still be billed. Download anything else you want to keep first." confirmLabel={busy?'Deleting…':'Delete account'} onConfirm={()=>void remove()} onCancel={()=>{if(!busy)setConfirming(false);}}/>;
   if(variant==='rail')return <section aria-label="Delete account">
     <p className="text-[11px] leading-relaxed text-[var(--foreground-subtle)]">Permanently remove your account, saved keys and cloud library. Browser-only work stays on this device.</p>
     {/* Underline stays on the words only: carrying it under the glyph makes

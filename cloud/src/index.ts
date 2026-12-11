@@ -20,6 +20,7 @@ import { applyIngress, cleanupExpiredIngress } from './ingress';
 import { cleanupOrphanCharges } from './mcp/budget';
 import { agentRoutes } from './mcp/agent-routes';
 import { authorize, authorizationRoutes, cleanupAuthorizations, finish, retireUnreachableAgents } from './mcp/auth';
+import { backupRoutes, cleanupBackupOAuth, runBackupPass } from './backup';
 
 interface OAuthAttempt { verifier: string; nonce: string; return_to: string }
 const bootstrapped = new WeakMap<object, Promise<void>>();
@@ -86,6 +87,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     if (agentResponse) return agentResponse;
     const authorizationResponse = await authorizationRoutes(request, env);
     if (authorizationResponse) return authorizationResponse;
+    const backupResponse = await backupRoutes(request, env);
+    if (backupResponse) return backupResponse;
     if (path === '/health' && request.method === 'GET') return json({ ok: true });
     if (path === '/api/account/session' && request.method === 'GET') {
       const account=await currentAccount(request,env);
@@ -93,7 +96,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     }
     if (path === '/api/account/sign-out' && request.method === 'POST') {
       await revokeSession(request, env);
-      return json({ ok: true }, 200, [cookie(env, 'session', '', 0), cookie(env, 'oauth', '', 0)]);
+      return json({ ok: true }, 200, [cookie(env, 'session', '', 0), cookie(env, 'oauth', '', 0), cookie(env, 'backup_oauth', '', 0)]);
     }
     if (path === '/api/account/local-sign-in' && request.method === 'POST') {
       if (!isLocal(env) || !env.DEV_ACCOUNT_EMAIL) return json({ error: 'Not found.' }, 404);
@@ -148,6 +151,9 @@ export async function runScheduledMaintenance(env:Env) {
     },
     ()=>reconcileSpend(env),
     ()=>cleanupUploads(env),
+    // Bounded backup pass runs ahead of retention expiry so soon-to-expire temporary
+    // overflow results get a copy before deletion, while never delaying job dispatch.
+    ()=>runBackupPass(env),
     ()=>cleanupRetainedAssets(env),
     ()=>cleanupImports(env),
     ()=>cleanupCharacters(env),
@@ -157,6 +163,7 @@ export async function runScheduledMaintenance(env:Env) {
     ()=>cleanupOrphanCharges(env),
     ()=>cleanupAuthorizations(env),
     ()=>retireUnreachableAgents(env),
+    ()=>cleanupBackupOAuth(env),
     ()=>env.DB.prepare('DELETE FROM account_oauth WHERE expires_at <= ?').bind(Date.now()).run(),
     ()=>env.DB.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').bind(Date.now()).run(),
   ];
