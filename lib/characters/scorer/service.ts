@@ -20,6 +20,7 @@ import {
   type ScoreServiceRequest,
   type ScoreServiceResponse,
 } from './protocol';
+import { scoreSampleTimes } from './schedule';
 import { embedMaster, scoreFrames, type CastMaster } from './score';
 import type { FaceScorer, PixelImage, ScoredFrame } from './types';
 
@@ -199,6 +200,28 @@ export async function handleChainFrameRequest<M>(body: unknown, host: ScoreServi
   } finally {
     await Promise.all(held.map((media) => host.release(media).catch(() => undefined)));
   }
+}
+
+/**
+ * The last sample can fall after the final frame's timestamp. ffmpeg can
+ * either fail the JPEG seek or emit no bytes. Only that sample may use the
+ * tail, since an earlier frame may have been chosen because the last drifted.
+ */
+export async function encodeChainJpeg(
+  atSeconds: number | undefined,
+  durationSeconds: number,
+  seek: () => Promise<Uint8Array>,
+  encodeTail: () => Promise<Uint8Array>,
+): Promise<Uint8Array> {
+  const closing = atSeconds !== undefined && atSeconds > 0 && atSeconds === scoreSampleTimes(durationSeconds).at(-1);
+  try {
+    const jpeg = await seek();
+    if (jpeg.byteLength > 0) return jpeg;
+  } catch (error) {
+    if (!closing || !(error instanceof ScoreServiceError) || error.code !== 'decode_failed') throw error;
+  }
+  if (!closing) throw new ScoreServiceError('decode_failed', 'no frame');
+  return encodeTail();
 }
 
 /** ffmpeg arguments that write the frame at `atSeconds` (the first frame without it) as one JPEG of the given size to standard output. */
