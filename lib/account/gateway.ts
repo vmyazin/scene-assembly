@@ -9,7 +9,7 @@ export async function accountGateway(request: Request): Promise<Response> {
     return Response.json({ error: 'Account service is not configured.' }, { status: 503 });
   }
   const incoming = new URL(request.url);
-  const allowed = new Set(['session', 'profile', 'sign-in/google', 'callback/google', 'sign-out', 'local-sign-in', 'provider-billing', 'relaxed-consent', 'youtube-clips']);
+  const allowed = new Set(['session', 'profile', 'sign-in/google', 'callback/google', 'sign-out', 'local-sign-in', 'provider-billing', 'relaxed-consent', 'youtube-clips', 'backup', 'backup/google-drive/start', 'backup/google-drive/callback', 'backup/pause', 'backup/resume', 'backup/resync', 'backup/retry-failed']);
   const path = incoming.pathname.slice('/api/account/'.length);
   if (!allowed.has(path) && !/^(?:jobs(?:\/[a-zA-Z0-9-]+(?:\/(?:resume|cancel|dismiss|recovery))?)?|assets(?:\/[a-zA-Z0-9-]+(?:\/(?:content|access|rating|match))?)?|uploads(?:\/[a-zA-Z0-9-]+)?|imports(?:\/[a-zA-Z0-9-]+)?|spend(?:\/[a-zA-Z0-9_-]+)?|storage|agents(?:\/[a-zA-Z0-9-]+)?|agent-authorizations\/[a-zA-Z0-9-]+|characters(?:\/[a-f0-9-]{36}(?:\/views(?:\/[a-zA-Z0-9_-]{1,64}(?:\/access)?)?)?)?)$/.test(path) && !/^connections(?:\/(?:gemini|fal|kie|runware|atlas|comet|piapi|cloudflare|pollinations))?$/.test(path)) return new Response(null, { status: 404 });
   const headers = new Headers();

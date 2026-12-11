@@ -170,3 +170,34 @@ export interface AgentAuthorizationView {
   defaults: { budgetUsd: number; allowUnknownCost: boolean; allowDelete: boolean; allowCharacterEdits?: boolean };
   limits: { minUsd: number; maxUsd: number };
 }
+
+/** Automatic Google Drive backup state reported to the Account page rail. */
+export type CloudBackupState = 'active' | 'paused' | 'drive_full' | 'auth_error';
+export interface CloudBackupCounts {
+  /** Live library assets (`deleted = 0`). */
+  total: number;
+  /** Live assets backed up on the current connection and not awaiting verification. */
+  copied: number;
+  /** Live assets queued, mid-upload, or awaiting re-verification. */
+  waiting: number;
+  /** Live assets whose backup exhausted retries. */
+  failed: number;
+  /** Items deleted or expired from R2 before backup could copy them. */
+  skipped: number;
+}
+export interface CloudBackupConnection {
+  provider: 'google-drive';
+  email: string;
+  status: CloudBackupState;
+  folderUrl: string | null;
+  lastError: string | null;
+  lastCopiedAt: number | null;
+  nextRetryAt: number | null;
+  counts: CloudBackupCounts;
+}
+export interface CloudBackupView {
+  accountId: string;
+  available: boolean;
+  fakeBackup?: boolean;
+  connection: CloudBackupConnection | null;
+}
