@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the scorer image and scores one synthetic result outside Cloudflare.
-# Needs Docker running and network access for the two pinned model files.
+# Builds the scorer image, scores a synthetic clip and checks its chaining JPEG.
+# Needs Docker running, ffmpeg, Node and network access for the two pinned models.
 # The "face" here is drawn by ffmpeg and is not a face, so the expected answer
 # is "not scored" (no-face): this proves the image builds, the models load, the
 # service reads links and ffmpeg decodes, without any person's photo.
@@ -19,10 +19,25 @@ docker run -d --rm --name face-scorer-smoke --network face-scorer-smoke --platfo
 for _ in $(seq 1 30); do curl -fsS http://localhost:18080/health >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS http://localhost:18080/health
 echo
-answer="$(curl -sS -X POST http://localhost:18080/score -H 'content-type: application/json' \
-  -d '{"result":{"url":"http://face-scorer-files/result.mp4","kind":"video"},"cast":[{"characterId":"smoke","masterUrl":"http://face-scorer-files/master.png"}]}')"
+request='{"result":{"url":"http://face-scorer-files/result.mp4","kind":"video"},"cast":[{"characterId":"smoke","masterUrl":"http://face-scorer-files/master.png"}]}'
+answer="$(curl -fsS http://localhost:18080/score -H 'content-type: application/json' -d "$request")"
 echo "$answer"
 case "$answer" in
-  *'"ok":true'*'"status":"unavailable"'*'"reason":"no-face"'*) echo "smoke ok" ;;
-  *) echo "smoke FAILED" >&2; exit 1 ;;
+  *'"ok":true'*'"status":"unavailable"'*'"reason":"no-face"'*) ;;
+  *) echo "/score FAILED" >&2; exit 1 ;;
 esac
+
+# At 24 fps the 3.99 s sample is past the last timestamp. A faceless master
+# allows the closing frame, so this also exercises the real JPEG fallback.
+curl -fsS http://localhost:18080/frame -H 'content-type: application/json' -d "$request" > "$work/frame.json"
+node -e '
+  const assert = require("node:assert/strict");
+  const reply = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  assert.equal(reply.ok, true);
+  assert.equal(reply.pick, "last");
+  assert.equal(reply.atSeconds, 3.99);
+  assert.equal(reply.frame.mimeType, "image/jpeg");
+  process.stdout.write(Buffer.from(reply.frame.base64, "base64"));
+' < "$work/frame.json" > "$work/frame.jpg"
+ffmpeg -v error -xerror -f mjpeg -i "$work/frame.jpg" -frames:v 1 -f null -
+echo "smoke ok"

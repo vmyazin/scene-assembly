@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CHAIN_FRAME_MAX_BYTES, parseChainFrameServiceResponse } from '@/lib/characters/scorer/protocol';
-import { handleChainFrameRequest, jpegFrameArgs, jpegFromRawArgs, ScoreServiceError, type ScoreServiceHost } from '@/lib/characters/scorer/service';
+import { encodeChainJpeg, handleChainFrameRequest, jpegFrameArgs, jpegFromRawArgs, ScoreServiceError, type ScoreServiceHost } from '@/lib/characters/scorer/service';
 import type { PixelImage, ScoredFrame } from '@/lib/characters/scorer/types';
 
 import { createFakeScorer, embeddingOf, frame } from './fake-scorer';
@@ -90,6 +90,29 @@ describe('handleChainFrameRequest', () => {
   it('builds ffmpeg arguments for one JPEG at a time, or from a raw closing frame', () => {
     expect(jpegFrameArgs('/tmp/m', { width: 1280, height: 720 }, 4.9)).toEqual(['-v', 'error', '-nostdin', '-noautorotate', '-ss', '4.900', '-i', '/tmp/m', '-frames:v', '1', '-vf', 'scale=1280:720:flags=area', '-f', 'image2', '-c:v', 'mjpeg', '-q:v', '3', 'pipe:1']);
     expect(jpegFromRawArgs({ width: 4, height: 2 })).toContain('4x2');
+  });
+});
+
+describe('encodeChainJpeg', () => {
+  const failedSeek = async () => { throw new ScoreServiceError('decode_failed', 'ffmpeg failed'); };
+  const emptySeek = async () => new Uint8Array();
+
+  it('uses the closing frame when the last seek fails or returns no bytes', async () => {
+    for (const seek of [failedSeek, emptySeek]) {
+      expect(await encodeChainJpeg(3.99, 4, seek, async () => JPEG)).toEqual(JPEG);
+    }
+  });
+
+  it('never substitutes the closing frame for an earlier selection, first frame or still', async () => {
+    for (const time of [3, 0, undefined]) {
+      await expect(encodeChainJpeg(time, 4, failedSeek, async () => JPEG)).rejects.toMatchObject({ code: 'decode_failed' });
+      await expect(encodeChainJpeg(time, 4, emptySeek, async () => JPEG)).rejects.toMatchObject({ code: 'decode_failed' });
+    }
+  });
+
+  it('keeps a successful seek and propagates a failed closing-frame encode', async () => {
+    expect(await encodeChainJpeg(3.99, 4, async () => JPEG, failedSeek)).toEqual(JPEG);
+    await expect(encodeChainJpeg(3.99, 4, emptySeek, failedSeek)).rejects.toMatchObject({ code: 'decode_failed' });
   });
 });
 

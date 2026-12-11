@@ -23,6 +23,7 @@ import { createOrtFaceScorer, type OrtRuntime } from '../../../lib/characters/sc
 import { CHAIN_FRAME_MAX_BYTES, CHAIN_FRAME_MAX_EDGE, SCORER_FRAME_PATH, SCORER_HEALTH_PATH, SCORER_PORT, SCORER_SCORE_PATH } from '../../../lib/characters/scorer/protocol';
 import { SCORE_FRAME_MAX_EDGE, scoreSampleTimes } from '../../../lib/characters/scorer/schedule';
 import {
+  encodeChainJpeg,
   handleChainFrameRequest,
   handleScoreRequest,
   jpegFromRawArgs,
@@ -155,11 +156,14 @@ function runWithInput(args: string[], input: Uint8Array | Uint8ClampedArray, max
 async function encodeFrame(media: Media, atSeconds: number | undefined): Promise<Uint8Array> {
   const info = await probe(media);
   const size = scaledFrameSize(info.width, info.height, CHAIN_FRAME_MAX_EDGE);
-  const jpeg = await run('ffmpeg', jpegFrameArgs(media.path, size, atSeconds), CHAIN_FRAME_MAX_BYTES);
-  if (jpeg.byteLength > 0 || !atSeconds) return new Uint8Array(jpeg);
-  const raw = pixels(await run('ffmpeg', tailFrameArgs(media.path, size), size.width * size.height * 4 * 32), size);
-  if (!raw) throw new ScoreServiceError('decode_failed', 'no frame');
-  return new Uint8Array(await runWithInput(jpegFromRawArgs(size), raw.data, CHAIN_FRAME_MAX_BYTES));
+  return encodeChainJpeg(atSeconds, info.durationSeconds,
+    () => run('ffmpeg', jpegFrameArgs(media.path, size, atSeconds), CHAIN_FRAME_MAX_BYTES),
+    async () => {
+      const raw = pixels(await run('ffmpeg', tailFrameArgs(media.path, size), size.width * size.height * 4 * 32), size);
+      if (!raw) throw new ScoreServiceError('decode_failed', 'no frame');
+      return runWithInput(jpegFromRawArgs(size), raw.data, CHAIN_FRAME_MAX_BYTES);
+    },
+  );
 }
 
 async function loadScorer(): Promise<FaceScorer> {

@@ -120,8 +120,7 @@ no per-Model averages in `get_character`.
 
 ## Not verified yet
 
-- The scorer Docker image has never been built, and the container has never run on
-  Cloudflare. That covers `image_build_context`, `standard-1` sizing and cold start.
+- Scorer container performance on Cloudflare, including `standard-1` sizing and cold start.
 - Threshold calibration on generated faces. 0.36 and 0.45 are the spec's placeholders
   until Simon's manual comparison replaces them.
 - Safari, Firefox and phones.
@@ -130,6 +129,5 @@ no per-Model averages in `get_character`.
   heuristic), and whether Runware expires stored media.
 - Phase 2: tier 2 chaining on Kling VIDEO 4.0 Flash rests on the page's shared file budget
   and numbering rule; no vendor example sends `frameImages` and `referenceImages` together.
-- Phase 2: the `/frame` route of the scorer container has never run in a built image.
 - Phase 2: fal.ai element image limits (at least 300 px a side, aspect 0.4 to 2.5) are not
   checked before upload.
