@@ -42,6 +42,11 @@ export async function submitProviderVideo(args: {
   images?: string[];
   sourceVideo?: string;
   referenceVideos?: string[];
+  /**
+   * Stored ids. On a model whose clips are `drivingAudio` (LTX-2.3 Pro) the
+   * one audio is the soundtrack: send no `durationSeconds` and no `audio`
+   * with it, the route refuses both.
+   */
   referenceAudios?: string[];
   durationSeconds?: number;
   /** Label of the model's documented size, resolved to pixels on the server. */

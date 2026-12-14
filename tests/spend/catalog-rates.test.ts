@@ -273,7 +273,9 @@ describe('hand-written prices and rates agree', () => {
   it.each(priced.map(model => [model.id, model] as const))(
     '%s writes the same figures in price and rate',
     (_id, model) => {
-      expect([...new Set(figuresOf(model.rate!))].sort()).toEqual([...new Set(figuresIn(model.price!))].sort());
+      // LTX-2.3 Pro writes its audio-to-video row in the same string.
+      const figures = [...figuresOf(model.rate!), ...(model.audioToVideoRate ? figuresOf(model.audioToVideoRate) : [])];
+      expect([...new Set(figures)].sort()).toEqual([...new Set(figuresIn(model.price!))].sort());
     }
   );
 
@@ -288,6 +290,7 @@ describe('hand-written prices and rates agree', () => {
       for (const qualityTable of Object.values(model.rate?.usdByQuality ?? {})) {
         for (const key of Object.keys(qualityTable)) expect(reachable).toContain(key);
       }
+      for (const key of Object.keys(model.audioToVideoRate?.usdByResolution ?? {})) expect(reachable).toContain(key);
     }
   });
 });

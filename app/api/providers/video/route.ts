@@ -1,7 +1,7 @@
 // app/api/providers/video/route.ts
 import { cometPollRunway, isAlephVideoUri } from '@/lib/providers/comet';
 import { editHasControl, editPromptLengthError, editSettingsError, frameAnchorTimingError, framePinsFor, isRunwayEditProtocol } from '@/lib/providers/video-edit';
-import { referenceClipCountError, referenceClipSetError, referenceClipsFor } from '@/lib/providers/reference-clips';
+import { drivesWithAudio, referenceClipCountError, referenceClipSetError, referenceClipsFor } from '@/lib/providers/reference-clips';
 import { SEEDANCE_25_MODEL, isSeedanceDraftSize } from '@/lib/providers/seedance-draft';
 import { runwareDeleteMedia } from '@/lib/providers/runware';
 import { NextRequest, NextResponse } from 'next/server';
@@ -178,6 +178,12 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+  if (modelRecord?.minPromptLength !== undefined && prompt.length < modelRecord.minPromptLength) {
+    return NextResponse.json(
+      { success: false, error: `${modelRecord.label} prompts need at least ${modelRecord.minPromptLength} characters.` },
+      { status: 400 }
+    );
+  }
   if (modelRecord?.aspectRatios?.length === 0 && body.aspectRatio !== undefined) {
     return NextResponse.json(
       { success: false, error: 'This model takes its output shape from the input image. Omit aspectRatio.' },
@@ -258,6 +264,16 @@ export async function POST(request: NextRequest) {
     ? referenceClipSetError(clipCapability, { images: images.length, videos: referenceVideos.length, audios: referenceAudios.length })
     : null;
   if (clipSetError) return NextResponse.json({ success: false, error: clipSetError }, { status: 400 });
+  // LTX-2.3 Pro's soundtrack sets the clip's length, and the vendor refuses a
+  // duration or an audio switch beside it. Refused here rather than dropped,
+  // so a client that sends one learns the length is the audio's.
+  const audioDriven = drivesWithAudio(clipCapability, referenceAudios.length);
+  if (audioDriven && body.durationSeconds !== undefined) {
+    return NextResponse.json({ success: false, error: 'The audio sets this clip’s length. Remove durationSeconds.' }, { status: 400 });
+  }
+  if (audioDriven && body.audio !== undefined) {
+    return NextResponse.json({ success: false, error: 'A clip made to an audio track keeps that audio. Remove the audio switch.' }, { status: 400 });
+  }
   if ((referenceVideos.length > 0 || referenceAudios.length > 0) && body.provider !== 'runware') {
     return NextResponse.json({ success: false, error: 'Reference video and audio on this provider need a background job, so the files have a hosted address.' }, { status: 400 });
   }
@@ -355,7 +371,8 @@ export async function POST(request: NextRequest) {
       inputField: videoInput?.field,
       // Snapped to a length this model accepts — vendors reject anything else,
       // and a model that counts frames instead gets no duration at all.
-      durationSeconds: resolveDuration(
+      // None at all beside a soundtrack: the audio decides the length.
+      durationSeconds: audioDriven ? undefined : resolveDuration(
         body.provider,
         model,
         requestedDuration,
@@ -366,7 +383,7 @@ export async function POST(request: NextRequest) {
       ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
       ...(referenceAudios.length > 0 ? { referenceAudios } : {}),
       resolution: size?.preset,
-      ...(body.provider === 'piapi' || modelRecord?.supportsAudio ? {audio: body.audio === true} : {}),
+      ...(body.provider === 'piapi' || (modelRecord?.supportsAudio && !audioDriven) ? {audio: body.audio === true} : {}),
       ...(model === SEEDANCE_25_MODEL && body.draft === true ? {draft: true} : {}),
       ...(modelRecord?.qualities && typeof body.quality === 'string' ? { quality: body.quality } : {}),
       aspectRatio: typeof body.aspectRatio === 'string' ? body.aspectRatio : undefined,

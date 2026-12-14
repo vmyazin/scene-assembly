@@ -39,6 +39,22 @@ function mp4(seconds: number): Uint8Array {
   return concat(ftyp, box('mdat', new Uint8Array(4)), box('moov', box('mvhd', payload)));
 }
 
+/** A WAV whose header says `seconds` at 1000 bytes a second. The payload is never read. */
+function wav(seconds: number): Uint8Array {
+  const fmt = new Uint8Array(16);
+  const fmtView = new DataView(fmt.buffer);
+  fmtView.setUint16(0, 1, true); fmtView.setUint16(2, 1, true); fmtView.setUint32(4, 1000, true); fmtView.setUint32(8, 1000, true); fmtView.setUint16(12, 1, true); fmtView.setUint16(14, 8, true);
+  const chunk = (id: string, size: number, payload: Uint8Array) => {
+    const out = new Uint8Array(8 + payload.length);
+    out.set([...id].map((c) => c.charCodeAt(0)), 0);
+    new DataView(out.buffer).setUint32(4, size, true);
+    out.set(payload, 8);
+    return out;
+  };
+  const body = concat(new Uint8Array([0x57, 0x41, 0x56, 0x45]), chunk('fmt ', 16, fmt), chunk('data', Math.round(seconds * 1000), new Uint8Array(0)));
+  return concat(chunk('RIFF', body.length, new Uint8Array(0)), body);
+}
+
 beforeEach(async () => {
   db = new DatabaseSync(':memory:');
   db.exec(LOCAL_SCHEMA);
@@ -83,6 +99,22 @@ describe('reference clip limits before a job is reserved', () => {
     const id = await stage(mp4(40), 'video/mp4');
     await expect(acceptJob(env, 'owner', 'atlas-clip-length-token', request({ referenceVideoIds: [id] }))).rejects.toThrow(/2–15 seconds/);
     expect(db.prepare('SELECT COUNT(*) AS n FROM account_jobs').get()).toEqual({ n: 0 });
+  });
+
+  it('holds an LTX-2.3 Pro audio track to 20 s at 720p and 1080p and 10 s at 2K and 4K', async () => {
+    const ltx = (size: string | undefined, id: string): CloudJobRequest => request({
+      provider: 'runware', modelId: 'lightricks:ltx@2.3-pro', inputMode: 'text', values: size ? { size } : {}, referenceAudioIds: [id],
+    });
+    const twelve = await stage(wav(12), 'audio/wav');
+    await expect(acceptJob(env, 'owner', 'ltx-audio-4k-too-long', ltx('4K · 16:9', twelve))).rejects.toThrow(/2–10 seconds\. This one is 12\.0s/);
+    await expect(acceptJob(env, 'owner', 'ltx-audio-2k-too-long', ltx('2K · 9:16', twelve))).rejects.toThrow(/2–10 seconds/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM account_jobs').get()).toEqual({ n: 0 });
+    await expect(acceptJob(env, 'owner', 'ltx-audio-1080p-fits', ltx('1080p · 16:9', twelve))).resolves.toMatchObject({ provider: 'runware' });
+    const nine = await stage(wav(9), 'audio/wav');
+    await expect(acceptJob(env, 'owner', 'ltx-audio-4k-fits-ok', ltx('4K · 9:16', nine))).resolves.toMatchObject({ provider: 'runware' });
+    const long = await stage(wav(21), 'audio/wav');
+    // No size on the job renders 720p, the catalog's first.
+    await expect(acceptJob(env, 'owner', 'ltx-audio-default-long', ltx(undefined, long))).rejects.toThrow(/2–20 seconds/);
   });
 
   it('names WebM as an edit source when it is passed as a reference video', async () => {

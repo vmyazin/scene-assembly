@@ -1,9 +1,10 @@
 // lib/providers/catalog.ts
 import { P_VIDEO_EDIT_MODEL } from './p-video-edit-promo';
-import { RUNWARE_FLUX_31_VIDEO_DIMENSIONS, RUNWARE_FLUX_31_VIDEO_MODEL } from './output-size';
+import { RUNWARE_FLUX_31_VIDEO_DIMENSIONS, RUNWARE_FLUX_31_VIDEO_MODEL, RUNWARE_LTX_23_PRO_DIMENSIONS, RUNWARE_LTX_23_PRO_MODEL } from './output-size';
 import {
   ATLAS_HAPPYWAN_REFERENCE_CLIPS,
   FLUX_31_VIDEO_REFERENCE_CLIPS,
+  LTX_23_PRO_AUDIO_CLIPS,
   ATLAS_SEEDANCE_25_FLASH_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_REFERENCE_CLIPS,
   SEEDANCE_20_REFERENCE_CLIPS,
@@ -263,6 +264,91 @@ function flux31Video(): ProviderModel[] {
       duration: { type: 'range', min: 5, max: 20, default: 5 },
       sizes,
       note: 'Black Forest Labs. 5–20 seconds up to 4K, always with sound (24 fps, no audio switch). Text, a first frame, or up to 8 references in total across images, videos and audio, cited as image 1, video 1 and audio 1. To edit a clip, attach it as video 1 and write “Keep video 1 exactly as it is… Change …” with the duration set to its length; for motion transfer, “Video 1 is the motion only, not its performer or setting.” With a first frame or references the output keeps the input’s shape and only the resolution is sent. With any reference the list price is Quality $0.13 / s at 720p, $0.23 at 1080p, $0.30 at 2K and $0.44 at 4K; Fast $0.11, $0.21, $0.28 and $0.42.',
+    },
+  ];
+}
+
+export const LTX_23_PRO_MODEL = RUNWARE_LTX_23_PRO_MODEL;
+
+/**
+ * Runware's list prices per second of LTX-2.3 Pro video, by size tier. `video`
+ * is the schema's plain rows ("T2V & I2V": text, a first frame, or a first
+ * and last frame, sound on or off); `audioToVideo` its "Audio to video" rows,
+ * which price any run made to an `inputs.audio` track, with or without frames.
+ */
+export const LTX_23_PRO_LIST_USD: Record<'video' | 'audioToVideo', Record<'720p' | '1080p' | '2K' | '4K', number>> = {
+  video: { '720p': 0.04, '1080p': 0.08, '2K': 0.16, '4K': 0.32 },
+  audioToVideo: { '720p': 0.06, '1080p': 0.10, '2K': 0.18, '4K': 0.34 },
+};
+
+/**
+ * LTX-2.3 Pro on Runware (`lightricks:ltx@2.3-pro`), read 2026-12-14 from the
+ * model's `schema.json` (https://runware.ai/docs/models/lightricks-ltx-2-3-pro;
+ * `x-released-at` 2026-03-05, public on Runware about 2026-12-12). One AIR;
+ * the inputs pick the task. No sale: `x-pricing` has no `sale` block.
+ *
+ * LIST prices per second (no promotion; `model-promotions.ts` has no entry):
+ *
+ *                    720p   1080p  2K     4K
+ *   T2V & I2V        $0.04  $0.08  $0.16  $0.32
+ *   Audio to video   $0.06  $0.10  $0.18  $0.34
+ *   Extend           $0.10 at 1080p, "per second added or used as context"
+ *
+ * `rate` prices Text, Image (first frame) and First/last frame mode by the
+ * size's tier, and the same figure with sound on (`audioUsdByResolution`
+ * repeats it, so the switch reads "same either way"). `audioToVideoRate`
+ * prices a run carrying a soundtrack, by the audio's length rounded up to a
+ * whole second, since the audio sets the clip's length.
+ *
+ * Sent: the size's `width`/`height` always (the model has no `resolution`
+ * parameter, and these eight pairs are the only ones it accepts), `fps: 24`
+ * (the vendor default, pinned), `duration` 6, 8 or 10 and `settings.audio`
+ * from the switch, except with a soundtrack (`inputs.audio`), where the
+ * vendor refuses both and the audio decides the length. `frameImages` is the
+ * first frame, or the first and last (two images, "first and last" by the
+ * vendor's own rule for two), and can ride beside the soundtrack.
+ *
+ * Prompt: 2–5,000 characters. The vendor makes it optional beside a frame
+ * and a soundtrack; the app always asks for one, as on every video model.
+ *
+ * Not offered (docs/claude/specs/2026-12-14-ltx-2-3-pro.md): extend
+ * (`inputs.video` + `settings.extend`), `settings.cameraMovement`, an fps
+ * choice, `numberResults` above 1, `outputFormat` other than the default MP4.
+ */
+function ltx23Pro(): ProviderModel[] {
+  const sizes: ProviderSize[] = (Object.keys(RUNWARE_LTX_23_PRO_DIMENSIONS) as Array<keyof typeof RUNWARE_LTX_23_PRO_DIMENSIONS>)
+    .flatMap((tier) => (['16:9', '9:16'] as const).map((ratio) => {
+      const [width, height] = RUNWARE_LTX_23_PRO_DIMENSIONS[tier][ratio];
+      return { label: `${tier} · ${ratio}`, width, height };
+    }));
+  const list = LTX_23_PRO_LIST_USD;
+  return [
+    {
+      id: LTX_23_PRO_MODEL,
+      label: 'LTX-2.3 Pro',
+      fileCode: 'ltx-2_3-pro',
+      kind: 'video',
+      // frameImages takes two, and the vendor's rule for two is first and last.
+      modes: ['text', 'image', 'frames'],
+      price: '$0.04 / s @ 720p · $0.08 1080p · $0.16 2K · $0.32 4K · audio to video $0.06 · $0.10 · $0.18 · $0.34',
+      rate: { per: 'second', usdByResolution: { ...list.video }, audioUsdByResolution: { ...list.video } },
+      audioToVideoRate: { per: 'second', usdByResolution: { ...list.audioToVideo } },
+      maxInputImages: 2,
+      maxPromptLength: 5_000,
+      minPromptLength: 2,
+      videoInputs: {
+        image: { field: 'frameImages', maxImages: 1 },
+        frames: { field: 'frameImages', maxImages: 2 },
+      },
+      referenceClips: LTX_23_PRO_AUDIO_CLIPS,
+      // The schema's `duration` enum outside extend.
+      durations: [6, 8, 10],
+      sizes,
+      // The only two shapes. The size labels name them, so no separate
+      // ratio control is drawn or offered to agents (it could disagree).
+      aspectRatios: ['16:9', '9:16'],
+      supportsAudio: true,
+      note: 'Lightricks. 6, 8 or 10 seconds at 24 fps, 720p to native 4K, 16:9 or 9:16 only. Text, a first frame, or a first and last frame, with optional synchronized sound at the same price. Add one MP3 or WAV soundtrack (2–20 s; 2–10 s at 2K and 4K) and the video follows it and runs as long as it, alone or beside the frames; that is billed per second of audio at $0.06 at 720p, $0.10 at 1080p, $0.18 at 2K and $0.34 at 4K.',
     },
   ];
 }
@@ -1042,6 +1128,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
   },
   // Newest video model, after the others so nobody's first-run list moves.
   ...flux31Video(),
+  // Newer still, after FLUX 3.1 Video for the same reason.
+  ...ltx23Pro(),
 ];
 
 /**

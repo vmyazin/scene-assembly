@@ -15,7 +15,7 @@ import { editHasControl, editPromptImageTokenError, editPromptLengthError, editP
 import type { FrameAnchorChoice } from '@/components/FrameAnchorControl';
 import { uploadRunwareMedia, uploadRunwareVideo } from '@/lib/providers/upload-video';
 import ReferenceClipTray, { type AttachedReferenceClip } from '@/components/ReferenceClipTray';
-import { clipToken, fileWithReferenceClipType, referenceClipSetError, referenceClipsFor } from '@/lib/providers/reference-clips';
+import { clipToken, drivesWithAudio, drivingAudioLengthError, drivingAudioPricedSeconds, fileWithReferenceClipType, referenceClipSetError, referenceClipsFor } from '@/lib/providers/reference-clips';
 import CastStrip from '@/components/characters/CastStrip';
 import ChainChip from '@/components/characters/ChainChip';
 import MentionPrompt from '@/components/characters/MentionPrompt';
@@ -412,14 +412,19 @@ export default function ProviderVideoWorkspace({
   const values = seedanceDraftOn && draftSizeLabel
     ? { ...storedValues, size: draftSizeLabel }
     : storedValues;
+  // LTX-2.3 Pro made to a soundtrack: the audio sets the length and is the
+  // sound, and the vendor refuses `duration` and `settings.audio` beside it,
+  // so neither control is drawn, priced or sent while one is attached.
+  const audioDriven = !isEdit && drivesWithAudio(referenceClipsFor(selectedModel, inputMode), clipAudios.length);
   const shownFields = useMemo(() => {
-    if (!seedanceDraftOn) return fields;
-    return fields.map((field) => {
+    const visible = audioDriven ? fields.filter((field) => field.key !== 'duration' && field.key !== 'audio') : fields;
+    if (!seedanceDraftOn) return visible;
+    return visible.map((field) => {
       if (field.key !== 'size' || !field.options) return field;
       const options = field.options.filter((option) => isSeedanceDraftSize(String(option.value)));
       return options.length ? { ...field, options } : field;
     });
-  }, [fields, seedanceDraftOn]);
+  }, [fields, seedanceDraftOn, audioDriven]);
   const relaxed = useRelaxedFilter({
     workspaceKey: 'provider-video',
     provider,
@@ -549,14 +554,17 @@ export default function ProviderVideoWorkspace({
       : requestedOutput !== undefined && sourceSeconds !== undefined
         ? Math.min(requestedOutput, sourceSeconds)
         : sourceSeconds ?? requestedOutput)
-    : (typeof values.duration === 'number' ? values.duration : undefined);
+    : audioDriven
+      // The audio's own length, rounded up: it is the clip's length.
+      ? drivingAudioPricedSeconds(clipAudios[0]?.durationSeconds)
+      : (typeof values.duration === 'number' ? values.duration : undefined);
   // The mode the request will name (the default when nothing valid is stored).
   const selectedQuality = isEdit ? undefined : resolveImageQuality(selectedModel, values.quality);
   const estimate = resolveCatalogRate(
     selectedModel,
     pricedSeconds,
     1,
-    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: values.audio === true, ...(selectedQuality ? { quality: selectedQuality } : {}), inputImages: (compiled?.ok ? compiled.images.length + (compiled.chain ? 1 : 0) : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
+    { inputMode: runMode, draft: values.draft === true || values.draftPreview === true, size: pricedSize, audio: !audioDriven && values.audio === true, ...(audioDriven ? { audioToVideo: true } : {}), ...(selectedQuality ? { quality: selectedQuality } : {}), inputImages: (compiled?.ok ? compiled.images.length + (compiled.chain ? 1 : 0) : 0) + (hasCast && inputMode === 'text' ? 0 : references.length) }
   );
   // Same clock as the button figure. Null after the sale, and for every other model.
   const editSaleNote = isEdit ? pVideoEditPromotionNote(selectedModel?.id) : null;
@@ -841,6 +849,10 @@ export default function ProviderVideoWorkspace({
       setError(`Use at most ${selectedModel.maxPromptLength.toLocaleString()} characters for ${selectedModel.label}.`);
       return;
     }
+    if (!isEdit && selectedModel.minPromptLength && prompt.trim().length < selectedModel.minPromptLength) {
+      setError(`Use at least ${selectedModel.minPromptLength} characters for ${selectedModel.label}.`);
+      return;
+    }
     if (inputMode === 'image' && references.length === 0) {
       setError('Add the image this clip should start from.');
       return;
@@ -920,6 +932,13 @@ export default function ProviderVideoWorkspace({
         setError(clipSet);
         return;
       }
+      // Checked when the file was attached against the size then; the size
+      // may have changed since (LTX-2.3 Pro: 20 s at 1080p, 10 s at 4K).
+      const soundtrack = audioDriven ? drivingAudioLengthError(clipCapability, typeof values.size === 'string' ? values.size : selectedModel.sizes?.[0]?.label, clipAudios[0].durationSeconds) : null;
+      if (soundtrack) {
+        setError(soundtrack);
+        return;
+      }
     }
     if ((clipVideos.length > 0 || clipAudios.length > 0) && provider === 'atlas' && !cloudWorkspace.cloud) {
       setError('Atlas reference video and audio need a background job, so the files have a hosted address.');
@@ -955,13 +974,13 @@ export default function ProviderVideoWorkspace({
         }));
         const audios = [...(clipCapability ? clipAudios.map((clip) => clip.file) : []), ...(packedAudio ? [packedAudio] : [])];
         await cloudWorkspace.submit({modelId:selectedModel.id, mediaType:'video', inputMode: runMode, prompt:requestPrompt, ...(resultCast ? { cast: resultCast } : {}), ...(packedPlan ? { editReferencePlan: packedPlan } : {}), values:{
-          ...(!isEdit && typeof values.duration === 'number' ? {durationSeconds:values.duration} : {}),
+          ...(!isEdit && !audioDriven && typeof values.duration === 'number' ? {durationSeconds:values.duration} : {}),
           ...((!isEdit || selectedModel.videoEdit?.sizes.length) && submittedSize ? {size:submittedSize} : {}),
           ...(isEdit && selectedModel.videoEdit?.draftRate ? {draft:values.draft === true} : {}),
           ...(seedanceDraftOn ? {draft: true} : {}),
           ...(isEdit && source?.durationSeconds && (selectedModel.videoEdit?.draftPreview || selectedModel.videoEdit?.measureForPrice || selectedModel.videoEdit?.rate?.per === 'second') ? {sourceDurationSeconds: source.durationSeconds} : {}),
           ...(encodedAnchors ? { frameAnchors: encodedAnchors } : {}),
-          ...(!isEdit && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
+          ...(!isEdit && !audioDriven && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
           ...(selectedQuality ? { quality: selectedQuality } : {}),
           ...(aspectRatio ? { aspectRatio } : {}),
           ...editControls,
@@ -1038,14 +1057,14 @@ export default function ProviderVideoWorkspace({
           sourceVideo,
           ...(referenceVideos.length > 0 ? { referenceVideos } : {}),
           ...(referenceAudios.length > 0 ? { referenceAudios } : {}),
-          durationSeconds: isEdit ? undefined : typeof values.duration === 'number' ? values.duration : undefined,
+          durationSeconds: isEdit || audioDriven ? undefined : typeof values.duration === 'number' ? values.duration : undefined,
           size: ((!isEdit || selectedModel.videoEdit?.sizes.length) && typeof values.size === 'string' ? values.size : undefined) || undefined,
           ...(isEdit && selectedModel.videoEdit?.draftRate ? {draft:values.draft === true} : {}),
           ...(seedanceDraftOn ? {draft: true} : {}),
           ...(encodedAnchors ? { frameAnchors: encodedAnchors } : {}),
           ...(editHasControl(selectedModel.videoEdit, 'keepOriginalSound') ? { keepOriginalSound: values.keepOriginalSound !== false } : {}),
           ...(isEdit && source?.durationSeconds && (selectedModel.videoEdit?.measureForPrice || selectedModel.videoEdit?.draftPreview || selectedModel.videoEdit?.rate?.per === 'second') ? { sourceDurationSeconds: source.durationSeconds } : {}),
-          ...(!isEdit && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
+          ...(!isEdit && !audioDriven && selectedModel?.supportsAudio ? {audio:values.audio === true} : {}),
           ...(selectedQuality ? { quality: selectedQuality } : {}),
           ...(aspectRatio ? { aspectRatio } : {}),
           ...relaxed.attach(),
@@ -1283,7 +1302,9 @@ export default function ProviderVideoWorkspace({
                   : editHasControl(selectedModel?.videoEdit, 'outputDuration')
                     ? 'Choose the output duration; aspect ratio follows the source video.'
                     : 'Duration and aspect ratio match the source video.'
-                : `Only the lengths and sizes ${selectedModel?.label} publishes are offered.`}
+                : audioDriven
+                  ? `The audio track sets the length and the sound. Only the sizes ${selectedModel?.label} publishes are offered.`
+                  : `Only the lengths and sizes ${selectedModel?.label} publishes are offered.`}
               namespace={`provider-${modelKey}`}
               fields={shownFields}
               values={values}
@@ -1380,7 +1401,7 @@ export default function ProviderVideoWorkspace({
               value={prompt}
               onValue={setPrompt}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder={isEdit ? (selectedModel?.videoEdit?.namesSource ? `Describe what to change in ${clipToken(selectedModel.videoEdit.promptSyntax ?? 'at-image-index', 'Video', 0)} and what to keep…` : 'Describe what to change in the source video and what to keep…') : clipCapability ? `Describe the motion. Address clips as ${clipToken(clipSyntax, 'Video', 0)} and ${clipToken(clipSyntax, 'Audio', 0)}.` : "Describe the motion, camera, mood, and scene…"}
+              placeholder={isEdit ? (selectedModel?.videoEdit?.namesSource ? `Describe what to change in ${clipToken(selectedModel.videoEdit.promptSyntax ?? 'at-image-index', 'Video', 0)} and what to keep…` : 'Describe what to change in the source video and what to keep…') : clipCapability && !clipCapability.drivingAudio ? `Describe the motion. Address clips as ${clipToken(clipSyntax, 'Video', 0)} and ${clipToken(clipSyntax, 'Audio', 0)}.` : "Describe the motion, camera, mood, and scene…"}
             />
           </PromptPanel>
         }

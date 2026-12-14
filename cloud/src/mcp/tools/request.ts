@@ -306,6 +306,15 @@ export async function prepareRequest(ctx: ToolContext, input: RequestInput): Pro
   const count = castCount + chainCount + looseCount;
   const videoCount = input.referenceVideos?.length ?? 0;
   const audioCount = input.referenceAudios?.length ?? 0;
+  // A soundtrack (LTX-2.3 Pro) sets the length and is the sound. The defaults
+  // checkValues wrote for a run without one are dropped; an explicit value is
+  // refused, because the vendor refuses `duration` and `settings.audio` beside it.
+  if (audioCount > 0 && mode.clips?.drivingAudio) {
+    for (const key of ['durationSeconds', 'audio'] as const) {
+      if (input.values?.[key] !== undefined) throw new ToolError('invalid_field', `Omit "${key}" with a reference audio clip: on ${model.label} that audio sets the length and is the sound.`, { field: key });
+      delete values.values[key];
+    }
+  }
   // On an element model the compiler has already fitted the cast and the agent's
   // own images into the combined maximum; the mode's bounds are for plain images.
   const referenceProblem = checkReferences(mode, scene?.grouping ? looseCount : count, Boolean(input.sourceVideo), { videos: videoCount, audios: audioCount });

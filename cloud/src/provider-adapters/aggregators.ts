@@ -1,6 +1,6 @@
 // cloud/src/provider-adapters/aggregators.ts
 import { editPromptMode, editReferenceError, materializeEditReferences, parseEditReferencePlan, splitEditUploads } from '../../../lib/providers/edit-references';
-import { referenceClipCountError, referenceClipSetError, referenceClipsFor } from '../../../lib/providers/reference-clips';
+import { drivesWithAudio, referenceClipCountError, referenceClipSetError, referenceClipsFor } from '../../../lib/providers/reference-clips';
 import { editHasControl, editPromptImageTokenError, editPromptLengthError, editSettingsError, framePinsFor, isRunwayEditProtocol } from '../../../lib/providers/video-edit';
 import { isSeedance25, isSeedanceDraftSize, isSeedanceFinalizeValues, seedanceFinalizeValuesError } from '../../../lib/providers/seedance-draft';
 import { piapiCreateImage, piapiCreateVideo, piapiPollTask } from '../../../lib/providers/piapi';
@@ -53,6 +53,7 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
   if (model.kind !== r.mediaType) return invalid(`${model.label} makes ${model.kind}s, not ${r.mediaType}s. Pick a ${r.mediaType} model.`);
   if (!model.modes.includes(r.inputMode)) return invalid(`${model.label} does not offer ${describeMode(r.inputMode)}. Pick another model or input mode.`);
   if (model.maxPromptLength !== undefined && r.prompt.length > model.maxPromptLength) return invalid(`${model.label} prompts can be up to ${model.maxPromptLength.toLocaleString('en-US')} characters.`);
+  if (model.minPromptLength !== undefined && r.prompt.length < model.minPromptLength) return invalid(`${model.label} prompts need at least ${model.minPromptLength} characters.`);
   const count = r.referenceIds.length;
   const referenceVideos = r.referenceVideoIds ?? [];
   const referenceAudios = r.referenceAudioIds ?? [];
@@ -72,6 +73,12 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
   } else if (referenceAudios.length > 0 && !drivingAudio) return invalid(`${model.label} does not take reference audio.`);
   const clipSetError = clipCapability ? referenceClipSetError(clipCapability, { images: count, videos: referenceVideos.length, audios: referenceAudios.length }) : null;
   if (clipSetError) return invalid(clipSetError);
+  // LTX-2.3 Pro's soundtrack sets the length; the vendor refuses a duration or
+  // an audio switch beside it, so neither may be saved on the job.
+  if (drivesWithAudio(clipCapability, referenceAudios.length)) {
+    if (r.values.durationSeconds !== undefined) return invalid('The audio sets this clip’s length. Remove durationSeconds.');
+    if (r.values.audio !== undefined) return invalid('A clip made to an audio track keeps that audio. Remove the audio switch.');
+  }
   if (r.inputMode === 'edit') {
     if (!model.videoEdit || !r.sourceVideoId) return invalid('Choose a source video to edit.');
     const promptMode = editPromptMode(model.videoEdit.references);
@@ -325,10 +332,12 @@ export const aggregatorAdapter: GenerationAdapter = {
       const create = provider === 'piapi' ? piapiCreateVideo : provider === 'runware' ? runwareCreateVideo : provider === 'comet' ? cometCreateVideo : atlasCreateVideo;
       // A Runware cast goes by cached media id where the Model's page documents
       // one (cloud/src/character-media.ts); anything else is sent unchanged.
+      // A soundtrack (LTX-2.3 Pro) sets the length: no duration, no audio switch.
+      const audioDriven = drivesWithAudio(referenceClipsFor(model, r.inputMode), audioIds.length);
       const sent = await submitCastWithMediaCache(env, job, r, common.apiKey, common.images, images => create({
-        ...common, images, ...(firstFrame ? {firstFrame} : {}), inputMode: r.inputMode, ...(provider === 'piapi' || model.supportsAudio ? {audio: r.values.audio === true} : {}),
+        ...common, images, ...(firstFrame ? {firstFrame} : {}), inputMode: r.inputMode, ...(provider === 'piapi' || (model.supportsAudio && !audioDriven) ? {audio: r.values.audio === true} : {}),
         inputField: resolveVideoInput(provider, r.modelId, r.inputMode)?.field,
-        durationSeconds: resolveDuration(provider, r.modelId, r.values.durationSeconds as number | undefined, r.inputMode),
+        durationSeconds: audioDriven ? undefined : resolveDuration(provider, r.modelId, r.values.durationSeconds as number | undefined, r.inputMode),
         width: size?.width, height: size?.height, resolution: size?.preset,
         ...(referenceVideos.length > 0 ? {referenceVideos} : {}),
         ...(referenceAudios.length > 0 ? {referenceAudios} : {}),

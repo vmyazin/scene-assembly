@@ -146,6 +146,16 @@ export interface ReferenceClipsCapability {
   maxFiles?: number;
   video?: ReferenceClipLimit;
   audio?: ReferenceClipLimit;
+  /**
+   * The one audio clip is the soundtrack the video is made to (Runware's
+   * `inputs.audio`), not a reference (`inputs.referenceAudios`). LTX-2.3 Pro.
+   * The audio sets the clip's length, so a run with it carries no `duration`
+   * and no `settings.audio` (the vendor refuses both), is priced from the
+   * audio's own length at `ProviderModel.audioToVideoRate`, and may sit beside
+   * frame images. `maxSecondsByTier` tightens `audio.maxSeconds` per size tier
+   * (LTX-2.3 Pro: 10 s at 2K and 4K). Absent means audio is a reference.
+   */
+  drivingAudio?: { maxSecondsByTier?: Record<string, number> };
 }
 
 /**
@@ -280,6 +290,14 @@ export interface ProviderModel {
    */
   referenceRate?: ProviderRate;
   /**
+   * Published rate for a run driven by an audio track
+   * (`referenceClips.drivingAudio`), which the vendor prices apart from text
+   * and frame runs (LTX-2.3 Pro's "Audio to video" rows). Priced per second of
+   * the audio, which is the output's length. Not `rate.audioUsdByResolution`:
+   * that is the price of generating sound, keyed off the audio switch.
+   */
+  audioToVideoRate?: ProviderRate;
+  /**
    * Seedance 2.5 draft preview: 480p now, finalize later by draft ID at 1080p.
    * Not `videoEdit.draftRate`, which is a cheaper render with no second step.
    */
@@ -377,6 +395,8 @@ export interface ProviderModel {
   };
   /** Conservative prompt character limit accepted by every supported language. */
   maxPromptLength?: number;
+  /** Vendor prompt floor, when a one-character prompt would be refused (LTX-2.3 Pro: 2). */
+  minPromptLength?: number;
   /** Max reference images the model accepts, when the vendor documents one. */
   maxInputImages?: number;
   /** Per-mode video input contracts, when a model has more than the legacy frame input. */

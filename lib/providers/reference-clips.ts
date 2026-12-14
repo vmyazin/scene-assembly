@@ -13,7 +13,7 @@
  * - https://www.atlascloud.ai/models/bytedance/seedance-2.5/reference-to-video
  * - https://www.atlascloud.ai/models/bytedance/seedance-2.0-fast/reference-to-video/llms.txt
  */
-import type { ProviderMode, ProviderModel, ReferenceClipLimit, ReferenceClipsCapability, VideoPromptSyntax } from './types';
+import { sizeTier, type ProviderMode, type ProviderModel, type ReferenceClipLimit, type ReferenceClipsCapability, type VideoPromptSyntax } from './types';
 
 export const REFERENCE_AUDIO_MIMES = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/wave', 'audio/x-wav'] as const;
 export const REFERENCE_VIDEO_MIMES = ['video/mp4', 'video/quicktime'] as const;
@@ -159,6 +159,30 @@ export const FLUX_31_VIDEO_REFERENCE_CLIPS: ReferenceClipsCapability = {
   },
 };
 
+/**
+ * Runware LTX-2.3 Pro audio-to-video, read 2026-12-14 from the model's
+ * `schema.json` (`inputs.audio`, `x-constraints`, `x-modes`). One audio track,
+ * UUID or URL, that "drives the generated video, whose length follows the
+ * audio": 2–20 s at the 720p and 1080p widths, 2–10 s at 2K and 4K, at most
+ * 32 MiB. It goes alone (audio-to-video), beside a first frame, or beside a
+ * first and last frame, so it is offered in Text, Image and First/last frame
+ * modes. With it the vendor refuses `duration` and `settings.audio`.
+ *
+ * Bytes are the app's 15 MB audio ceiling, under the vendor's 32 MiB. No
+ * reference video: `inputs.video` on this model is a clip to extend, which is
+ * not wired (docs/claude/specs/2026-12-14-ltx-2-3-pro.md).
+ */
+export const LTX_23_PRO_AUDIO_CLIPS: ReferenceClipsCapability = {
+  modes: ['text', 'image', 'frames'],
+  audioRequiresVisual: false,
+  drivingAudio: { maxSecondsByTier: { '2K': 10, '4K': 10 } },
+  audio: {
+    max: 1, minSeconds: 2, maxSeconds: 20, maxTotalSeconds: 20,
+    maxBytes: Math.min(REFERENCE_AUDIO_MAX_BYTES, 32 * 1024 * 1024),
+    accept: REFERENCE_AUDIO_MIMES, formatsLabel: 'MP3 or WAV', token: 'Audio',
+  },
+};
+
 /** Atlas Seedance 2.0 reference-to-video. Audio is refused unless an image or video is attached. */
 export const SEEDANCE_20_REFERENCE_CLIPS: ReferenceClipsCapability = {
   modes: ['reference'],
@@ -179,6 +203,49 @@ export function referenceClipsFor(model: ProviderModel | undefined, mode: Provid
   const clips = model?.referenceClips;
   if (!clips?.modes.includes(mode)) return undefined;
   return clips;
+}
+
+/**
+ * Whether this run is made to an audio track (`drivingAudio`): the capability
+ * treats audio that way and one is attached. Such a run sends no duration and
+ * no audio switch, and is priced at `audioToVideoRate`.
+ */
+export function drivesWithAudio(capability: ReferenceClipsCapability | undefined, audios: number): boolean {
+  return Boolean(capability?.drivingAudio) && audios > 0;
+}
+
+/** The longest driving audio at this size: the tier's own cap, else the clip limit's. */
+export function drivingAudioMaxSeconds(capability: ReferenceClipsCapability, sizeLabel: string | undefined): number {
+  const base = capability.audio?.maxSeconds ?? 0;
+  const tier = sizeLabel ? sizeTier(sizeLabel) : undefined;
+  const capped = tier ? capability.drivingAudio?.maxSecondsByTier?.[tier] : undefined;
+  return capped !== undefined ? Math.min(base, capped) : base;
+}
+
+/**
+ * The tier rule a single file cannot see when it is attached, because the
+ * size can change afterwards: LTX-2.3 Pro takes 20 s of audio at 1080p and
+ * 10 s at 4K. Checked again at submit by the workspace and by the Worker.
+ */
+export function drivingAudioLengthError(capability: ReferenceClipsCapability, sizeLabel: string | undefined, seconds: number): string | null {
+  if (!capability.drivingAudio || !capability.audio) return null;
+  const min = capability.audio.minSeconds;
+  const max = drivingAudioMaxSeconds(capability, sizeLabel);
+  if (!Number.isFinite(seconds) || seconds < min - 0.05 || seconds > max + 0.05) {
+    const tier = sizeLabel ? sizeTier(sizeLabel) : undefined;
+    return `The audio must be ${min}–${max} seconds${tier ? ` at ${tier}` : ''}. This one is ${Number.isFinite(seconds) ? seconds.toFixed(1) : '?'}s.`;
+  }
+  return null;
+}
+
+/**
+ * The seconds an audio-driven run is estimated at: the audio's length, rounded
+ * up to a whole second so the figure is never under a charge billed in whole
+ * seconds. Runware's reported cost replaces it once the run ends.
+ */
+export function drivingAudioPricedSeconds(seconds: number | undefined): number | undefined {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.ceil(seconds - 1e-6);
 }
 
 export function clipToken(syntax: VideoPromptSyntax | undefined, token: 'Video' | 'Audio' | 'Image', index: number): string {

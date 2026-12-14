@@ -350,6 +350,24 @@ export const RUNWARE_FLUX_31_VIDEO_MODEL = 'bfl:flux@3.1-video';
 
 export const isFlux31Video = (model: string) => model === RUNWARE_FLUX_31_VIDEO_MODEL;
 
+/**
+ * LTX-2.3 Pro on Runware takes `width`/`height` only as one of these eight
+ * exact pairs (the schema's `oneOf`, read 2026-12-14): 720p, 1080p, 2K and 4K,
+ * each at 16:9 or 9:16 and nothing between. It has no `resolution` parameter
+ * at all, so every non-extend run sends a pair, frames included. Keys are the
+ * tier labels the catalog sizes and rates use.
+ */
+export const RUNWARE_LTX_23_PRO_DIMENSIONS: Record<'720p' | '1080p' | '2K' | '4K', Record<'16:9' | '9:16', Dimensions>> = {
+  '720p': { '16:9': [1280, 720], '9:16': [720, 1280] },
+  '1080p': { '16:9': [1920, 1080], '9:16': [1080, 1920] },
+  '2K': { '16:9': [2560, 1440], '9:16': [1440, 2560] },
+  '4K': { '16:9': [3840, 2160], '9:16': [2160, 3840] },
+};
+
+export const RUNWARE_LTX_23_PRO_MODEL = 'lightricks:ltx@2.3-pro';
+
+export const isLtx23Pro = (model: string) => model === RUNWARE_LTX_23_PRO_MODEL;
+
 /** The tier a request with no size, or a size this model does not publish, renders. */
 export const RUNWARE_IDEOGRAM_46_DEFAULT_TIER = '2k';
 
