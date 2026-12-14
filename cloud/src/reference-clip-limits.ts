@@ -14,7 +14,7 @@
 import type { CloudJobRequest } from '../../lib/account/contracts';
 import { readContainerDuration } from '../../lib/media/container-duration';
 import { findModel } from '../../lib/providers/catalog';
-import { referenceClipsFor } from '../../lib/providers/reference-clips';
+import { drivingAudioMaxSeconds, referenceClipsFor } from '../../lib/providers/reference-clips';
 import type { ProviderId, ReferenceClipLimit } from '../../lib/providers/types';
 import { AccountError } from './jobs';
 import type { Env } from './security';
@@ -120,6 +120,12 @@ export async function assertReferenceClipLimits(env: Env, owner: string, request
   };
 
   if (spec?.video) await checkList(videoIds, 'video', spec.video);
-  if (spec?.audio) await checkList(audioIds, 'audio', spec.audio);
+  if (spec?.audio && spec.drivingAudio) {
+    // A soundtrack's ceiling follows the size (LTX-2.3 Pro: 20 s at 1080p,
+    // 10 s at 2K and 4K). No size on the job renders the catalog's first.
+    const sizeLabel = typeof request.values.size === 'string' ? request.values.size : model?.sizes?.[0]?.label;
+    const maxSeconds = drivingAudioMaxSeconds(spec, sizeLabel);
+    await checkList(audioIds, 'audio', { ...spec.audio, maxSeconds, maxTotalSeconds: maxSeconds });
+  } else if (spec?.audio) await checkList(audioIds, 'audio', spec.audio);
   else if (drivingAudio) await checkList(audioIds, 'audio', drivingAudio);
 }

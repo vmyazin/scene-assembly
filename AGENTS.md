@@ -113,6 +113,16 @@
   videos and audio (8 here). No Edit mode yet: it needs the source length in
   `duration`. Sale ends at the schema's `2026-12-23T16:00:00Z`.
 
+- **LTX-2.3 Pro, an audio-to-video (soundtrack) model, or `audioToVideoRate`**
+  → first read `docs/claude/specs/2026-12-14-ltx-2-3-pro.md`. The soundtrack is
+  a reference clip marked `drivingAudio`: sent as `inputs.audio`, may sit beside
+  frames, and every layer omits or refuses `duration` and `settings.audio` with
+  it because the vendor rejects both. Its length cap follows the size tier
+  (10 s at 2K/4K), checked at submit and by the Worker. Only eight exact 16:9 and
+  9:16 pairs, never `resolution`, `fps: 24` pinned. Extend and camera movement
+  are not exposed (no edit duration, no generic optional setting). Default
+  Runware video stays LTX-2.5 Fast.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

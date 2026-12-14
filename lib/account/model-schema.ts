@@ -47,6 +47,12 @@ export interface ModeDescriptor {
     video?: { max: number }; audio?: { max: number }; audioRequiresVisual: boolean;
     /** One cap across reference images, videos and audio (FLUX 3.1 Video: 8). */
     maxFiles?: number;
+    /**
+     * The one audio clip is the soundtrack the video is made to (LTX-2.3 Pro),
+     * not a reference: it sets the length, so a request with it sends no
+     * `durationSeconds` and no `audio`. Seconds it may run, tighter per size tier.
+     */
+    drivingAudio?: { minSeconds: number; maxSeconds: number; maxSecondsByTier?: Record<string, number> };
   };
 }
 export interface ModelDescriptor {
@@ -187,7 +193,15 @@ function aggregatorVideoFields(provider: ProviderId, model: ProviderModel, mode?
   if (duration?.type === 'options' && duration.values.length) fields.push(select('durationSeconds', 'Duration (seconds)', duration.values, { default: duration.values[0] }));
   else if (duration?.type === 'range') fields.push({ key: 'durationSeconds', label: 'Duration (seconds)', type: 'number', min: duration.min, max: duration.max, step: 1, default: duration.default });
   else if (model.durations?.length) fields.push(select('durationSeconds', 'Duration (seconds)', model.durations, { default: model.durations[0] }));
-  if (model.supportsAudio) fields.push({ key: 'audio', label: 'Audio', type: 'boolean' });
+  // With a soundtrack (LTX-2.3 Pro) the audio sets the length and is the
+  // sound. The fields stay for runs without one; prepareRequest drops their
+  // defaults when a clip is attached and refuses them when sent explicitly.
+  const soundtrack = Boolean(mode && model.referenceClips?.drivingAudio && model.referenceClips.modes.includes(mode));
+  if (soundtrack) {
+    const index = fields.findIndex(field => field.key === 'durationSeconds');
+    if (index >= 0) fields[index] = { ...fields[index], description: 'Omit it when you attach a reference audio clip: that audio sets the length.' };
+  }
+  if (model.supportsAudio) fields.push({ key: 'audio', label: 'Audio', type: 'boolean', ...(soundtrack ? { description: 'Synchronized sound. Omit it when you attach a reference audio clip: the clip is the sound.' } : {}) });
   // FLUX 3.1 Video's Fast/Quality `settings.mode`. The key stays `quality`, as
   // on image models, so the validator, the ledger and the draft share one name.
   if (model.qualities) {
@@ -227,6 +241,12 @@ function clipDescriptor(model: ProviderModel, mode: InputMode): ModeDescriptor['
     ...(clips.audio ? { audio: { max: clips.audio.max } } : {}),
     audioRequiresVisual: clips.audioRequiresVisual,
     ...(clips.maxFiles !== undefined ? { maxFiles: clips.maxFiles } : {}),
+    ...(clips.drivingAudio && clips.audio ? {
+      drivingAudio: {
+        minSeconds: clips.audio.minSeconds, maxSeconds: clips.audio.maxSeconds,
+        ...(clips.drivingAudio.maxSecondsByTier ? { maxSecondsByTier: { ...clips.drivingAudio.maxSecondsByTier } } : {}),
+      },
+    } : {}),
   };
 }
 

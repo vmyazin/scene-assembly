@@ -103,7 +103,11 @@ export function resolveCatalogRate(
   model: ProviderModel | undefined,
   durationSeconds?: number,
   outputImages = 1,
-  controls: { size?: string; inputImages?: number; audio?: boolean; draft?: boolean; inputMode?: string; pricedAt?: number; quality?: string; outputPixels?: number } = {}
+  controls: {
+    size?: string; inputImages?: number; audio?: boolean; draft?: boolean; inputMode?: string; pricedAt?: number; quality?: string; outputPixels?: number;
+    /** The run is made to an audio track (LTX-2.3 Pro's `inputs.audio`), priced at `audioToVideoRate`. */
+    audioToVideo?: boolean;
+  } = {}
 ): SpendFigure {
   // Edit rates resolve here, not at import. P-Video-Edit's sale replaces the
   // catalog list price only inside its window; pricedAt keeps a saved job on
@@ -116,9 +120,13 @@ export function resolveCatalogRate(
   // HeyGen prices a run made from references apart from text and first-frame
   // runs, and Ideogram 4.6 prices image-to-image apart from text-to-image.
   // Every other model has no referenceRate and keeps `rate`.
+  // LTX-2.3 Pro prices a run made to a soundtrack apart from its other runs,
+  // and a model without that rate cannot price one (unknown, never `rate`).
   const rate = controls.inputMode === 'edit'
     ? editRate
-    : ((controls.inputMode === 'reference' || (controls.inputMode === 'image' && model?.kind === 'image')) && model?.referenceRate) || model?.rate;
+    : controls.audioToVideo
+      ? model?.audioToVideoRate
+      : ((controls.inputMode === 'reference' || (controls.inputMode === 'image' && model?.kind === 'image')) && model?.referenceRate) || model?.rate;
   if (!rate) return unknownFigure('catalog-rate');
   // Only search when a size was actually given. `size.preset === undefined`
   // is true for every size that has no preset, so with no size chosen this

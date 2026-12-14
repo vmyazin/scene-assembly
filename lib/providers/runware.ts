@@ -8,7 +8,7 @@ import {
   type ProviderTask,
   type VideoRequest,
 } from './types';
-import { RUNWARE_IMAGE_DIMENSIONS, isFlux31Image, isFlux31Video, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
+import { RUNWARE_IMAGE_DIMENSIONS, RUNWARE_LTX_23_PRO_DIMENSIONS, isFlux31Image, isFlux31Video, isLtx23Pro, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
 import { findModel, imageSizesForQuality, resolveImageQuality } from './catalog';
 import { sizeTier } from './types';
 import {
@@ -93,6 +93,38 @@ function applyTierWithInputs(task: Record<string, unknown>, request: VideoReques
   delete task.width;
   delete task.height;
   task.resolution = sizeTier(size.label).toLowerCase();
+}
+
+/** LTX-2.3 Pro's `duration` enum outside extend (schema, 2026-12-14). */
+const LTX_23_PRO_DURATIONS = new Set([6, 8, 10]);
+const LTX_23_PRO_PAIRS = new Set(Object.values(RUNWARE_LTX_23_PRO_DIMENSIONS).flatMap((ratios) => Object.values(ratios).map(([w, h]) => `${w}x${h}`)));
+
+/**
+ * LTX-2.3 Pro beyond the generic task, from its `schema.json` read 2026-12-14.
+ * Only the eight 16:9 and 9:16 pairs, and never `resolution` (the model has
+ * no such field). `fps` pinned to the vendor default, 24, because no control
+ * offers another. With a soundtrack (`inputs.audio`, already placed by the
+ * caller) the vendor refuses `duration` and `settings.audio`; without one,
+ * `duration` is 6, 8 or 10 and the audio switch is `settings.audio`. No
+ * reference video and no source video: `inputs.video` is extend, not wired.
+ */
+function applyLtx23ProTask(task: Record<string, unknown>, request: VideoRequest): void {
+  const fail = (message: string) => { throw new ProviderError(message, 400, 'runware'); };
+  if (request.inputField === 'referenceImages' || request.firstFrame !== undefined) fail('LTX-2.3 Pro takes frame images, not reference images.');
+  if ((request.referenceVideos?.length ?? 0) > 0) fail('LTX-2.3 Pro takes no reference video.');
+  if (request.sourceVideo !== undefined) fail('LTX-2.3 Pro extend is not available here.');
+  if ((request.images?.length ?? 0) > 2) fail('LTX-2.3 Pro takes a first frame, or a first and last frame.');
+  if (task.resolution !== undefined || !LTX_23_PRO_PAIRS.has(`${String(task.width)}x${String(task.height)}`)) {
+    fail('LTX-2.3 Pro renders 720p, 1080p, 2K or 4K at 16:9 or 9:16 only.');
+  }
+  const inputs = task.inputs as Record<string, unknown> | undefined;
+  const settings: Record<string, unknown> = { ...(task.settings as Record<string, unknown> | undefined) };
+  if (inputs?.audio === undefined) {
+    if (!LTX_23_PRO_DURATIONS.has(task.duration as number)) fail('LTX-2.3 Pro accepts only 6, 8, or 10 seconds.');
+    if (typeof request.audio === 'boolean') settings.audio = request.audio;
+  }
+  if (Object.keys(settings).length > 0) task.settings = settings;
+  task.fps = 24;
 }
 
 const CAPACITY_CODES = new Set(['noAvailableServer', 'modelUnavailable', 'modelNotReady', 'modelDisabled']);
@@ -385,7 +417,16 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
   const frames = request.images ?? [];
   const referenceVideos = request.referenceVideos ?? [];
   const referenceAudios = request.referenceAudios ?? [];
-  if ((referenceVideos.length > 0 || referenceAudios.length > 0) && frames.length > 0 && request.inputField !== 'referenceImages') {
+  // A soundtrack the video is made to (LTX-2.3 Pro's `inputs.audio`) is not a
+  // reference: it rides beside frame images, sets the length itself, and the
+  // vendor refuses `duration` and `settings.audio` beside it.
+  const drivingAudio = Boolean(findModel('runware', request.model)?.referenceClips?.drivingAudio) && referenceAudios.length > 0;
+  if (drivingAudio) {
+    if (referenceAudios.length > 1) throw new ProviderError('This model takes one audio track.', 400, 'runware');
+    if (request.durationSeconds !== undefined) throw new ProviderError('The audio sets this clip’s length. Send no duration with it.', 400, 'runware');
+    if (request.audio !== undefined) throw new ProviderError('A run made to an audio track takes no audio switch.', 400, 'runware');
+  }
+  if ((referenceVideos.length > 0 || (referenceAudios.length > 0 && !drivingAudio)) && frames.length > 0 && request.inputField !== 'referenceImages') {
     throw new ProviderError('Frame images cannot be combined with reference video or audio.', 400, 'runware');
   }
   const task: Record<string, unknown> = {
@@ -428,7 +469,8 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
   // UUID or URL only. Data URIs are rejected by Seedance for these two fields,
   // so the caller uploads them before this task is built.
   if (referenceVideos.length > 0) inputs.referenceVideos = referenceVideos;
-  if (referenceAudios.length > 0) inputs.referenceAudios = referenceAudios;
+  if (drivingAudio) inputs.audio = referenceAudios[0];
+  else if (referenceAudios.length > 0) inputs.referenceAudios = referenceAudios;
   if (Object.keys(inputs).length > 0) task.inputs = inputs;
   if (request.model === RUNWARE_VEO_LITE_MODEL) applyVeoLiteTask(task, request, width, height);
   applyTierWithInputs(task, request);
@@ -448,6 +490,7 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     if (draftError) throw new ProviderError(draftError, 400, 'runware');
     task.settings = { ...(task.settings as Record<string, unknown> | undefined), draft: true };
   }
+  if (isLtx23Pro(request.model)) applyLtx23ProTask(task, request);
 
   await runwareFetch(request.apiKey, [task]);
   // The submit acknowledgment carries no separate job id: the taskUUID we

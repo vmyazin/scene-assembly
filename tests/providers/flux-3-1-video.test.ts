@@ -164,7 +164,9 @@ describe('FLUX 3.1 Video in the catalog', () => {
 
   it('sits after the other Runware video models, so the first-run choice does not move', () => {
     const videos = modelsFor('runware', 'video');
-    expect(videos.at(-1)?.id).toBe(MODEL);
+    // LTX-2.3 Pro (2026-12-14) is the one model added after it.
+    expect(videos.at(-2)?.id).toBe(MODEL);
+    expect(videos.at(-1)?.id).toBe('lightricks:ltx@2.3-pro');
     expect(videos[0].id).not.toBe(MODEL);
     const ids = PROVIDER_MODELS.runware.map((entry) => entry.id);
     expect(ids.indexOf(MODEL)).toBeGreaterThan(ids.indexOf('klingai:kling-video@4.0-flash'));

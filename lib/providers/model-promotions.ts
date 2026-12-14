@@ -140,6 +140,13 @@ export const FLUX_31_VIDEO_MODEL_ID = 'bfl:flux@3.1-video';
  *
  * `startsAt` is the day the model launched (2026-12-09, `x-released-at`): the
  * sale ran from launch, and a job saved since then keeps its price.
+ *
+ * Second phase, checked 2026-12-14: BFL's release notes
+ * (https://docs.bfl.ml/release-notes) list 25% off Dec 23 to Jan 6, 2027, but
+ * Runware's `schema.json` and model page publish only this 50% window (`sale`
+ * has one `endsAt`, and no rate carries a second `saleAmount`). No 25% window
+ * is added until Runware publishes its exact instants and amounts; from
+ * `endsAt` the estimate is list.
  */
 export const FLUX_31_VIDEO_PROMOTION: ModelPromotion = {
   modelIds: [FLUX_31_VIDEO_MODEL_ID],

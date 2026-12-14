@@ -63,6 +63,15 @@ function limitCopy(spec: ReferenceClipLimit): string {
   return `Up to ${spec.max} ${noun}${spec.max === 1 ? '' : 's'}, each ${spec.minSeconds}–${spec.maxSeconds}s, ${spec.maxTotalSeconds}s together. ${spec.formatsLabel}.`;
 }
 
+/** " At 2K and 4K it can run 10 s at most." for a soundtrack whose ceiling follows the size. */
+function tierCopy(capability: ReferenceClipsCapability): string {
+  const bySeconds = new Map<number, string[]>();
+  for (const [tier, seconds] of Object.entries(capability.drivingAudio?.maxSecondsByTier ?? {})) {
+    bySeconds.set(seconds, [...(bySeconds.get(seconds) ?? []), tier]);
+  }
+  return [...bySeconds].map(([seconds, tiers]) => ` At ${tiers.join(' and ')} it can run ${seconds} s at most.`).join('');
+}
+
 export default function ReferenceClipTray({
   capability,
   syntax,
@@ -178,14 +187,21 @@ export default function ReferenceClipTray({
   return (
     <section className="glass-card space-y-3 p-3.5 md:p-4">
       <div>
-        <h3 className="display text-base font-semibold">Reference video and audio</h3>
-        <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
-          {capability.video ? `Address videos as ${clipToken(syntax, 'Video', 0)}.` : ''}
-          {capability.video && capability.audio ? ' ' : ''}
-          {capability.audio ? `Address audio as ${clipToken(syntax, 'Audio', 0)}.` : ''}
-          {capability.audioRequiresVisual ? ' Audio needs an image or a reference video with it.' : ' Audio can be the only reference.'}
-          {' '}A draft keeps these clips. Finalizing that draft does not send them again.
-        </p>
+        <h3 className="display text-base font-semibold">{capability.drivingAudio ? 'Audio track' : 'Reference video and audio'}</h3>
+        {capability.drivingAudio ? (
+          // LTX-2.3 Pro: the audio is what the video is made to, not something to cite.
+          <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
+            Optional. The video follows this audio and runs as long as it, so Duration and Generate audio step aside.{tierCopy(capability)}
+          </p>
+        ) : (
+          <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
+            {capability.video ? `Address videos as ${clipToken(syntax, 'Video', 0)}.` : ''}
+            {capability.video && capability.audio ? ' ' : ''}
+            {capability.audio ? `Address audio as ${clipToken(syntax, 'Audio', 0)}.` : ''}
+            {capability.audioRequiresVisual ? ' Audio needs an image or a reference video with it.' : ' Audio can be the only reference.'}
+            {' '}A draft keeps these clips. Finalizing that draft does not send them again.
+          </p>
+        )}
       </div>
       {hostedOnly && (
         <p className="text-sm text-[var(--foreground-muted)]">
