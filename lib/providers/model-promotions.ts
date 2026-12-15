@@ -206,6 +206,32 @@ export const FLUX_31_VIDEO_PROMOTION: ModelPromotion = {
  * `inputImageUsd`: without it the copy would bill input images at nothing, and
  * with the list $0.008 it would overprice them. That is also why Seedream 5.5
  * text-to-image and edit are two windows: one rate cannot carry both.
+ *
+ * Two more families, read 2026-12-15 from the same calculator and Atlas's
+ * /giveback page, are on the same window:
+ *
+ * - Nano Banana 3 (text-to-image and edit), 50% off (`discount: "50"`): list
+ *   $0.049 / $0.065 / $0.128 / $0.355 at 1K / 2K / 4K / 8K billed at $0.0245 /
+ *   $0.0325 / $0.064 / $0.1775, and $0.00168 per input image at $0.00084.
+ *   Atlas's `reference-to-image` route quotes identically and is in the sale,
+ *   but it is not in the catalog, so it has no window here.
+ * - GPT Image 2.6 Sunburst and Flare (text-to-image and edit), 35% off
+ *   (`discount: "65"`, "GPT Image 2.5 / 2.6, save 35% at every quality and
+ *   size"): at medium quality and 1024x1024, the dearest size sent, list
+ *   $0.04847 billed $0.031506, stored $0.0315 (four places, like the other
+ *   Giveback rates; $0.000006 under the quote); every edit
+ *   input $0.032 list, $0.0208 billed. GPT Image 2.5's non-developer ids are
+ *   in the sale too, but this app lists only the 2.5 *Developer* ids, which
+ *   quote a flat $0.03 with `discount: "100"` (no sale), so 2.5 has no window.
+ *
+ * Each is two windows for the reason Seedream 5.5 is. Their start is still
+ * the shared 2026-12-08: Atlas publishes no per-model start, its site banner
+ * for these two offers was created 2026-12-07T05:26Z, and its NB3 page was
+ * first published 2026-12-09 (a 2026-12-08 start prices no NB3 job, since the
+ * route did not exist here before 2026-12-15). The banner itself expires
+ * 2026-12-31T05:26:31Z, a display timer set from its creation, not the
+ * offer's end; the /giveback page still says "valid Dec 1 – Dec 31, 2026" with
+ * no clock time, so the end stays Atlas's usual 23:59 in UTC+8.
  */
 const ATLAS_GIVEBACK_STARTS_AT = Date.parse('2026-12-08T00:00:00Z');
 const ATLAS_GIVEBACK_ENDS_AT = Date.parse('2026-12-31T15:59:00Z');
@@ -269,6 +295,59 @@ export const ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION: ModelPromotion = {
   note: 'Atlas Giveback, 30% off through Dec 31: $0.014 at 1K and 1.5K, $0.0245 at 2K, $0.0553 at 3K, and $0.0056 for each input image.',
 };
 
+export const ATLAS_NANO_BANANA_3_MODEL = 'google/nano-banana-3/text-to-image';
+export const ATLAS_NANO_BANANA_3_EDIT_MODEL = 'google/nano-banana-3/edit';
+
+const NANO_BANANA_3_GIVEBACK_USD = { '1k': 0.0245, '2k': 0.0325, '4k': 0.064, '8k': 0.1775 };
+const NANO_BANANA_3_GIVEBACK_PRICE = '$0.0245 / image @ 1K · $0.0325 @ 2K · $0.064 @ 4K · $0.1775 @ 8K';
+const NANO_BANANA_3_GIVEBACK_NOTE = 'Atlas Giveback, 50% off through Dec 31: $0.0245 at 1K, $0.0325 at 2K, $0.064 at 4K and $0.1775 at 8K';
+
+export const ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: [ATLAS_NANO_BANANA_3_MODEL],
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: NANO_BANANA_3_GIVEBACK_PRICE,
+  rate: { usdByResolution: NANO_BANANA_3_GIVEBACK_USD, per: 'image' },
+  note: `${NANO_BANANA_3_GIVEBACK_NOTE}.`,
+};
+
+export const ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: [ATLAS_NANO_BANANA_3_EDIT_MODEL],
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: `${NANO_BANANA_3_GIVEBACK_PRICE} + $0.00084 / input image`,
+  rate: { usdByResolution: NANO_BANANA_3_GIVEBACK_USD, per: 'image', inputImageUsd: 0.00084 },
+  note: `${NANO_BANANA_3_GIVEBACK_NOTE}, and $0.00084 for each input image.`,
+};
+
+export const ATLAS_GPT_IMAGE_26_MODELS = [
+  'openai/gpt-image-2.6-sunburst/text-to-image',
+  'openai/gpt-image-2.6-flare/text-to-image',
+] as const;
+
+export const ATLAS_GPT_IMAGE_26_EDIT_MODELS = [
+  'openai/gpt-image-2.6-sunburst/edit',
+  'openai/gpt-image-2.6-flare/edit',
+] as const;
+
+export const ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: ATLAS_GPT_IMAGE_26_MODELS,
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: '$0.0315 / image @ medium quality',
+  rate: { usd: 0.0315, per: 'image' },
+  note: 'Atlas Giveback, 35% off through Dec 31: about $0.0315 at medium quality.',
+};
+
+export const ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION: ModelPromotion = {
+  modelIds: ATLAS_GPT_IMAGE_26_EDIT_MODELS,
+  startsAt: ATLAS_GIVEBACK_STARTS_AT,
+  endsAt: ATLAS_GIVEBACK_ENDS_AT,
+  price: '$0.0315 / image @ medium quality + $0.0208 / input image',
+  rate: { usd: 0.0315, per: 'image', inputImageUsd: 0.0208 },
+  note: 'Atlas Giveback, 35% off through Dec 31: about $0.0315 at medium quality, and $0.0208 for each input image.',
+};
+
 export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   HEYGEN_VIDEO_PROMOTION,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
@@ -278,6 +357,10 @@ export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   ATLAS_KLING_40_GIVEBACK_PROMOTION,
   ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,
   ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION,
+  ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION,
+  ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION,
+  ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION,
+  ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION,
 ];
 
 /** The dated offer open for this model at `at`, or undefined. */

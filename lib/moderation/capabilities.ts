@@ -134,6 +134,10 @@ const RULES: RouteRule[] = [
     relaxedValue: 'low',
     label: 'Comet GPT Image 2.6',
   },
+  // Atlas's Nano Banana routes have no rule, and NB3 joins them: the schemas
+  // for `google/nano-banana-3/{text-to-image,edit}` (read 2026-12-15) publish
+  // no safety field at all, unlike fal's `safety_tolerance`, so Standard and
+  // Relaxed send the same body there, as on Atlas Nano Banana 2 and 2.1.
   {
     provider: 'atlas',
     test: (id) => id === 'black-forest-labs/flux-schnell',

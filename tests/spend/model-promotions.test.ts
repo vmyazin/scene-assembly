@@ -5,6 +5,7 @@ import type { CloudJobRequest } from '@/lib/account/contracts';
 import { describeModels } from '@/lib/account/model-schema';
 import { providerImageSpecs, providerVideoSpecs } from '@/lib/models/listbox-specs';
 import {
+  ATLAS_NANO_BANANA_3_LIST_USD,
   findModel,
   KLING_IMAGE_40_QUOTED_USD,
   modelsFor,
@@ -12,8 +13,16 @@ import {
 } from '@/lib/providers/catalog';
 import { KLING_4_FLASH_MODEL, KLING_4_FLASH_PROMOTION } from '@/lib/providers/kling-4-flash-promo';
 import {
+  ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION,
+  ATLAS_GPT_IMAGE_26_EDIT_MODELS,
+  ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION,
+  ATLAS_GPT_IMAGE_26_MODELS,
   ATLAS_KLING_40_GIVEBACK_PROMOTION,
   ATLAS_KLING_40_MODELS,
+  ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION,
+  ATLAS_NANO_BANANA_3_EDIT_MODEL,
+  ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION,
+  ATLAS_NANO_BANANA_3_MODEL,
   ATLAS_SEEDANCE_25_FLASH_MODELS,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
   ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
@@ -24,6 +33,7 @@ import {
   HEYGEN_VIDEO_PROMOTION,
   MODEL_PROMOTIONS,
   modelPromotionAt,
+  nextPromotionBoundary,
   withModelSale,
 } from '@/lib/providers/model-promotions';
 import { buildAccountSpendEntry } from '@/lib/spend/account';
@@ -280,6 +290,10 @@ describe('Atlas’s $1M AI Giveback', () => {
     ATLAS_KLING_40_GIVEBACK_PROMOTION,
     ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,
     ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION,
+    ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION,
+    ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION,
+    ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION,
+    ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION,
   ];
   const { startsAt, endsAt } = ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION;
 
@@ -407,6 +421,101 @@ describe('Atlas’s $1M AI Giveback', () => {
     vi.mocked(Date.now).mockReturnValue(endsAt);
     expect(JSON.stringify(listed())).not.toContain('0.1184');
     expect(JSON.stringify(listed())).toContain('0.2041');
+  });
+});
+
+describe('Atlas Giveback on Nano Banana 3 (50%) and GPT Image 2.6 (35%), read 2026-12-15', () => {
+  const { startsAt, endsAt } = ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION;
+  const text = findModel('atlas', ATLAS_NANO_BANANA_3_MODEL)!;
+  const edit = findModel('atlas', ATLAS_NANO_BANANA_3_EDIT_MODEL)!;
+  const cost = (model: typeof text, at: number, size: string, inputImages = 0) =>
+    resolveCatalogRate(withModelSale(model, at), undefined, 1, { size, inputMode: inputImages ? 'image' : 'text', inputImages }).costUsd;
+
+  it('shares the Giveback window: 2026-12-08 to the 2026-12-31T15:59Z end instant', () => {
+    for (const promotion of [ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION, ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION, ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION, ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION]) {
+      expect(promotion.startsAt).toBe(ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION.startsAt);
+      expect(promotion.endsAt).toBe(Date.parse('2026-12-31T15:59:00Z'));
+    }
+    expect([...ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION.modelIds]).toEqual(['google/nano-banana-3/text-to-image']);
+    expect([...ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION.modelIds]).toEqual(['google/nano-banana-3/edit']);
+    expect([...ATLAS_GPT_IMAGE_26_MODELS]).toEqual(['openai/gpt-image-2.6-sunburst/text-to-image', 'openai/gpt-image-2.6-flare/text-to-image']);
+    expect([...ATLAS_GPT_IMAGE_26_EDIT_MODELS]).toEqual(['openai/gpt-image-2.6-sunburst/edit', 'openai/gpt-image-2.6-flare/edit']);
+    // The window ends at 15:59Z, and the last minute before it is still the sale.
+    expect(modelPromotionAt(edit.id, Date.parse('2026-12-31T15:58:59Z'))).toBe(ATLAS_NANO_BANANA_3_EDIT_GIVEBACK_PROMOTION);
+    expect(modelPromotionAt(edit.id, Date.parse('2026-12-31T15:59:00Z'))).toBeUndefined();
+    // Today, the day it was added, the sale is on.
+    expect(modelPromotionAt(text.id, Date.parse('2026-12-15T12:00:00Z'))).toBe(ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION);
+    expect(nextPromotionBoundary(Date.parse('2026-12-24T00:00:00Z'))).toBe(endsAt);
+  });
+
+  it('puts no window on routes the catalog does not list', () => {
+    const inside = startsAt + 1;
+    for (const id of ['google/nano-banana-3/reference-to-image', 'google/nano-banana-3/upscale', 'openai/gpt-image-2.5-sunburst/text-to-image', 'openai/gpt-image-2.5-flare/edit']) {
+      expect(findModel('atlas', id)).toBeUndefined();
+      expect(modelPromotionAt(id, inside)).toBeUndefined();
+    }
+    const onSale = MODEL_PROMOTIONS.flatMap((promotion) => [...promotion.modelIds]);
+    for (const id of onSale) expect(PROVIDER_MODELS.atlas.some((model) => model.id === id) || PROVIDER_MODELS.runware.some((model) => model.id === id)).toBe(true);
+  });
+
+  it.each([
+    ['1K', 0.049, 0.0245],
+    ['2K', 0.065, 0.0325],
+    ['4K', 0.128, 0.064],
+    ['8K', 0.355, 0.1775],
+  ])('prices NB3 %s at list outside the window and half inside it', (size, list, sale) => {
+    expect(ATLAS_NANO_BANANA_3_LIST_USD[size.toLowerCase() as '1k']).toBe(list);
+    for (const model of [text, edit]) {
+      expect(cost(model, startsAt - 1, size)).toBeCloseTo(list, 8);
+      expect(cost(model, startsAt, size)).toBeCloseTo(sale, 8);
+      expect(cost(model, endsAt - 1, size)).toBeCloseTo(sale, 8);
+      expect(cost(model, endsAt, size)).toBeCloseTo(list, 8);
+    }
+  });
+
+  it('bills every NB3 edit input at $0.00168 list and $0.00084 on sale, as the calculator quotes', () => {
+    // Calculator, 1K list: one reference $0.05068, three $0.05404.
+    expect(cost(edit, endsAt, '1K', 1)).toBeCloseTo(0.05068, 8);
+    expect(cost(edit, endsAt, '1K', 3)).toBeCloseTo(0.05404, 8);
+    expect(cost(edit, endsAt - 1, '1K', 1)).toBeCloseTo(0.02534, 8);
+    expect(cost(edit, endsAt - 1, '1K', 3)).toBeCloseTo(0.02702, 8);
+    expect(cost(edit, endsAt - 1, '8K', 14)).toBeCloseTo(0.1775 + 14 * 0.00084, 8);
+    // `saleCopy` replaces the rate wholesale, so the edit window carries its own input rate.
+    expect(withModelSale(edit, startsAt).rate).toEqual({ usdByResolution: { '1k': 0.0245, '2k': 0.0325, '4k': 0.064, '8k': 0.1775 }, per: 'image', inputImageUsd: 0.00084 });
+    expect(withModelSale(text, startsAt).rate?.inputImageUsd).toBeUndefined();
+  });
+
+  it('shows the NB3 sale in the picker, the price and the note only inside the window', () => {
+    expect(textOf(providerImageSpecs(withModelSale(text, startsAt))[0])).toBe('$0.0245/img');
+    expect(textOf(providerImageSpecs(withModelSale(text, endsAt))[0])).toBe('$0.049/img');
+    expect(withModelSale(text, startsAt).price).toBe('$0.0245 / image @ 1K · $0.0325 @ 2K · $0.064 @ 4K · $0.1775 @ 8K');
+    expect(withModelSale(edit, startsAt).price).toBe('$0.0245 / image @ 1K · $0.0325 @ 2K · $0.064 @ 4K · $0.1775 @ 8K + $0.00084 / input image');
+    expect(withModelSale(edit, startsAt).note).toMatch(/Giveback, 50% off through Dec 31.*\$0\.00084 for each input image/);
+    expect(withModelSale(edit, endsAt).note).not.toMatch(/Giveback/);
+    expect(withModelSale(edit, endsAt)).toBe(edit);
+  });
+
+  it('prices a saved NB3 or GPT Image 2.6 account job from its submission time', () => {
+    const entry = (modelId: string, values: Record<string, string | number | boolean>, referenceIds: string[], pricedAt: number) => buildAccountSpendEntry({
+      jobId: 'job',
+      request: { provider: 'atlas', modelId, mediaType: 'image', inputMode: referenceIds.length ? 'image' : 'text', prompt: 'p', values, referenceIds },
+      result: { sources: [{}] },
+      at: endsAt + 60_000,
+      pricedAt,
+    });
+    expect(entry(ATLAS_NANO_BANANA_3_MODEL, { resolution: '4K' }, [], endsAt - 1)?.costUsd).toBeCloseTo(0.064, 8);
+    expect(entry(ATLAS_NANO_BANANA_3_MODEL, { resolution: '4K' }, [], endsAt)?.costUsd).toBeCloseTo(0.128, 8);
+    expect(entry(ATLAS_NANO_BANANA_3_EDIT_MODEL, { resolution: '2K' }, ['a', 'b'], endsAt - 1)?.costUsd).toBeCloseTo(0.0325 + 2 * 0.00084, 8);
+    expect(entry(ATLAS_GPT_IMAGE_26_EDIT_MODELS[1], {}, ['a', 'b'], endsAt - 1)?.costUsd).toBeCloseTo(0.0315 + 2 * 0.0208, 8);
+    expect(entry(ATLAS_GPT_IMAGE_26_EDIT_MODELS[1], {}, ['a', 'b'], endsAt)?.costUsd).toBeCloseTo(0.0485 + 2 * 0.032, 8);
+  });
+
+  it('tells an agent the NB3 sale price while it runs and list once it ends', () => {
+    const listed = () => describeModels(['atlas']).find((entry) => entry.modelId === ATLAS_NANO_BANANA_3_MODEL)!;
+    vi.spyOn(Date, 'now').mockReturnValue(endsAt - 1);
+    expect(listed().price).toBe('$0.0245 / image @ 1K · $0.0325 @ 2K · $0.064 @ 4K · $0.1775 @ 8K');
+    vi.mocked(Date.now).mockReturnValue(endsAt);
+    expect(listed().price).toBe('$0.049 / image @ 1K · $0.065 @ 2K · $0.128 @ 4K · $0.355 @ 8K');
   });
 });
 

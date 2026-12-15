@@ -1,5 +1,11 @@
 # Nano Banana 3 on Gemini, fal, Kie, Runware and Comet (2026-12-09)
 
+> **Follow-up 2026-12-15:** Atlas now serves NB3 and is added
+> (`google/nano-banana-3/text-to-image` and `/edit`, list $0.049 / $0.065 /
+> $0.128 / $0.355, 50% Giveback through Dec 31). See
+> `docs/claude/specs/2026-12-15-atlas-nb3-sale-kling-4-5.md`. The "Not added:
+> Atlas" line below is superseded.
+
 Google made `gemini-nano-banana-3` GA on 2026-12-08. It sits **beside** Nano
 Banana 2.1 on five providers. It is not the default anywhere, 2.1 is not
 retired, and Nano Banana 2 still says `replacedBy: 2.1`. Google has announced
