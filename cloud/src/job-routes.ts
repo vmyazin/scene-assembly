@@ -10,6 +10,7 @@ import { RELAXED_POLICY_VERSION } from '../../lib/moderation/level';
 import { isRecoverable, MAX_RESUME_ATTEMPTS } from './failure';
 import { assetView, deleteAsset, getAsset, setAssetRating, type AssetRow } from './assets';
 import { isRating, isRatingFilter } from '../../lib/results/rating';
+import { DEFAULT_ASSET_SORT, isAssetSort, type AssetSort } from '../../lib/account/library-sort';
 import type { CloudJobState, CloudJobView, CloudProvider } from '../../lib/account/contracts';
 import { assetMatches, recordBrowserMatches } from './scoring/scores';
 
@@ -80,7 +81,7 @@ export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
     }
     if(path==='/api/account/assets'&&request.method==='GET'){
       const params=new URL(request.url).searchParams;
-      const page=await listAssets(env,account.id,{kind:params.get('kind'),cursor:params.get('cursor'),temporaryOnly:params.get('temporary')==='1',rating:params.get('rating'),provider:params.get('provider'),modelId:params.get('model')});
+      const page=await listAssets(env,account.id,{kind:params.get('kind'),cursor:params.get('cursor'),temporaryOnly:params.get('temporary')==='1',rating:params.get('rating'),provider:params.get('provider'),modelId:params.get('model'),sort:params.get('sort')});
       // `match` is attached here, not inside listAssets, which the agents' list_assets
       // also returns verbatim: an agent reads scores in its own shape (agentMatches).
       return json({accountId:account.id,...page,assets:await assetMatches(env,account.id,page.assets)});
@@ -172,7 +173,42 @@ export async function modelVotes(env:Env,owner:string,now=Date.now()){
     GROUP BY provider, modelId`).bind(owner,now).all<{provider:string|null;modelId:string|null;down:number;good:number;great:number}>();
   return rows.results.filter(row=>row.provider&&row.modelId).map(row=>({provider:row.provider as string,modelId:row.modelId as string,down:row.down,good:row.good,great:row.great}));
 }
-export async function listAssets(env:Env,owner:string,options:{kind:string|null;cursor:string|null;temporaryOnly:boolean;rating?:string|null;provider?:string|null;modelId?:string|null},now=Date.now()){
+/** Rating as a number the rating sort can page on: Great, Good, unrated, then
+ *  Misses. Unrated sits above a miss because a thumbs-down is a verdict and an
+ *  unrated run is still undecided. */
+const RATING_RANK="(CASE a.rating WHEN 'great' THEN 3 WHEN 'good' THEN 2 WHEN 'down' THEN 0 ELSE 1 END)";
+/**
+ * Each library order as SQL. `key` is the column sorted on before time, or
+ * absent when time is the order; every order ends in created_at and id so a
+ * cursor names exactly one row. Size and rating break their ties newest first.
+ * Only these fixed fragments reach the query text; the values are bound.
+ */
+const SORT_SQL:Record<AssetSort,{key?:{expr:string;desc:boolean};timeDesc:boolean}>={
+  newest:{timeDesc:true},
+  oldest:{timeDesc:false},
+  largest:{key:{expr:'a.bytes',desc:true},timeDesc:true},
+  smallest:{key:{expr:'a.bytes',desc:false},timeDesc:true},
+  rating:{key:{expr:RATING_RANK,desc:true},timeDesc:true},
+};
+/**
+ * A page cursor is the last row's sort position. The newest order keeps the
+ * `<created_at>:<id>` it has always had, so clients that send no sort page as
+ * before; every other order prefixes its name (`largest:<bytes>:<created_at>:<id>`,
+ * `oldest:<created_at>:<id>`), so a cursor carried over from one order is
+ * refused under another instead of quietly starting from the wrong place.
+ */
+function parseAssetCursor(sort:AssetSort,cursor:string){
+  const prefix=sort===DEFAULT_ASSET_SORT?'':`${sort}:`;
+  const match=cursor.startsWith(prefix)?cursor.slice(prefix.length).match(SORT_SQL[sort].key?/^(\d+):(\d+):([a-zA-Z0-9-]+)$/:/^()(\d+):([a-zA-Z0-9-]+)$/):null;
+  if(!match)throw new AccountError('Invalid page cursor.',400,'invalid_request');
+  return {key:match[1]?Number(match[1]):null,createdAt:Number(match[2]),id:match[3]};
+}
+/** `sort_key` is the order's key expression as the query selected it, so the
+ *  cursor and the ORDER BY cannot disagree about a row's position. */
+function assetCursor(sort:AssetSort,row:AssetRow&{sort_key:number|null}){
+  return `${sort===DEFAULT_ASSET_SORT?'':`${sort}:`}${SORT_SQL[sort].key?`${row.sort_key}:`:''}${row.created_at}:${row.id}`;
+}
+export async function listAssets(env:Env,owner:string,options:{kind:string|null;cursor:string|null;temporaryOnly:boolean;rating?:string|null;provider?:string|null;modelId?:string|null;sort?:string|null},now=Date.now()){
   if(options.kind!==null&&options.kind!=='image'&&options.kind!=='video')throw new AccountError('Unsupported media filter.',400,'invalid_request');
   const rating=options.rating??'all';
   if(!isRatingFilter(rating))throw new AccountError('Unsupported rating filter.',400,'invalid_request');
@@ -180,21 +216,26 @@ export async function listAssets(env:Env,owner:string,options:{kind:string|null;
   // same model id, and a rating is about the run you can repeat.
   const provider=options.provider||null, modelId=provider?options.modelId||null:null;
   if(provider&&!modelId)throw new AccountError('A model filter needs both provider and model.',400,'invalid_request');
-  const match=options.cursor?.match(/^(\d+):([a-zA-Z0-9-]+)$/);
-  if(options.cursor&&!match)throw new AccountError('Invalid page cursor.',400,'invalid_request');
+  const sort=options.sort??DEFAULT_ASSET_SORT;
+  if(!isAssetSort(sort))throw new AccountError('Unsupported sort order.',400,'invalid_request');
+  const order=SORT_SQL[sort], time=order.timeDesc?'DESC':'ASC', past=order.timeDesc?'<':'>';
+  const orderBy=`${order.key?`${order.key.expr} ${order.key.desc?'DESC':'ASC'}, `:''}a.created_at ${time}, a.id ${time}`;
+  // Keyset paging: rows strictly after the cursor's row in this order.
+  const cursor=options.cursor?parseAssetCursor(sort,options.cursor):null;
+  const afterTime=`(a.created_at ${past} ? OR (a.created_at = ? AND a.id ${past} ?))`;
+  const after=!cursor?'1':order.key?`(${order.key.expr} ${order.key.desc?'<':'>'} ? OR (${order.key.expr} = ? AND ${afterTime}))`:afterTime;
+  const afterBinds=!cursor?[]:[...(order.key?[cursor.key,cursor.key]:[]),cursor.createdAt,cursor.createdAt,cursor.id];
   const kind=options.kind;
-  const before=match?Number(match[1]):Number.MAX_SAFE_INTEGER;
-  const beforeId=match?match[2]:'~';
   // Joined for the "via" name only; every WHERE column keeps its a./r. prefix.
   // Rating and model narrow inside SQL, before LIMIT, for the same reason the
   // job list's state filter does: filtering a fetched page would hide a match
   // older than the newest fifty.
-  const rows=await env.DB.prepare(`SELECT a.*,r.expires_at,j.agent_id,g.client_name AS agent_name FROM account_assets a LEFT JOIN account_asset_retention r ON r.asset_id=a.id LEFT JOIN account_jobs j ON j.id=a.job_id LEFT JOIN account_agents g ON g.id=j.agent_id
+  const rows=await env.DB.prepare(`SELECT a.*,r.expires_at,j.agent_id,g.client_name AS agent_name,${order.key?.expr??'NULL'} AS sort_key FROM account_assets a LEFT JOIN account_asset_retention r ON r.asset_id=a.id LEFT JOIN account_jobs j ON j.id=a.job_id LEFT JOIN account_agents g ON g.id=j.agent_id
     WHERE a.user_id = ? AND a.deleted = 0 AND (r.expires_at IS NULL OR r.expires_at>?) AND (? IS NULL OR a.kind = ?) AND (? = 0 OR r.expires_at IS NOT NULL)
     AND (? = 'all' OR (? = 'unrated' AND a.rating IS NULL) OR (? = 'good-up' AND a.rating IN ('good','great')) OR a.rating = ?)
     AND (? IS NULL OR (json_extract(a.metadata_json,'$.provider') = ? AND json_extract(a.metadata_json,'$.modelId') = ?))
-    AND (a.created_at < ? OR (a.created_at = ? AND a.id < ?)) ORDER BY a.created_at DESC, a.id DESC LIMIT 51`)
-    .bind(owner,now,kind,kind,options.temporaryOnly?1:0,rating,rating,rating,rating,provider,provider,modelId,before,before,beforeId).all<AssetRow>();
+    AND ${after} ORDER BY ${orderBy} LIMIT 51`)
+    .bind(owner,now,kind,kind,options.temporaryOnly?1:0,rating,rating,rating,rating,provider,provider,modelId,...afterBinds).all<AssetRow&{sort_key:number|null}>();
   const page=rows.results.slice(0,50), last=page.at(-1);
   // Counts deliberately ignore both the cursor and the active filter. A
   // count that shrank as you paged, or that only described the current
@@ -215,7 +256,7 @@ export async function listAssets(env:Env,owner:string,options:{kind:string|null;
     WHERE a.user_id = ? AND a.deleted = 0 AND (r.expires_at IS NULL OR r.expires_at>?) AND json_extract(a.metadata_json,'$.modelId') IS NOT NULL
     GROUP BY provider, model_id, media_type ORDER BY count DESC, model_id LIMIT 100`)
     .bind(owner,now).all<{provider:CloudProvider;model_id:string;media_type:'image'|'video';count:number}>();
-  return {assets:page.map(assetView),nextCursor:rows.results.length>50&&last?`${last.created_at}:${last.id}`:null,
+  return {assets:page.map(assetView),nextCursor:rows.results.length>50&&last?assetCursor(sort,last):null,
     counts:{all:counts?.all_count??0,image:counts?.image_count??0,video:counts?.video_count??0,temporary:counts?.temporary_count??0,
       ratings:{unrated:counts?.unrated_count??0,down:counts?.down_count??0,good:counts?.good_count??0,great:counts?.great_count??0},
       models:models.results.map(row=>({provider:row.provider,modelId:row.model_id,mediaType:row.media_type,count:row.count}))}};

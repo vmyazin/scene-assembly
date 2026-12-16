@@ -22,6 +22,7 @@ import { isImportableGalleryRecord } from '@/lib/account/import';
 import { awaitingDecision, isActiveJob, needsAttention } from '@/lib/account/job-status';
 import { formatAccountBytes as size, useAccountLibrary, type LibraryKind, type ModelFilter } from '@/lib/account/use-library';
 import type { RatingFilter } from '@/lib/results/rating';
+import { ASSET_SORT_PHRASES, DEFAULT_ASSET_SORT, type AssetSort } from '@/lib/account/library-sort';
 import RatingFilterBar from '@/components/RatingFilterBar';
 import { useAccountSpendTotals } from '@/lib/account/use-spend-totals';
 import { formatUsdTotal } from '@/lib/spend/format';
@@ -106,6 +107,8 @@ export default function AccountConsole({
   const [ratingFilter, setRatingFilter] = useState<RatingFilter>('all');
   const [modelFilter, setModelFilter] = useState<ModelFilter | null>(null);
   const [grouped, setGrouped] = useState(false);
+  // Component state like the filters beside it: none of them outlive the page.
+  const [sort, setSort] = useState<AssetSort>(DEFAULT_ASSET_SORT);
   useEffect(() => {
     const read = () => {
       const { jobs, assetId } = readHash();
@@ -125,9 +128,12 @@ export default function AccountConsole({
       // screen.
       setFilter('all');
       // Same for rating and model: a deep link to a Great clip must not land
-      // behind a Misses filter that hides it.
+      // behind a Misses filter that hides it. And for the order: the asset a
+      // job link names is a new one, which "oldest first" would put on the
+      // last page.
       setRatingFilter('all');
       setModelFilter(null);
+      setSort(DEFAULT_ASSET_SORT);
       setHighlightAssetId(assetId);
     };
     read();
@@ -153,8 +159,12 @@ export default function AccountConsole({
   // Job-state filters cannot be an asset query, so the asset request stays on
   // `all` while the canvas swaps to the job list.
   const assetFilter: LibraryKind = filter === 'active' || filter === 'attention' ? 'all' : filter;
-  const library = useAccountLibrary(ownerId, assetFilter, { rating: ratingFilter, model: modelFilter });
+  const library = useAccountLibrary(ownerId, assetFilter, { rating: ratingFilter, model: modelFilter, sort });
   const { jobs, assets, storage, counts, loading } = library;
+  // "Older" only describes the next page when the order is by time.
+  const pageLabels = sort === 'newest' ? { first: 'Latest assets', next: 'Older assets' }
+    : sort === 'oldest' ? { first: 'Oldest assets', next: 'Newer assets' }
+    : { first: 'First page', next: 'Next page' };
   const spend = useAccountSpendTotals(ownerId);
 
   const activeJobs = useMemo(() => jobs.filter(isActiveJob), [jobs]);
@@ -361,7 +371,7 @@ export default function AccountConsole({
 
       <div className="min-w-0 p-5 sm:p-6">
         <h2 className="display text-2xl font-semibold text-[var(--foreground)]">Cloud library</h2>
-        <p className="mt-1.5 text-sm text-[var(--foreground-muted)]">Everything saved to your private cloud account, newest first.</p>
+        <p className="mt-1.5 text-sm text-[var(--foreground-muted)]">Everything saved to your private cloud account, {ASSET_SORT_PHRASES[sort]}.</p>
 
         <LibraryFilters
           counts={counts}
@@ -383,6 +393,8 @@ export default function AccountConsole({
             grouped={grouped}
             onGrouped={setGrouped}
             groupNote={library.cursor || library.nextCursor ? 'Groups cover the 50 results on this page.' : undefined}
+            sort={sort}
+            onSort={setSort}
           />
         )}
 
@@ -476,8 +488,8 @@ export default function AccountConsole({
 
         {(library.cursor || library.nextCursor) && !showingJobs && (
           <div className="mt-4 flex justify-between gap-2">
-            {library.cursor && <button type="button" disabled={loading} className="btn-secondary" onClick={() => library.page(null)}>Latest assets</button>}
-            {library.nextCursor && <button type="button" disabled={loading} className="btn-secondary" onClick={() => library.page(library.nextCursor)}>Older assets</button>}
+            {library.cursor && <button type="button" disabled={loading} className="btn-secondary" onClick={() => library.page(null)}>{pageLabels.first}</button>}
+            {library.nextCursor && <button type="button" disabled={loading} className="btn-secondary" onClick={() => library.page(library.nextCursor)}>{pageLabels.next}</button>}
           </div>
         )}
 

@@ -227,6 +227,11 @@
   (`lib/models/use-model-votes.ts`, pure core in `lib/models/vote-order.ts`); read
   `docs/claude/specs/2026-12-08-model-vote-order.md` before changing the score, the
   tie rule or retired-model placement, because a hand-sorted picker drifts from the others.
+  The cloud library's Sort menu (newest, oldest, largest, smallest, highest rated) orders
+  inside `listAssets` too, never on the loaded page, because a page of 50 sorted in the
+  browser is not the account's largest; read `docs/claude/specs/2026-12-16-library-sort.md`
+  before adding an order, since each one needs its own prefixed cursor (newest keeps the
+  bare `<created_at>:<id>` older clients send).
 
 - **Placing a clip on the timeline from outside it** (a result card, a library grid) →
   `placeClipOnTimeline` in `lib/timeline/place-clip.ts`, never `addClip` plus a bare toast.
