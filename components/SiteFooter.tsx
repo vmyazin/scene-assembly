@@ -50,8 +50,11 @@ export default function SiteFooter() {
           <FooterLinks />
         </div>
 
-        <div className="mt-5 flex justify-center">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
           <FooterSoundToggle />
+          <a href="/privacy" className="text-xs text-[var(--foreground-muted)] underline underline-offset-4 hover:text-[var(--neon-cyan)]">
+            Privacy policy
+          </a>
         </div>
 
         {/* Engines available — capability context, not product identity.

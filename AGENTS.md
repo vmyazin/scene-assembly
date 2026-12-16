@@ -16,6 +16,11 @@
 
 ## Auto-load routing
 
+- **Privacy policy or changes to personal data flows** → first read
+  `docs/privacy-audit.md`. Check the implementation before updating
+  `app/privacy/policy.md`, because deleting a file, disconnecting Drive and
+  deleting an account each leave different records.
+
 - **Studio home launcher or recent creations** → `components/StudioLauncher.tsx`
   and `docs/codex/specs/2026-10-28-studio-home-b2.md`. Keep image/video families
   equal in width and tile treatment; video modes come from `lib/video/directions.ts`
