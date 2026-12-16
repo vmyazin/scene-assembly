@@ -1,6 +1,6 @@
 # Scene Assembly privacy audit
 
-Reviewed 2026-12-16 against `4e6205f` on `feat/privacy-policy`, including library auto-purge. This is the review date. The policy effective date is undecided. References use repository paths and 1-based line numbers. This review follows application code, migrations and checked-in configuration. It did not inspect live systems, vendor contracts, consent screens or production logs.
+Reviewed 2026-12-16 against `4e6205f` on `feat/privacy-policy`, including library auto-purge. This is the review date. The owner has since set the policy effective date to December 16, 2026. References use repository paths and 1-based line numbers. This review follows application code, migrations and checked-in configuration. It did not inspect live systems, vendor contracts, consent screens or production logs.
 
 ## Google data flow
 
@@ -65,14 +65,14 @@ Reviewed 2026-12-16 against `4e6205f` on `feat/privacy-policy`, including librar
 
 ## Open items before publication
 
-The public page contains the first four placeholders. The remaining checks belong here because the source cannot establish these operational facts. Do not publish a claim of certification or a vendor retention guarantee without evidence.
+The public page now uses the values the owner confirmed for the first four items. The remaining checks belong here because the source cannot establish these operational facts. Do not publish a claim of certification or a vendor retention guarantee without evidence.
 
 | Placeholder | What needs confirmation |
 | --- | --- |
-| [TODO: operator legal name] | Confirm who operates the service. The maintainer credit in `lib/brand.ts:44-47` does not establish that role. |
-| [TODO: contact email] | Supply a monitored privacy contact. |
-| [TODO: jurisdiction] | Confirm the operator’s location and any applicable disclosures. |
-| [TODO: effective date] | Set the policy’s actual effective date. |
+| Operator legal name | Simon Myazin (an individual) |
+| Contact email | [support@mzork.com](mailto:support@mzork.com) |
+| Jurisdiction | the State of Florida, United States |
+| Effective date | December 16, 2026 |
 | [TODO: security certifications] | Confirm any claims independently or omit them. |
 | [TODO: provider data-retention terms] | Verify vendor retention, training practices, regions and deletion terms, including downstream AI routing, connected clients and the YouTube proxy. |
 | [TODO: operational logs and backups] | Confirm host log contents, retention, redaction, backup windows and Plausible configuration outside the repo. |

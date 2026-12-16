@@ -1,4 +1,4 @@
-**Effective date** [TODO: effective date]
+**Effective date** December 16, 2026
 
 You can use the studio as a guest. Your browser keeps your local library and settings. Generating images or video still sends your request to the services that process it. Signing in adds cloud storage and background jobs. **Google Drive backup is optional and requires separate permission.**
 
@@ -75,4 +75,4 @@ Other services process requests under their own policies. Removing data here doe
 
 ## Contact
 
-Scene Assembly is operated by [TODO: operator legal name] in [TODO: jurisdiction]. For privacy questions or requests about your data, contact [TODO: contact email].
+Scene Assembly is operated by Simon Myazin in the State of Florida, United States. For privacy questions or requests about your data, contact [support@mzork.com](mailto:support@mzork.com).

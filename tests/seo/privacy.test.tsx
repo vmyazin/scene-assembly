@@ -17,6 +17,14 @@ describe('public privacy policy', () => {
     expect(await llmsTxt().text()).toContain(`[Privacy policy](${brand.siteUrl}/privacy)`);
   });
 
+  it('shows the confirmed effective date and operator details without placeholders', () => {
+    expect(page.body.textContent).not.toContain('[TODO');
+    expect(page.body.textContent).toContain('December 16, 2026');
+    expect(page.body.textContent).toContain('Simon Myazin');
+    expect(page.body.textContent).toContain('the State of Florida, United States');
+    expect(page.querySelector('a[href="mailto:support@mzork.com"]')?.textContent).toBe('support@mzork.com');
+  });
+
   it('links from the server-rendered home footer without a session', () => {
     const home = new DOMParser().parseFromString(renderToStaticMarkup(<SiteFooter />), 'text/html');
     expect(home.querySelector('footer a[href="/privacy"]')?.textContent).toBe('Privacy policy');
