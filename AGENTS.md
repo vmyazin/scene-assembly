@@ -489,6 +489,16 @@
   also needs a line in the public guide, `app/docs/mcp/guide.md` (served at `/docs/mcp` and
   `/docs/mcp.md`), because agents are told it lists every one; `cloud/tests/mcp-docs.test.ts`
   scans the tool list and the refusal codes and fails on anything the guide leaves out.
+  **Cost routing** (`cloud/src/mcp/routing/`, spec `docs/claude/specs/2026-12-16-mcp-cost-routing.md`):
+  without `provider`, `generate`/`estimate_cost` prepare every route of the model's family through
+  the same `prepareRequest` and price it with `routePrice` (`lib/spend/estimate.ts`, which *is* the
+  ledger estimate, then the catalog list price), never a second price table, because a route the
+  router picks must be one the explicit path accepts at the price the ledger files. Families come
+  from catalog labels only; never add an alias without a catalog note saying the two are the same
+  model. The one fallback happens only in the Workflow's submit step, only on `isRetryableFailure`
+  (`lib/providers/retryable-failure.ts`, shared with the browser's auto-retry), and moves the job
+  row and the agent charge in one batch (`routing/fallback.ts`): a provider that accepted a task may
+  bill for it, so async failures never fall back.
 
 - **Characters (the character library, `@handle`, cast, match scores, the face scorer)** →
   first read `docs/codex/specs/2026-12-08-character-library-design.md` (its Decisions

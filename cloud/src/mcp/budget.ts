@@ -16,7 +16,8 @@ export type ChargeOutcome =
 /** What one charge counts for: the ledger's figure once settled, the estimate
  *  until then, nothing once released or for an unknown price. */
 const CHARGED = 'CASE WHEN released = 1 THEN 0 ELSE COALESCE(actual_micros, estimate_micros, 0) END';
-const USED_MICROS = `SELECT COALESCE(SUM(${CHARGED}), 0) FROM account_agent_charges WHERE agent_id = ? AND at > ?`;
+/** Binds (agent id, window start). Exported for the fallback rebook (routing/fallback.ts), which must apply the same rule. */
+export const USED_MICROS = `SELECT COALESCE(SUM(${CHARGED}), 0) FROM account_agent_charges WHERE agent_id = ? AND at > ?`;
 
 const needMicros = (estimate: ChargeEstimate) =>
   estimate.costUsd === null || estimate.confidence === 'unknown' ? null : toMicros(estimate.costUsd);

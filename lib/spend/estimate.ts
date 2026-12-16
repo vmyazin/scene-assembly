@@ -10,7 +10,8 @@
  */
 import type { CloudJobRequest } from '../account/contracts';
 import { providerLabel, sampleRequest, type AgentProvider, type ModelDescriptor } from '../account/model-schema';
-import { buildAccountSpendEntry } from './account';
+import { buildAccountSpendEntry, catalogRateFigure } from './account';
+import { kieImageListUsd } from './rates';
 import { unknownFigure, type SpendFigure } from './resolve';
 
 const UNKNOWN_NOTES: Partial<Record<CloudJobRequest['provider'], string>> = {
@@ -21,8 +22,13 @@ const UNKNOWN_NOTES: Partial<Record<CloudJobRequest['provider'], string>> = {
 };
 const GEMINI_NOTE = 'Gemini bills by tokens. This uses its published per-image rate; the final figure comes from the run and can be slightly higher.';
 
-export function estimateCloudJob(request: CloudJobRequest): SpendFigure {
-  const entry = buildAccountSpendEntry({ jobId: 'estimate', request, result: { sources: [{}] }, at: Date.now() });
+/**
+ * `at` is the instant priced: a dated sale applies only inside its window
+ * (`withModelSale`). Callers that hold a clock (the MCP tools' `ctx.now`) pass
+ * it, so an estimate and the route chosen from it agree on which sale is open.
+ */
+export function estimateCloudJob(request: CloudJobRequest, at = Date.now()): SpendFigure {
+  const entry = buildAccountSpendEntry({ jobId: 'estimate', request, result: { sources: [{}] }, at });
   if (!entry) return unknownFigure('catalog-rate', 'This job cannot be priced.');
   const figure: SpendFigure = {
     costUsd: entry.costUsd, confidence: entry.confidence, source: entry.source,
@@ -47,4 +53,37 @@ export function unknownPriceProviders(models: ModelDescriptor[]): UnknownPricePr
   return [...tally]
     .filter(([, counts]) => counts.unknown > 0)
     .map(([provider, counts]) => ({ provider, label: providerLabel(provider), scope: counts.unknown === counts.total ? 'all' : 'some' }));
+}
+
+/**
+ * What the agent router compares routes by (cloud/src/mcp/routing).
+ *
+ * - `estimate`: `estimateCloudJob`, the figure the agent's budget books and
+ *   the ledger files. Always preferred.
+ * - `list`: the provider's published list price, read through the same catalog
+ *   resolver, for a route whose ledger figure waits for the provider (Runware
+ *   reports its cost only after the run; Kie never reports one). It ranks the
+ *   route; it is never booked against a budget, which still books `budget`.
+ * - `unknown`: no published price at all. Ranked after every priced route.
+ */
+export type RoutePriceBasis = 'estimate' | 'list' | 'unknown';
+export interface RoutePrice { usd: number | null; basis: RoutePriceBasis; budget: SpendFigure }
+
+export function routePrice(request: CloudJobRequest, at = Date.now()): RoutePrice {
+  const budget = estimateCloudJob(request, at);
+  if (budget.costUsd !== null) return { usd: budget.costUsd, basis: 'estimate', budget };
+  const list = listPriceUsd(request, at);
+  return list === null ? { usd: null, basis: 'unknown', budget } : { usd: list, basis: 'list', budget };
+}
+
+/** One output's published list price where the ledger has no figure before the run. */
+function listPriceUsd(request: CloudJobRequest, at: number): number | null {
+  if (request.provider === 'runware') {
+    const figure = catalogRateFigure({ ...request, provider: 'runware' }, 1, at);
+    return figure.costUsd;
+  }
+  if (request.provider === 'kie' && request.mediaType === 'image') {
+    return kieImageListUsd(request.modelId, typeof request.values.resolution === 'string' ? request.values.resolution : undefined);
+  }
+  return null;
 }
