@@ -1309,6 +1309,99 @@ function seedance25(): ProviderModel[] {
 }
 
 /**
+ * Nano Banana 3 on Atlas, added 2026-12-15 (it was "Coming Soon" on
+ * 2026-12-09, when NB3 went in on the other five providers). Read that day
+ * from https://www.atlascloud.ai/models/google/nano-banana-3/{text-to-image,edit},
+ * their schemas at static.atlascloud.ai/model/schema/google-nano-banana-3-
+ * {text-to-image,edit}.json, the public catalog at
+ * `https://api.atlascloud.ai/api/v1/models`, and Atlas's read-only quote
+ * endpoint (`POST https://api.atlascloud.ai/api/v1/model/calculate`).
+ *
+ * - **Two routes, never a default.** `google/nano-banana-3/text-to-image`
+ *   (Text) and `google/nano-banana-3/edit` (Image: `reference_images`, 1–14,
+ *   at least one). The wire is in `atlas.ts` (`isAtlasNanoBanana3`).
+ * - **LIST prices: the calculator's `origin_price`** (`estimate_reason:
+ *   settles_on_usage`, thinking at its default), per image: 1K $0.049, 2K
+ *   $0.065, 4K $0.128, 8K $0.355. The edit adds $0.00168 for every input
+ *   image, the first included (one reference at 1K quotes $0.05068, three
+ *   $0.05404). Thinking moves the 1K quote (minimal $0.0415, default and
+ *   medium $0.049, high $0.0565); this app never sends `thinking_level`, so
+ *   the vendor default applies and the default quote is the rate.
+ * - **Atlas's Giveback takes 50% off all of it** through Dec 31 (calculator
+ *   `discount: "50"`: $0.0245 / $0.0325 / $0.064 / $0.1775 and $0.00084 per
+ *   input image). That is a dated window in `model-promotions.ts`, applied at
+ *   call time by `withModelSale`, never stored here.
+ * - **Not the rate:** llms.txt's "$0.0245 per image" (the 1K sale price) and
+ *   the catalog API's actual $0.017 / origin $0.034 per image. Neither is
+ *   what the calculator quotes at any tier.
+ * - Sizes: the studio's `1K`/`2K`/`4K`/`8K` labels on the API's lowercase
+ *   presets, `1k` first because it is the vendor default and what an absent
+ *   or unknown choice resolves to. 4K and 8K are upscaled by Atlas and slower.
+ * - Ratios: the schema's enum is `auto` plus 14 ratios (to 8:1 and 1:8); every
+ *   shape the studio's Shape chip offers is in it, and no pixel pair is
+ *   published, so the size control names no pixels (`atlasDimensionTable`).
+ * - Background: Auto / Opaque / Transparent, as on Runware's NB3. Transparent
+ *   is an RGBA PNG at Atlas without an `output_format` field.
+ *
+ * Not offered: `google/nano-banana-3/reference-to-image`. It quotes exactly
+ * as `/edit` and is in the same sale, but its extra inputs
+ * (`video_clips`, `reference_documents`) cannot be sent from this app and
+ * `/edit` already covers images at the same price, so it is left out (and has
+ * no promotion window: a window for an absent model would be dead code). Also
+ * not offered: `/upscale`, `/segmentation`, `/dense-perception`,
+ * `/layer-decomposition`, `/svg-layering`, and on these two routes
+ * `mask_image`, `enable_web_search`, `enable_image_search`, `thinking_level`
+ * and `media_resolution`.
+ *
+ * For comparison (spec 2026-12-15), per image at 1K / 2K / 4K / 8K: Kie
+ * $0.02 / $0.03 / $0.045 / $0.09 (`KIE_IMAGE_CREDITS`), Comet $0.02688 /
+ * $0.04032 / $0.09072 / $0.27216 (image output only, a floor), Runware $0.0336
+ * / $0.0504 / $0.113 / $0.34 + $0.00168 per input. Atlas's list is the dearest
+ * of these at every tier; its Giveback price is under Runware's everywhere and
+ * under Comet's (barely at 1K), and Kie's stays cheaper still. Nothing here
+ * ranks on that: routing and defaults are unchanged.
+ */
+export const ATLAS_NANO_BANANA_3_LIST_USD = { '1k': 0.049, '2k': 0.065, '4k': 0.128, '8k': 0.355, inputImage: 0.00168 } as const;
+
+function atlasNanoBanana3(): ProviderModel[] {
+  const { inputImage, ...usdByResolution } = ATLAS_NANO_BANANA_3_LIST_USD;
+  const tiers = '$0.049 / image @ 1K · $0.065 @ 2K · $0.128 @ 4K · $0.355 @ 8K';
+  const shared = {
+    kind: 'image' as const,
+    sizes: ['1K', '2K', '4K', '8K'].map((label) => ({ label, preset: label.toLowerCase() })),
+    backgrounds: [
+      { label: 'Auto', value: 'auto' as const },
+      { label: 'Opaque', value: 'opaque' as const },
+      { label: 'Transparent', value: 'transparent' as const },
+    ],
+  };
+  const pricing = 'List price $0.049 at 1K, $0.065 at 2K, $0.128 at 4K and $0.355 at 8K (4K and 8K are upscaled, and slower).';
+  return [
+    {
+      ...shared,
+      id: 'google/nano-banana-3/text-to-image',
+      label: 'Nano Banana 3',
+      fileCode: 'nano-banana-3-t2i',
+      modes: ['text'],
+      price: tiers,
+      rate: { usdByResolution, per: 'image' },
+      note: `Google’s newest image model, at 1K, 2K, 4K or 8K. ${pricing} Transparent backgrounds are PNG.`,
+    },
+    {
+      ...shared,
+      id: 'google/nano-banana-3/edit',
+      label: 'Nano Banana 3 Edit',
+      fileCode: 'nano-banana-3-edit',
+      modes: ['image'],
+      price: `${tiers} + $0.00168 / input image`,
+      rate: { usdByResolution, per: 'image', inputImageUsd: inputImage },
+      maxInputImages: 14,
+      note: `Editing only — it needs at least one reference. Up to 14, each $0.00168, the first included. ${pricing}`,
+    },
+  ];
+}
+
+/**
  * Atlas's "Developer" editions: the same upstream weights behind a cheaper
  * model id. Read 2026-09-22 from the live catalog at
  * `https://api.atlascloud.ai/api/v1/models` and from each model's own
@@ -1481,7 +1574,8 @@ function gptImage25Developer(variant: 'sunburst' | 'flare'): ProviderModel[] {
  * $0.012232, 1024x768 $0.011224, 2048x1152 $0.012808, 2560x1088 $0.010912).
  * That figure already carries Atlas's `discount: "80"`, which has no published
  * end, so it is the rate and not a dated sale; before it the quote is $0.01817.
- * Rounding up to $0.0146 keeps an estimate from understating the quote.
+ * Rounding up to $0.0146 kept an estimate from understating the quote
+ * (superseded 2026-12-15, below).
  *
  * The edit adds $0.0256 for every input image, the first included: one is
  * $0.040136, two $0.065736, four $0.116936. Transparent does not move the
@@ -1490,6 +1584,31 @@ function gptImage25Developer(variant: 'sunburst' | 'flare'): ProviderModel[] {
  * `quality` is pinned to `medium` in `atlas.ts`. `high` is $0.046 and `max`
  * $0.173 at 1024x1024, and `auto` quotes as `max`, so an unpinned request
  * could cost twelve times the card. A long prompt adds text tokens on top.
+ *
+ * **Re-quoted 2026-12-15: the list price moved, and the rate with it.** The
+ * same calculator, same body (medium, short prompt; Sunburst and Flare
+ * identical; `complexity` does not move the quote), now answers, as list
+ * (`origin_price`) / billed: 1024x1024 $0.04847 / $0.031506; 1536x1024 and
+ * 1024x1536 $0.03896 / $0.025324; 1024x768 and 768x1024 $0.03482 /
+ * $0.022633; 2048x1152 and 1152x2048 $0.04136 / $0.026884; 2560x1088 and
+ * 1088x2560 $0.03353 / $0.021794. The edit is the text price plus $0.032 list
+ * for every input image, the first included (1024x1024: one $0.08047, two
+ * $0.11247, four $0.17647; billed $0.052306 / $0.073106 / $0.114706, so
+ * +$0.0208 each), at every size. 1024x1024 is still the dearest size this card
+ * sends, so one rate still covers every shape. Other qualities at 1024x1024
+ * (not sent), list: low $0.02972, high $0.05768, xhigh $0.09866, max and auto
+ * $0.21572.
+ *
+ * The billed figure is now `discount: "65"`, Atlas's dated Giveback ("GPT
+ * Image 2.5 / 2.6, save 35% at every quality and size", Dec 1–31), not the
+ * undated `"80"` of 2026-11-21, so by the module rule the catalog stores LIST:
+ * $0.0485 (0.04847 rounded up) and $0.032 per input image. The sale is two
+ * windows in `model-promotions.ts`. The $0.0146 / $0.0256 stored until
+ * 2026-12-15 were the 11-21 billed quote and would now understate the charge
+ * by about half even during the sale. Atlas's own headlines are not the rate:
+ * the /giveback page's "from $0.0193" is the low-quality 1024x1024 sale price
+ * ($0.019318), and llms.txt's "$0.0551 per image" is its own default quality
+ * and size, not what this card sends.
  */
 function gptImage26(variant: 'sunburst' | 'flare'): ProviderModel[] {
   const name = variant === 'sunburst' ? 'Sunburst' : 'Flare';
@@ -1509,9 +1628,9 @@ function gptImage26(variant: 'sunburst' | 'flare'): ProviderModel[] {
       label: `GPT Image 2.6 ${name}`,
       fileCode: `gpt-image-2_6-${variant}-t2i`,
       modes: ['text'],
-      price: '$0.0146 / image @ medium quality',
-      rate: { usd: 0.0146, per: 'image' },
-      note: 'The current GPT Image. Billed by token: about $0.0146 at medium quality, which is what this sends. A very long prompt costs a little more. Prompts up to 32,000 characters.',
+      price: '$0.0485 / image @ medium quality',
+      rate: { usd: 0.0485, per: 'image' },
+      note: 'The current GPT Image. Billed by token: list price about $0.0485 at medium quality, which is what this sends. A very long prompt costs a little more. Prompts up to 32,000 characters.',
     },
     {
       ...shared,
@@ -1519,10 +1638,10 @@ function gptImage26(variant: 'sunburst' | 'flare'): ProviderModel[] {
       label: `GPT Image 2.6 ${name} Edit`,
       fileCode: `gpt-image-2_6-${variant}-edit`,
       modes: ['image'],
-      price: '$0.0146 / image @ medium quality + $0.0256 / input image',
-      rate: { usd: 0.0146, per: 'image', inputImageUsd: 0.0256 },
+      price: '$0.0485 / image @ medium quality + $0.032 / input image',
+      rate: { usd: 0.0485, per: 'image', inputImageUsd: 0.032 },
       maxInputImages: 16,
-      note: 'Editing only — it needs at least one reference. Up to 16, and every one adds about $0.0256, the first included. Billed by token at medium quality.',
+      note: 'Editing only — it needs at least one reference. Up to 16, and every one adds about $0.032 at list, the first included. Billed by token at medium quality.',
     },
   ];
 }
@@ -2402,6 +2521,97 @@ function kling40Flash(): ProviderModel[] {
 }
 
 /**
+ * Kling 4.5 Preview on Atlas, added 2026-12-15. Read that day from
+ * https://www.atlascloud.ai/models/kwaivgi/kling-v4.5-preview/{text-to-video,image-to-video},
+ * their schemas at static.atlascloud.ai/model/schema/kwaivgi-kling-v4.5-preview-
+ * {text-to-video,image-to-video}.json, llms.txt, the public catalog at
+ * `https://api.atlascloud.ai/api/v1/models`, and Atlas's read-only quote
+ * endpoint (`POST https://api.atlascloud.ai/api/v1/model/calculate`).
+ * The page calls it a Preview ("early access upstream; pricing and limits may
+ * change"), and the note says so.
+ *
+ * - Fields are the ones `atlas.ts` already sends: `prompt`, `duration`
+ *   (integer 3–45, default 10, billed for the length requested), `resolution`
+ *   (`480p` or `1080p`, default `1080p`), text-to-video's `aspect_ratio`
+ *   (16:9 default, 9:16, 1:1, 4:3, 3:4, 21:9), and image-to-video's `image`
+ *   (first keyframe) and `last_image` (last keyframe). Image-to-video has no
+ *   ratio: the clip follows the frame (`SHAPE_FROM_FIRST_FRAME`, and
+ *   `aspectRatios: []` as on Kling 4.0 Flash). Frames are JPG/PNG up to 30 MB,
+ *   at least 300 px, between 2:5 and 5:2. Its prompt is optional; the text
+ *   route's is required. Up to 52,000 English or 22,000 non-English
+ *   characters, so the cap is the non-English 22,000, as Kling 4.0 Flash does.
+ * - Output: H.264 at 24 fps, 1080p is 1888×1072 and 480p 848×480, always with
+ *   a stereo AAC soundtrack. There is no on/off field, so no `supportsAudio`
+ *   (the switch would put `audio` in a request no Atlas body maps).
+ * - Image-to-video accepts `image`, `last_image` or both. A first frame alone
+ *   is Image mode and first plus last is First & last frame; a last frame
+ *   alone is valid at Atlas but is not a mode here, as on HappyWan.
+ * - `1080p` is first: it is the vendor default, and the first size is what an
+ *   absent or unknown choice resolves to and is priced at.
+ *
+ * **Rate: the calculator's billed price, per second** ($0.06006 at 480p,
+ * $0.22386 at 1080p; 3 s $0.18018 / $0.67158, 10 s $0.6006 / $2.2386, 45 s
+ * $2.7027 / $10.0737), the same for text and image and for one frame or two.
+ * The model page's table prints the same two figures. That price carries
+ * Atlas's launch discount (`discount: "70"`, 30% off a list `origin_price` of
+ * $0.0858/s at 480p and $0.3198/s at 1080p), which has **no published end**,
+ * so by the repo rule it is not a window, and as on Kling 4.0 Flash, HappyWan
+ * and GPT Image 2.6 (until its Giveback) the stored rate is what is billed,
+ * rounded up so an estimate never understates: $0.0601 and $0.2239. Not the
+ * rate: llms.txt's "$0.0601 per second" (480p only) and the catalog API's
+ * 0.06 actual / 0.086 origin (480p, rounded). Kling 4.5 is not in the Giveback.
+ *
+ * Not offered: `kwaivgi/kling-v4.5-preview/draft-complete`. It takes
+ * `{model, draft_id, resolution: "1080p"}` and nothing else: the prompt and
+ * length come from a completed 480p prediction of the same account within 14
+ * days, and this app has no two-step "finish a draft" flow for Atlas. Its
+ * price is from the catalog API only (list $0.32/s, billed $0.224/s, as the
+ * page's "Try it" card shows); the calculator refuses to quote it without a
+ * real completed draft id, so that figure is **unverified** by the calculator.
+ */
+function kling45Preview(): ProviderModel[] {
+  const shared = {
+    kind: 'video' as const,
+    label: 'Kling 4.5 Preview',
+    price: '$0.0601 / s @ 480p · $0.2239 @ 1080p',
+    rate: { per: 'second' as const, usdByResolution: { '480p': 0.0601, '1080p': 0.2239 } },
+    duration: { type: 'range' as const, min: 3, max: 45, default: 10 },
+    sizes: [
+      { label: '1080p', preset: '1080p' },
+      { label: '480p', preset: '480p' },
+    ],
+    // 52,000 English / 22,000 non-English characters.
+    maxPromptLength: 22_000,
+  };
+  const pricing = 'Priced at $0.0601 / s at 480p and $0.2239 at 1080p, what Atlas’s calculator bills with its launch discount, which has no end date (list $0.0858 and $0.3198). A preview: Atlas says pricing and limits may change. Every clip has a stereo soundtrack.';
+  return [
+    {
+      ...shared,
+      id: 'kwaivgi/kling-v4.5-preview/text-to-video',
+      fileCode: 'kling-4_5-preview-t2v',
+      modes: ['text'],
+      aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+      note: `Early access to Kling 4.5: 3–45 second clips at 480p or 1080p. ${pricing}`,
+    },
+    {
+      ...shared,
+      id: 'kwaivgi/kling-v4.5-preview/image-to-video',
+      fileCode: 'kling-4_5-preview-i2v',
+      // `last_image` is optional, so one still opens the clip and two bookend it.
+      // A last frame alone is valid at Atlas but is not a mode here.
+      modes: ['image', 'frames'],
+      maxInputImages: 2,
+      videoInputs: {
+        image: { field: 'frameImages', maxImages: 1 },
+        frames: { field: 'frameImages', maxImages: 2 },
+      },
+      aspectRatios: [], // The output shape comes from the frame.
+      note: `Kling 4.5 from a first frame, or a first and last frame, 3–45 seconds. The clip keeps the image’s shape. ${pricing}`,
+    },
+  ];
+}
+
+/**
  * Kling Image 4.0 on Atlas, read 2026-11-19 from
  * `/models/kwaivgi/kling-image-v4.0/text-to-image/llms.txt`, its schema and
  * its readme under static.atlascloud.ai/model/. There is no `/edit` endpoint:
@@ -2549,6 +2759,8 @@ const ATLAS_MODELS: ProviderModel[] = [
   ...seedance25Flash(),
   // Alibaba's 45-second model. List rates; reference video seconds are billed on top.
   ...happyWan(),
+  // Nano Banana 3 (2026-12-15). List rates; its Giveback sale is applied at call time.
+  ...atlasNanoBanana3(),
   // Developer editions — same weights, cheaper ids. See the block above.
   ...nanoBanana21Developer(),
   ...nanoBanana2Developer('full'),
@@ -2563,6 +2775,9 @@ const ATLAS_MODELS: ProviderModel[] = [
   ...minimaxH3Developer(),
   ...kling40(),
   ...kling40Flash(),
+  // Kling 4.5 Preview (2026-12-15). Older models that take the same modes sit
+  // above it, so the first-match fallback for every mode is unchanged.
+  ...kling45Preview(),
   // Added 2026-09-29 from Atlas's LTX-2 / Luma drop. See each block above.
   ...ltx2('2.3', 'fast'),
   ...ltx2('2.3', 'pro'),

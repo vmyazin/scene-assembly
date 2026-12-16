@@ -103,6 +103,18 @@
   the estimate. Seedream 5.5 keeps 2K first, because the first size is the
   fallback.
 
+- **Atlas Nano Banana 3, Atlas Kling 4.5 Preview, or the GPT Image 2.6
+  sale** → first read `docs/claude/specs/2026-12-15-atlas-nb3-sale-kling-4-5.md`.
+  NB3's catalog is the calculator's list and its 50% Giveback is two windows
+  (text, and edit with its own `inputImageUsd`), because `saleCopy` replaces
+  the rate wholesale. Its edit takes `reference_images` and sends no
+  `output_format`, which its schema lacks. Kling 4.5's 30% launch discount has
+  no end, so the billed $0.0601 / $0.2239 per second is the rate and no
+  window; `draft-complete` is not exposed (no two-step flow, price
+  unverified). GPT Image 2.6 now stores list ($0.0485 + $0.032 per input),
+  because the old $0.0146 was an undated discount that has since changed; its
+  35% Giveback is two windows. No default moved.
+
 - **FLUX 3.1 Video, a video model with a Fast/Quality mode, or a total
   reference-file cap** → first read `docs/claude/specs/2026-12-10-flux-3-1-video.md`.
   Mode reuses `qualities` (`field: 'mode'`), now drawn and sent by the video

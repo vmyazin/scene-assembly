@@ -46,6 +46,11 @@ describe('provider catalog rates', () => {
       'alibaba/happywan/text-to-video': { usdByResolution: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 }, per: 'second' },
       'alibaba/happywan/image-to-video': { usdByResolution: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 }, per: 'second' },
       'alibaba/happywan/reference-to-video': { usdByResolution: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 }, per: 'second' },
+      // Nano Banana 3: LIST prices, the calculator's origin quote (2026-12-15),
+      // every edit input billed at $0.00168. The 50% Giveback is applied at
+      // call time, never stored.
+      'google/nano-banana-3/text-to-image': { usdByResolution: { '1k': 0.049, '2k': 0.065, '4k': 0.128, '8k': 0.355 }, per: 'image' },
+      'google/nano-banana-3/edit': { usdByResolution: { '1k': 0.049, '2k': 0.065, '4k': 0.128, '8k': 0.355 }, per: 'image', inputImageUsd: 0.00168 },
       // Developer editions. 2.1 and full Nano Banana 2 are tiered (calculator,
       // 2026-11-03). Lite stays $0.014 and publishes 1K only.
       'google/nano-banana-2.1-developer/text-to-image': { usdByResolution: { '1k': 0.0175, '2k': 0.02625, '4k': 0.049 }, per: 'image' },
@@ -60,12 +65,15 @@ describe('provider catalog rates', () => {
       'microsoft/mai-image-2.6/edit': { usd: 0.0891, per: 'image' },
       // Kling Image 4.0: list. Atlas's undated 10% discount is not stored.
       'kwaivgi/kling-image-v4.0/text-to-image': { usdByResolution: { '2k': 0.063, '4k': 0.094 }, per: 'image', inputImageUsd: 0.003 },
-      // GPT Image 2.6 is token-metered: the medium-quality calculator quote,
-      // and every edit input billed (2026-11-21).
-      'openai/gpt-image-2.6-sunburst/text-to-image': { usd: 0.0146, per: 'image' },
-      'openai/gpt-image-2.6-sunburst/edit': { usd: 0.0146, per: 'image', inputImageUsd: 0.0256 },
-      'openai/gpt-image-2.6-flare/text-to-image': { usd: 0.0146, per: 'image' },
-      'openai/gpt-image-2.6-flare/edit': { usd: 0.0146, per: 'image', inputImageUsd: 0.0256 },
+      // GPT Image 2.6 is token-metered: the medium-quality calculator LIST
+      // quote at 1024x1024 (origin $0.04847, 2026-12-15), and every edit input
+      // billed at $0.032 list. Until 2026-12-15 this was the 11-21 billed quote
+      // ($0.0146 + $0.0256); today's billed figure is Atlas's dated Giveback,
+      // applied at call time.
+      'openai/gpt-image-2.6-sunburst/text-to-image': { usd: 0.0485, per: 'image' },
+      'openai/gpt-image-2.6-sunburst/edit': { usd: 0.0485, per: 'image', inputImageUsd: 0.032 },
+      'openai/gpt-image-2.6-flare/text-to-image': { usd: 0.0485, per: 'image' },
+      'openai/gpt-image-2.6-flare/edit': { usd: 0.0485, per: 'image', inputImageUsd: 0.032 },
       // Pinned to the 1K tier, so the $0.03 on the card is the tier charged.
       'openai/gpt-image-2.5-sunburst-developer/text-to-image': { usd: 0.03, per: 'image' },
       'openai/gpt-image-2.5-sunburst-developer/edit': { usd: 0.03, per: 'image' },
@@ -84,6 +92,11 @@ describe('provider catalog rates', () => {
       'kwaivgi/kling-v4.0-flash/text-to-video': { per: 'second', usd: 0.0857 },
       'kwaivgi/kling-v4.0-flash/image-to-video': { per: 'second', usd: 0.0857 },
       'kwaivgi/kling-v4.0-flash/reference-to-video': { per: 'second', usd: 0.0857 },
+      // Kling 4.5 Preview: the calculator's billed price (2026-12-15), $0.06006
+      // and $0.22386 rounded up. Its 30% launch discount has no end date, so it
+      // is the rate and not a window; list is $0.0858 and $0.3198.
+      'kwaivgi/kling-v4.5-preview/text-to-video': { per: 'second', usdByResolution: { '480p': 0.0601, '1080p': 0.2239 } },
+      'kwaivgi/kling-v4.5-preview/image-to-video': { per: 'second', usdByResolution: { '480p': 0.0601, '1080p': 0.2239 } },
       'minimax/h3-developer/text-to-video': { usdByResolution: { '480P': 0.015, '768P': 0.015 }, per: 'second' },
       'minimax/h3-developer/image-to-video': { usdByResolution: { '480P': 0.015, '768P': 0.015 }, per: 'second' },
       'minimax/h3-developer/reference-to-video': { usdByResolution: { '480P': 0.015, '768P': 0.015 }, per: 'second' },

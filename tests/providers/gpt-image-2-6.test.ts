@@ -16,6 +16,12 @@ import { moderationCapability } from '@/lib/moderation/capabilities';
 import { atlasGenerateImage } from '@/lib/providers/atlas';
 import { DEFAULT_MODELS, findModel, modelsFor, pastProviderModel, resolveModel } from '@/lib/providers/catalog';
 import { cometGenerateImage } from '@/lib/providers/comet';
+import {
+  ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION,
+  ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION,
+  modelPromotionAt,
+  withModelSale,
+} from '@/lib/providers/model-promotions';
 import { imageDimensions } from '@/lib/providers/output-size';
 import { resultModelLabel } from '@/lib/results/reuse-run';
 import { resolveCatalogRate } from '@/lib/spend/resolve';
@@ -191,20 +197,67 @@ describe('Atlas GPT Image 2.6', () => {
     expect(imageDimensions('atlas', 'openai/gpt-image-2.5-sunburst-developer/text-to-image', '16:9')).toEqual([1536, 1024]);
   });
 
-  it('prices at the calculator quote, with every edit input billed', () => {
+  it('stores the calculator LIST quote, with every edit input billed', () => {
     const text = findModel('atlas', 'openai/gpt-image-2.6-sunburst/text-to-image');
     const edit = findModel('atlas', 'openai/gpt-image-2.6-flare/edit');
-    expect(resolveCatalogRate(text, undefined, 1).costUsd).toBeCloseTo(0.0146, 8);
-    // Calculator, 2026-11-21: 1 input $0.040136, 2 inputs $0.065736, 4 inputs $0.116936.
+    // Calculator, 2026-12-15, medium at 1024x1024: origin $0.04847. The
+    // $0.0146 stored until then was the 2026-11-21 billed quote.
+    expect(resolveCatalogRate(text, undefined, 1).costUsd).toBeCloseTo(0.0485, 8);
+    expect(text?.price).toBe('$0.0485 / image @ medium quality');
+    expect(edit?.price).toBe('$0.0485 / image @ medium quality + $0.032 / input image');
+    // List: 1 input $0.08047, 2 inputs $0.11247, 4 inputs $0.17647.
     const one = resolveCatalogRate(edit, undefined, 1, { inputMode: 'image', inputImages: 1 }).costUsd!;
     const two = resolveCatalogRate(edit, undefined, 1, { inputMode: 'image', inputImages: 2 }).costUsd!;
     const four = resolveCatalogRate(edit, undefined, 1, { inputMode: 'image', inputImages: 4 }).costUsd!;
-    expect(one).toBeCloseTo(0.0402, 8);
-    expect(two).toBeCloseTo(0.0658, 8);
-    expect(four).toBeCloseTo(0.117, 8);
-    // Never under the quote.
-    expect(one).toBeGreaterThanOrEqual(0.040136);
-    expect(two).toBeGreaterThanOrEqual(0.065736);
-    expect(four).toBeGreaterThanOrEqual(0.116936);
+    expect(one).toBeCloseTo(0.0805, 8);
+    expect(two).toBeCloseTo(0.1125, 8);
+    expect(four).toBeCloseTo(0.1765, 8);
+    // Never under the list quote.
+    expect(one).toBeGreaterThanOrEqual(0.08047);
+    expect(two).toBeGreaterThanOrEqual(0.11247);
+    expect(four).toBeGreaterThanOrEqual(0.17647);
+    for (const weight of WEIGHTS) {
+      for (const route of ['text-to-image', 'edit']) {
+        const model = findModel('atlas', `openai/gpt-image-2.6-${weight}/${route}`)!;
+        expect(`${model.price} ${model.note}`).not.toMatch(/0\.0146|0\.0256/);
+      }
+    }
+  });
+
+  it('applies Atlas’s 35% Giveback through 2026-12-31T15:59Z, with its own edit input rate', () => {
+    const { startsAt, endsAt } = ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION;
+    expect(new Date(endsAt).toISOString()).toBe('2026-12-31T15:59:00.000Z');
+    for (const weight of WEIGHTS) {
+      const text = findModel('atlas', `openai/gpt-image-2.6-${weight}/text-to-image`)!;
+      const edit = findModel('atlas', `openai/gpt-image-2.6-${weight}/edit`)!;
+      expect(modelPromotionAt(text.id, startsAt)).toBe(ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION);
+      expect(modelPromotionAt(edit.id, startsAt)).toBe(ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION);
+      const cost = (model: typeof text, at: number, inputImages?: number) =>
+        resolveCatalogRate(withModelSale(model, at), undefined, 1, inputImages === undefined ? {} : { inputMode: 'image', inputImages }).costUsd;
+      // Billed 2026-12-15: $0.031506 a text image; edits +$0.0208 each.
+      expect(cost(text, endsAt - 1)).toBeCloseTo(0.0315, 8);
+      expect(cost(text, endsAt)).toBeCloseTo(0.0485, 8);
+      expect(cost(text, startsAt - 1)).toBeCloseTo(0.0485, 8);
+      expect(cost(edit, endsAt - 1, 1)).toBeCloseTo(0.0523, 8);
+      expect(cost(edit, endsAt - 1, 2)).toBeCloseTo(0.0731, 8);
+      expect(cost(edit, endsAt - 1, 4)).toBeCloseTo(0.1147, 8);
+      expect(cost(edit, endsAt, 1)).toBeCloseTo(0.0805, 8);
+      expect(withModelSale(edit, endsAt - 1).rate).toEqual({ usd: 0.0315, per: 'image', inputImageUsd: 0.0208 });
+      expect(withModelSale(text, endsAt - 1).note).toMatch(/Giveback, 35% off through Dec 31/);
+      expect(withModelSale(text, endsAt)).toBe(text);
+    }
+  });
+
+  it('puts no window on GPT Image 2.5 Developer, which Atlas does not discount', () => {
+    const inside = ATLAS_GPT_IMAGE_26_GIVEBACK_PROMOTION.startsAt + 1;
+    for (const weight of WEIGHTS) {
+      for (const route of ['text-to-image', 'edit']) {
+        const model = findModel('atlas', `openai/gpt-image-2.5-${weight}-developer/${route}`)!;
+        expect(modelPromotionAt(model.id, inside)).toBeUndefined();
+        expect(withModelSale(model, inside)).toBe(model);
+      }
+    }
+    // Comet's 2.6 ids are a different provider's and are metered.
+    expect(modelPromotionAt('gpt-image-2.6-sunburst', inside)).toBeUndefined();
   });
 });

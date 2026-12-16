@@ -17,6 +17,7 @@ import {
   ATLAS_IMAGE_DIMENSIONS,
   atlasDimensionTable,
   isGptImage25,
+  isAtlasNanoBanana3,
   isGptImage26,
   isKlingImage4,
   isLumaUni,
@@ -106,6 +107,32 @@ function atlasImageFields(
   images: string[]
 ): Record<string, unknown> {
   const { model } = request;
+
+  if (isAtlasNanoBanana3(model)) {
+    // Schemas read 2026-12-15 (static.atlascloud.ai/model/schema/
+    // google-nano-banana-3-{text-to-image,edit}.json): `aspect_ratio`,
+    // `resolution` (lowercase `1k`/`2k`/`4k`/`8k`), `background`, and on the
+    // edit endpoint `reference_images` (1–14, required). As on 2.1, the tier
+    // comes from the catalog, so an absent or unknown choice is `1k`, the
+    // vendor default and the tier the ledger prices.
+    //
+    // `background` goes alone: this schema has no `output_format`, and a
+    // transparent result is already an RGBA PNG, so the `output_format: png`
+    // the GPT and Seedream paths add would be dropped in silence. Never sent:
+    // `thinking_level` (the vendor default, medium, is what the rate was quoted
+    // at; `high` costs more), `enable_web_search` / `enable_image_search`,
+    // `mask_image`, `media_resolution`, `enable_sync_mode` and
+    // `enable_base64_output`. Text-to-image has no image field at all, so a
+    // reference carried over from another model is not sent there.
+    const tier = resolveSize('atlas', model, request.resolution)?.preset;
+    return {
+      ...base,
+      ...(request.aspectRatio ? { aspect_ratio: request.aspectRatio } : {}),
+      ...(tier ? { resolution: tier } : {}),
+      ...(request.background ? { background: request.background } : {}),
+      ...(model.endsWith('/edit') && images.length ? { reference_images: images } : {}),
+    };
+  }
 
   if (isNanoBanana21(model)) {
     // Same tier spelling as Nano Banana 2 (`1k`/`2k`/`4k`). The edit endpoint's
@@ -463,12 +490,15 @@ export function atlasEditBody(request: VideoRequest): Record<string, unknown> {
 
 /**
  * Image-to-video endpoints where the frame sets the shape. Kling's schemas have
- * no `aspect_ratio`. HappyWan's has one, defaulting to `auto` (match the
- * frame), and its enum has no 3:2 or 2:3, so a ratio is never sent there either.
+ * no `aspect_ratio` (Kling 4.5 Preview's included, read 2026-12-15: its
+ * image-to-video takes `image`, `last_image`, `duration` and `resolution`
+ * only). HappyWan's has one, defaulting to `auto` (match the frame), and its
+ * enum has no 3:2 or 2:3, so a ratio is never sent there either.
  */
 const SHAPE_FROM_FIRST_FRAME = new Set([
   'kwaivgi/kling-v4.0/image-to-video',
   'kwaivgi/kling-v4.0-flash/image-to-video',
+  'kwaivgi/kling-v4.5-preview/image-to-video',
   'alibaba/happywan/image-to-video',
 ]);
 
