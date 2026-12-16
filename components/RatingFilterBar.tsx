@@ -5,6 +5,7 @@ import { Layers } from 'lucide-react';
 
 import { RATING_FILTERS, ratingFilterCount, type RatingCounts, type RatingFilter } from '@/lib/results/rating';
 import { resultModelLabel } from '@/lib/results/reuse-run';
+import { ASSET_SORTS, ASSET_SORT_LABELS, type AssetSort } from '@/lib/account/library-sort';
 
 const FILTER_LABELS: Record<RatingFilter, string> = {
   all: 'All',
@@ -38,6 +39,11 @@ function optionValue(model: ModelChoice) {
  * The three answer one question together: "for this prompt, which model got it
  * right?" Rating narrows to the runs worth repeating, model to one engine's
  * track record, and grouping lines up the runs of one prompt side by side.
+ *
+ * Sort is drawn only when the host passes `onSort`: the cloud library orders
+ * inside the Worker's query, so its order holds across pages. A browser
+ * library that sorted one rendered page would order a slice and call it the
+ * whole, so it leaves the control out until it can sort its own store.
  */
 export default function RatingFilterBar({
   counts,
@@ -49,6 +55,8 @@ export default function RatingFilterBar({
   grouped,
   onGrouped,
   groupNote,
+  sort,
+  onSort,
 }: {
   counts: RatingCounts | null;
   rating: RatingFilter;
@@ -60,8 +68,11 @@ export default function RatingFilterBar({
   onGrouped: (grouped: boolean) => void;
   /** Said under the grouping toggle while it is on, e.g. that only one page is grouped. */
   groupNote?: string;
+  sort?: AssetSort;
+  onSort?: (sort: AssetSort) => void;
 }) {
   const modelId = useId();
+  const sortId = useId();
   const total = counts ? ratingFilterCount(counts, 'all') : 0;
   // Nothing to narrow in an empty library, and a row of zeros is noise.
   if (total === 0 && models.length === 0) return null;
@@ -128,6 +139,25 @@ export default function RatingFilterBar({
         >
           <Layers size={13} aria-hidden="true" /> Group by prompt
         </button>
+        {onSort && (
+          <>
+            <label htmlFor={sortId} className="sr-only">
+              Sort by
+            </label>
+            <select
+              id={sortId}
+              value={sort ?? 'newest'}
+              onChange={(event) => onSort(event.target.value as AssetSort)}
+              className="min-h-8 min-w-0 max-w-full rounded-lg border border-[var(--border)] bg-[var(--background-elevated)] px-2 text-xs text-[var(--foreground)]"
+            >
+              {ASSET_SORTS.map((option) => (
+                <option key={option} value={option}>
+                  {ASSET_SORT_LABELS[option]}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
       </div>
       {grouped && groupNote && <p className="text-[0.6875rem] text-[var(--foreground-subtle)]">{groupNote}</p>}
     </div>

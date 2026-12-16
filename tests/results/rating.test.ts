@@ -23,6 +23,19 @@ describe('rating counts', () => {
 });
 
 describe('groupByPrompt', () => {
+  it('keeps a server-sorted page in order: groups by their best item, runs sorted inside', () => {
+    // A page as the Worker returns it under "Largest first".
+    const page = [
+      { id: 'fox-9mb', prompt: 'A fox' },
+      { id: 'owl-7mb', prompt: 'An owl' },
+      { id: 'fox-5mb', prompt: 'A fox' },
+      { id: 'cat-3mb', prompt: 'A cat' },
+      { id: 'owl-1mb', prompt: 'An owl' },
+    ];
+    const groups = groupByPrompt(page, (run) => run.prompt);
+    expect(groups.map((group) => group.items.map((run) => run.id))).toEqual([['fox-9mb', 'fox-5mb'], ['owl-7mb', 'owl-1mb'], ['cat-3mb']]);
+  });
+
   it('groups one prompt run on several models, ignoring spacing and case', () => {
     const runs = [
       { id: 'a', prompt: 'A fox at dawn' },

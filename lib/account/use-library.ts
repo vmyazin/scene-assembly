@@ -7,6 +7,7 @@ import { isActiveJob } from './job-status';
 import type { CloudAsset, CloudAssetCounts, CloudJobView, CloudProvider } from './contracts';
 import { refreshCloudVotes } from '@/store/useModelVotesStore';
 import type { Rating, RatingFilter } from '@/lib/results/rating';
+import { DEFAULT_ASSET_SORT, type AssetSort } from './library-sort';
 
 /** Values that narrow the asset query itself. Job-state filters live in the
  *  page, because a job that never produced an asset cannot be an asset query. */
@@ -26,8 +27,8 @@ export function formatAccountBytes(bytes:number) {
  *  providers can host the same id. */
 export interface ModelFilter { provider:CloudProvider; modelId:string }
 
-/** Rating and model narrowing, applied by the Worker before it pages. */
-export interface AssetFilters { rating?:RatingFilter; model?:ModelFilter|null }
+/** Rating and model narrowing and the order, all applied by the Worker before it pages. */
+export interface AssetFilters { rating?:RatingFilter; model?:ModelFilter|null; sort?:AssetSort }
 
 /** Rates (or, with `null`, unrates) one saved asset. */
 export async function rateAccountAsset(id:string,rating:Rating|null,ownerId:string) {
@@ -41,6 +42,7 @@ export async function rateAccountAsset(id:string,rating:Rating|null,ownerId:stri
 export function useAccountLibrary(ownerId:string,kind:LibraryKind='all',filters:AssetFilters={}) {
   const rating=filters.rating??'all';
   const modelProvider=filters.model?.provider??null, modelId=filters.model?.modelId??null;
+  const sort=filters.sort??DEFAULT_ASSET_SORT;
   const [jobs,setJobs]=useState<CloudJobView[]>([]);
   const [assets,setAssets]=useState<CloudAsset[]>([]);
   const [storage,setStorage]=useState<AccountStorage|null>(null);
@@ -59,6 +61,8 @@ export function useAccountLibrary(ownerId:string,kind:LibraryKind='all',filters:
       ...(kind==='temporary'?['temporary=1']:[]),
       ...(rating!=='all'?[`rating=${rating}`]:[]),
       ...(modelProvider&&modelId?[`provider=${encodeURIComponent(modelProvider)}`,`model=${encodeURIComponent(modelId)}`]:[]),
+      // Omitted for the default, so the request stays the one an older Worker understands.
+      ...(sort!==DEFAULT_ASSET_SORT?[`sort=${sort}`]:[]),
       ...(cursor?[`cursor=${encodeURIComponent(cursor)}`]:[]),
     ];
     const query=filters.length?`?${filters.join('&')}`:'';
@@ -95,10 +99,11 @@ export function useAccountLibrary(ownerId:string,kind:LibraryKind='all',filters:
     };
     lastRead=Date.now();void refresh();const timer=setInterval(tick,5000);
     return()=>{controller.abort();clearInterval(timer);};
-  },[revision,cursor,ownerId,kind,rating,modelProvider,modelId]);
-  // A filter change starts from the newest page: a cursor from the old filter
-  // points into a list this one may not contain.
-  const filterKey=`${kind}|${rating}|${modelProvider}|${modelId}`;
+  },[revision,cursor,ownerId,kind,rating,modelProvider,modelId,sort]);
+  // A filter or sort change starts from the first page: a cursor from the old
+  // filter points into a list this one may not contain, and one from the old
+  // order names a position in a different sequence (the Worker refuses it).
+  const filterKey=`${kind}|${rating}|${modelProvider}|${modelId}|${sort}`;
   const [seenFilter,setSeenFilter]=useState(filterKey);
   if(seenFilter!==filterKey){setSeenFilter(filterKey);setCursor(null);setNextCursor(null);}
   /** Applies a rating the Worker just confirmed without waiting for the next poll,
