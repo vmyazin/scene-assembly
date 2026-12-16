@@ -5,6 +5,8 @@ import { AccountError, type JobRow } from './jobs';
 import type { Env } from './security';
 import { AVAILABLE_CAPACITY, OVERFLOW_TTL_MS, promoteTemporaryAsset } from './retention';
 import { deleteQueuedObject } from './cleanup';
+import { assetDeletionStatements } from './asset-deletion';
+import { freeRoomForResult } from './purge';
 import { peekMediaType } from './media-type';
 import { acceptedResultUrl, providerBrowserUrl } from '../../lib/account/result-location';
 import { isStageableInputMime } from '../../lib/providers/input-mimes';
@@ -100,7 +102,8 @@ export async function captureResult(env:Env,job:JobRow,result:ProviderResult) {
     const existing=await env.DB.prepare('SELECT a.bytes,a.deleted,r.expires_at FROM account_assets a LEFT JOIN account_asset_retention r ON r.asset_id=a.id WHERE a.id=?').bind(id).first<{bytes:number;deleted:number;expires_at:number|null}>();
     if(existing){
       totalBytes+=existing.bytes;
-      if(!existing.deleted&&existing.expires_at)await promoteTemporaryAsset(env,job,id,existing.bytes);
+      // A resumed save of a temporary result: make its room from the oldest files first.
+      if(!existing.deleted&&existing.expires_at){await freeRoomForResult(env,job.id,existing.bytes);await promoteTemporaryAsset(env,job,id,existing.bytes);}
       continue; // Includes tombstones: never resurrect a deleted asset.
     }
     let object=await env.ASSETS.head(key);
@@ -131,6 +134,11 @@ export async function captureResult(env:Env,job:JobRow,result:ProviderResult) {
     if(object.size<=0)throw new AccountError('The stored result is empty.',502,'result_empty');
     totalBytes+=object.size;
     if(totalBytes>MAX_JOB_OUTPUT_BYTES)throw new AccountError('This job exceeds the supported total output size.',502,'result_size');
+    // A result that would not fit takes its room from the oldest library files first
+    // (cloud/src/purge.ts), so it lands in the library instead of temporary overflow.
+    // Never this job's own outputs; when the room cannot be made, nothing is purged and
+    // the batch below keeps it temporary exactly as before.
+    await freeRoomForResult(env,job.id,object.size);
     // The marker is the insert itself. Replays cannot count the same object twice.
     // If deletion raced the transfer, this inserts nothing; cleanup removes the orphan.
     await env.DB.batch([
@@ -155,11 +163,7 @@ export async function setAssetRating(env:Env,id:string,owner:string,rating:Ratin
   await env.DB.prepare('UPDATE account_assets SET rating=? WHERE id=? AND user_id=? AND deleted=0').bind(rating,id,owner).run();
 }
 export async function deleteAsset(env:Env,id:string,owner:string) {
-  await env.DB.batch([
-    env.DB.prepare('INSERT OR IGNORE INTO account_object_deletions (object_key,created_at) SELECT object_key,? FROM account_assets WHERE id=? AND user_id=?').bind(Date.now(),id,owner),
-    env.DB.prepare('UPDATE account_storage SET used_bytes = used_bytes - COALESCE((SELECT bytes FROM account_assets WHERE id = ? AND user_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM account_asset_retention WHERE asset_id=?)),0) WHERE user_id = ?').bind(id,owner,id,owner),
-    env.DB.prepare('UPDATE account_assets SET deleted = 1 WHERE id = ? AND user_id = ?').bind(id,owner),
-  ]);
+  await env.DB.batch(assetDeletionStatements(env.DB,id,owner,Date.now()));
   const row=await env.DB.prepare('SELECT object_key FROM account_assets WHERE id = ? AND user_id = ? AND deleted = 1').bind(id,owner).first<{object_key:string}>();
   if(row)await deleteQueuedObject(env,row.object_key);
 }

@@ -3,6 +3,7 @@ import { enabledProviders } from './providers';
 import { listConnections } from './vault';
 import { publicMedia, uploadRoutes, cleanupUploads } from './uploads';
 import { cleanupRetainedAssets } from './retention';
+import { runPurgeBackstop } from './purge-backstop';
 import { cleanupObjects, cleanupTerminalJobObjects } from './cleanup';
 import { lifecycleRoutes } from './lifecycle';
 import { jobRoutes } from './job-routes';
@@ -151,6 +152,9 @@ export async function runScheduledMaintenance(env:Env) {
     },
     ()=>reconcileSpend(env),
     ()=>cleanupUploads(env),
+    // Library auto-purge backstop: room for results still in temporary overflow, then a
+    // resume of storage_full jobs left with nothing temporary. Ahead of retention expiry.
+    ()=>runPurgeBackstop(env),
     // Bounded backup pass runs ahead of retention expiry so soon-to-expire temporary
     // overflow results get a copy before deletion, while never delaying job dispatch.
     ()=>runBackupPass(env),

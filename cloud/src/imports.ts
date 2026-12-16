@@ -3,6 +3,7 @@ import { referenceIdCap } from './providers';
 import { writeOutput } from './assets';
 import { deleteQueuedObject } from './cleanup';
 import { AccountError } from './jobs';
+import { tryFreeLibrarySpace } from './purge';
 import { mediaCors, mediaOrigin } from './media';
 import { currentAccount } from './sessions';
 import { hash, json, randomToken, type Env } from './security';
@@ -137,7 +138,7 @@ export async function beginImport(env:Env,owner:string,value:unknown) {
     return existing.state==='pending'||existing.state==='uploading'?resumeImport(env,existing):view(existing);
   }
   const id=crypto.randomUUID(),now=Date.now(),objectKey=`accounts/${owner}/imports/${id}`;
-  await env.DB.batch([
+  const insert = () => env.DB.batch([
     env.DB.prepare('INSERT OR IGNORE INTO account_storage (user_id) VALUES (?)').bind(owner),
     env.DB.prepare(`INSERT OR IGNORE INTO account_imports (id,user_id,client_id,request_digest,object_key,kind,mime_type,expected_bytes,metadata_json,created_at,updated_at,expires_at)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,? FROM account_storage WHERE user_id=? AND used_bytes+reserved_bytes+?<=limit_bytes
@@ -150,7 +151,15 @@ export async function beginImport(env:Env,owner:string,value:unknown) {
     env.DB.prepare('UPDATE account_imports SET reservation_accounted=1 WHERE id=?').bind(id),
     env.DB.prepare('INSERT OR IGNORE INTO account_import_attempts (import_id,attempt,object_key) SELECT id,upload_attempt,object_key FROM account_imports WHERE id=?').bind(id),
   ]);
-  existing=await env.DB.prepare('SELECT * FROM account_imports WHERE user_id=? AND client_id=?').bind(owner,intent.clientImportId).first<ImportRow>();
+  const accepted = () => env.DB.prepare('SELECT * FROM account_imports WHERE user_id=? AND client_id=?').bind(owner,intent.clientImportId).first<ImportRow>();
+  await insert();
+  existing=await accepted();
+  // Refused for room alone: the oldest library files make it (cloud/src/purge.ts) and the
+  // same insert runs once more. Nothing is purged when the room cannot be made.
+  if(!existing&&await refusedForRoomOnly(env,owner,intent.bytes)){
+    const freed=await tryFreeLibrarySpace(env,owner,{bytes:intent.bytes},{reason:'import',now});
+    if(freed.purged.length){await insert();existing=await accepted();}
+  }
   if(!existing){
     const capacity=await env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM account_imports WHERE reservation_accounted=1) AS global_imports,
@@ -164,6 +173,18 @@ export async function beginImport(env:Env,owner:string,value:unknown) {
   }
   if(existing.request_digest!==digest)throw new AccountError('Import ID already used for different content.',409,'import_conflict');
   return renewUpload(env,existing);
+}
+
+/** True when the import's only obstacle is library room: every count limit has space
+ *  and the quota, counting reservations, does not. Only then is a purge worth it. */
+async function refusedForRoomOnly(env:Env,owner:string,bytes:number) {
+  const row=await env.DB.prepare(`SELECT s.used_bytes+s.reserved_bytes+?>s.limit_bytes AS full,
+      (SELECT COUNT(*) FROM account_imports WHERE user_id=? AND reservation_accounted=1) AS account_imports,
+      (SELECT COUNT(*) FROM account_imports WHERE reservation_accounted=1) AS global_imports,
+      (SELECT COUNT(*) FROM account_import_attempts a JOIN account_imports i ON i.id=a.import_id WHERE i.user_id=? AND a.state IN ('active','superseded')) AS account_attempts,
+      (SELECT COUNT(*) FROM account_import_attempts WHERE state IN ('active','superseded')) AS global_attempts
+    FROM account_storage s WHERE s.user_id=?`).bind(bytes,owner,owner,owner).first<{full:number;account_imports:number;global_imports:number;account_attempts:number;global_attempts:number}>();
+  return Boolean(row&&row.full&&row.account_imports<MAX_ACTIVE_IMPORTS&&row.global_imports<MAX_GLOBAL_ACTIVE_IMPORTS&&row.account_attempts<MAX_ACCOUNT_LIVE_IMPORT_ATTEMPTS&&row.global_attempts<MAX_GLOBAL_LIVE_IMPORT_ATTEMPTS);
 }
 
 export async function publicImportMedia(request:Request,env:Env):Promise<Response|null> {

@@ -191,6 +191,26 @@ export const AGENT_CHARACTER_EDITS_SCHEMA = 'ALTER TABLE account_agents ADD COLU
  *  The same statement as migrations/0020_job_routing.sql. */
 export const JOB_ROUTING_SCHEMA = 'ALTER TABLE account_jobs ADD COLUMN routing_json TEXT;';
 
+/** Audit of automatic library purges (cloud/src/purge.ts). The same statements as
+ *  migrations/0021_library_purges.sql, held together by tests/library-purge.test.ts.
+ *  A new table, so `CREATE TABLE IF NOT EXISTS` in the bootstrap is its own catch-up. */
+export const LIBRARY_PURGE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS account_library_purges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES account_users(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  bytes INTEGER NOT NULL CHECK (bytes >= 0),
+  asset_created_at INTEGER NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('job_intake','result_save','import','youtube_clip','scheduled')),
+  trigger_job_id TEXT,
+  drive_file_id TEXT,
+  purged_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS account_library_purges_owner ON account_library_purges(user_id, purged_at DESC);
+CREATE INDEX IF NOT EXISTS account_library_purges_trigger ON account_library_purges(trigger_job_id);
+`;
+
 /** Automatic Google Drive backup (docs/claude/specs/2026-12-11-google-drive-backup-design.md).
  *  The same text as migrations/0019_google_drive_backup.sql, held together by
  *  tests/backup-schema.test.ts. Comments avoid the statement separator. */
@@ -250,7 +270,7 @@ CREATE INDEX IF NOT EXISTS account_backup_items_conn ON account_backup_items(use
 `;
 
 /** Every CREATE statement; `bootstrapLocalSchema` runs these on each start, then adds the later columns one by one. */
-const CREATE_LOCAL_SCHEMA = `${BASE_LOCAL_SCHEMA}\n${AGENT_SCHEMA}\n${CHARACTER_SCHEMA}\n${CHARACTER_MEDIA_SCHEMA}\n${BACKUP_SCHEMA}`;
+const CREATE_LOCAL_SCHEMA = `${BASE_LOCAL_SCHEMA}\n${AGENT_SCHEMA}\n${CHARACTER_SCHEMA}\n${CHARACTER_MEDIA_SCHEMA}\n${BACKUP_SCHEMA}\n${LIBRARY_PURGE_SCHEMA}`;
 /** A fresh database, as every test opens one: the tables, then the columns added since. */
 export const LOCAL_SCHEMA = `${CREATE_LOCAL_SCHEMA}\n${AGENT_CHARACTER_EDITS_SCHEMA}\n${JOB_ROUTING_SCHEMA}`;
 
