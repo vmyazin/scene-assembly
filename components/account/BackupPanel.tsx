@@ -192,7 +192,7 @@ export default function BackupPanel({ ownerId }: { ownerId: string }) {
       {
         id: 'disconnect',
         label: 'Disconnect',
-        description: 'Revoke access. Existing Drive copies stay untouched.',
+        description: 'Stop backup and request revocation. Drive copies stay in place.',
         icon: Unplug,
         danger: true,
         onSelect: () => setConfirmAction('disconnect'),
@@ -229,7 +229,7 @@ export default function BackupPanel({ ownerId }: { ownerId: string }) {
               <div className="min-w-0">
                 <p className="text-sm font-medium text-[var(--foreground)]">Google Drive</p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--foreground-subtle)]">
-                  Automatically copy your cloud library and prompt metadata to your own Drive. Add-only: deleting here never deletes in Drive.
+                  Automatically copy your cloud library and prompt metadata to your own Drive. Deleting here leaves Drive copies intact.
                 </p>
               </div>
             </div>
@@ -356,6 +356,12 @@ export default function BackupPanel({ ownerId }: { ownerId: string }) {
         </div>
       )}
 
+      {data?.available && (
+        <a href="/privacy#google-drive-backup" className="mt-2 inline-block text-xs text-[var(--neon-cyan)] underline underline-offset-2">
+          Google Drive backup privacy policy
+        </a>
+      )}
+
       <ConfirmDialog
         open={confirmAction === 'resync'}
         title="Back up everything again?"
@@ -371,7 +377,7 @@ export default function BackupPanel({ ownerId }: { ownerId: string }) {
       <ConfirmDialog
         open={confirmAction === 'disconnect'}
         title="Disconnect Google Drive?"
-        description="Automatic backup will stop and access will be revoked. Every file already copied to your Google Drive stays there."
+        description="Automatic backup will stop. We’ll remove the connection and ask Google to revoke access. Every file already copied to your Google Drive stays there."
         confirmLabel="Disconnect"
         onConfirm={() => void disconnect()}
         onCancel={() => setConfirmAction(null)}

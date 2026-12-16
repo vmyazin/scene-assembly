@@ -49,6 +49,7 @@ describe('BackupPanel', () => {
 
     render(<BackupPanel ownerId="owner-1" />);
     const button = await screen.findByRole('button', { name: 'Connect Google Drive' });
+    expect(screen.getByRole('link', { name: /privacy policy/i })).toHaveAttribute('href', '/privacy#google-drive-backup');
     await userEvent.click(button);
 
     expect(await screen.findByText('drive-local@example.test')).toBeInTheDocument();

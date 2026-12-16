@@ -51,6 +51,7 @@ describe('robots.txt', () => {
 
   it('lets crawlers reach the studio and points them at the sitemap', () => {
     expect(rule?.allow).toBe('/');
+    expect(disallow).not.toContain('/privacy');
     expect(rules.sitemap).toBe(`${brand.siteUrl}/sitemap.xml`);
   });
 
@@ -76,7 +77,7 @@ describe('sitemap.xml', () => {
   it('lists the studio in the same form as its canonical', () => {
     // Next resolves `canonical: '/'` against metadataBase to the bare origin;
     // a sitemap with a trailing slash would disagree with the tag it points at.
-    expect(urls).toEqual([brand.siteUrl, `${brand.siteUrl}/docs/mcp`]);
+    expect(urls).toEqual([brand.siteUrl, `${brand.siteUrl}/docs/mcp`, `${brand.siteUrl}/privacy`]);
   });
 
   it('lists nothing that carries a noindex', () => {

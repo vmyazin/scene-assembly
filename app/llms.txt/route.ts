@@ -14,6 +14,7 @@ export function GET() {
     '## Docs',
     '',
     `- [Connect an agent over MCP](${brand.siteUrl}/docs/mcp.md): connect an MCP client to your account, then generate images and video within a spend limit you set. Setup, every tool and every refusal code.`,
+    `- [Privacy policy](${brand.siteUrl}/privacy): Google sign-in, Drive backup, studio data and deletion.`,
     '',
   ].join('\n');
   return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8' } });
