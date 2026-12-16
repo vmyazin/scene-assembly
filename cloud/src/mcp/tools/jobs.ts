@@ -8,6 +8,7 @@ import { enabledProviders, validateRequest } from '../../providers';
 import { isSeedance25, seedanceDraftSeconds, seedanceFinalizeValuesError } from '../../../../lib/providers/seedance-draft';
 import { listJobs, resumeJob } from '../../job-routes';
 import { mediaAccess } from '../../media';
+import { purgesForJob, type PurgedAsset } from '../../purge';
 import { hash, randomToken } from '../../security';
 import { discardUploads } from '../../uploads';
 import { attachCharge, budgetStatus, dropCharge, reserveCharge } from '../budget';
@@ -42,14 +43,21 @@ function sameRun(saved: CloudJobRequest, next: CloudJobRequest) {
   return shape(saved) === shape(next);
 }
 
-async function started(ctx: ToolContext, job: JobRow, estimate: ReturnType<typeof estimateCloudJob>, plan?: RoutingPlan) {
+/** "2 older library files were removed to make room …" for a tool's text line. Empty without any. */
+export function describePurged(purged: readonly PurgedAsset[]): string {
+  if (!purged.length) return '';
+  const kept = purged.filter(item => item.keptInDrive).length;
+  return ` ${purged.length} older library file${purged.length === 1 ? ' was' : 's were'} removed automatically to make room (purged)${kept ? `, ${kept === purged.length ? 'all' : kept} kept in Google Drive` : ''}.`;
+}
+
+async function started(ctx: ToolContext, job: JobRow, estimate: ReturnType<typeof estimateCloudJob>, plan?: RoutingPlan, purged: readonly PurgedAsset[] = []) {
   const budget = await budgetStatus(ctx.env, ctx.agent, ctx.now());
   // A fresh job reports the plan it was routed by; a resumed one, what it kept.
   const kept = plan ? null : parseRouting(job.routing_json);
   const routing = plan ? routingView(plan) : kept ? recordView(kept, job.provider) : undefined;
   return {
-    structured: { job: jobView(job), estimate: { costUsd: estimate.costUsd, confidence: estimate.confidence }, budget, ...(routing ? { routing } : {}) },
-    text: `Job ${job.id} is ${job.state}. Call get_job with waitSeconds to follow it.${plan ? ` ${routingSentence(plan)}` : kept ? recordSentence(kept) : ''}`,
+    structured: { job: jobView(job), estimate: { costUsd: estimate.costUsd, confidence: estimate.confidence }, budget, ...(routing ? { routing } : {}), ...(purged.length ? { purged } : {}) },
+    text: `Job ${job.id} is ${job.state}. Call get_job with waitSeconds to follow it.${plan ? ` ${routingSentence(plan)}` : kept ? recordSentence(kept) : ''}${describePurged(purged)}`,
   };
 }
 
@@ -135,8 +143,10 @@ export async function submitPrepared(
   const owns = staged.ownJob ?? ((job: JobRow) => jobUsesAnyOf(job, staged.copiedIds));
 
   let job: JobRow;
+  // Library files the intake purged to make room for this job (cloud/src/purge.ts).
+  const purged: PurgedAsset[] = [];
   try {
-    job = await acceptJob(env, agent.user_id, token, staged.request, agent.id, staged.routing ?? null);
+    job = await acceptJob(env, agent.user_id, token, staged.request, agent.id, staged.routing ?? null, purged);
   } catch (error) {
     let reread: JobRow | null;
     try {
@@ -161,13 +171,13 @@ export async function submitPrepared(
 
   await attachCharge(env, token, job.id);
   if (!job.dispatched) await dispatchJob(env, job).catch(() => {});
-  return started(ctx, (await getJob(env, job.id, agent.user_id)) ?? job, estimate, plan);
+  return started(ctx, (await getJob(env, job.id, agent.user_id)) ?? job, estimate, plan, purged);
 }
 
 export const generate = defineTool({
   name: 'generate',
   title: 'Generate an image or video',
-  description: 'Start a background image or video job with this account\'s connected provider key. It returns at once with a job; call get_job with waitSeconds to follow it. Settings left out take the model\'s defaults, written into the request so the price and the run match. The estimate is charged against this agent\'s 24-hour spend limit before the job starts. Pass an idempotencyKey (any string you choose, reused on retry) so a retried call cannot start and pay for a second job. To put the person\'s characters in the scene, pass characters or write @handle in the prompt, in the inputMode get_character lists for the model (reference, or edit for a model that takes characters as elements); call estimate_cost first to see the compiled prompt. To continue from an earlier shot, pass chain: { jobId } naming that saved video job: its last frame is compared to every character\'s master image and chained only if nobody has drifted (refused with chain_drifted otherwise), as the opening frame where the model takes one with references (tier first-frame), or as one more reference (tier reference).',
+  description: 'Start a background image or video job with this account\'s connected provider key. It returns at once with a job; call get_job with waitSeconds to follow it. Settings left out take the model\'s defaults, written into the request so the price and the run match. The estimate is charged against this agent\'s 24-hour spend limit before the job starts. Pass an idempotencyKey (any string you choose, reused on retry) so a retried call cannot start and pay for a second job. To put the person\'s characters in the scene, pass characters or write @handle in the prompt, in the inputMode get_character lists for the model (reference, or edit for a model that takes characters as elements); call estimate_cost first to see the compiled prompt. To continue from an earlier shot, pass chain: { jobId } naming that saved video job: its last frame is compared to every character\'s master image and chained only if nobody has drifted (refused with chain_drifted otherwise), as the opening frame where the model takes one with references (tier first-frame), or as one more reference (tier reference). When the 1 GB library has no room for the job, the oldest library files are removed automatically first and purged lists them.',
   kind: 'submit',
   // Not idempotent as such: only a call that passes an idempotencyKey is, and a
   // client trusting the hint could retry a keyless call into a second paid job.
@@ -342,7 +352,7 @@ function costliestFinalizeMode(modelId: string, draftId: string): CloudJobReques
 export const getJobTool = defineTool({
   name: 'get_job',
   title: 'Get a job',
-  description: 'A job\'s state and, once it is saved, its outputs with download links that expire in a few minutes. A job generate routed has routing: the route it was given, its fallback, and fallbackOccurred with why when the first provider could not accept it. An output made with characters has match: per character a 0 to 100 score, drifted, and status scored, pending or unavailable. A fill_character_angle job also has fill: whether the image was added to the character (added, pending, refused, not_added or removed) and why. Pass waitSeconds (up to 25) to hold the call until the state changes, instead of polling; for a job already saved with a pending score, until the score arrives.',
+  description: 'A job\'s state and, once it is saved, its outputs with download links that expire in a few minutes. A job generate routed has routing: the route it was given, its fallback, and fallbackOccurred with why when the first provider could not accept it. An output made with characters has match: per character a 0 to 100 score, drifted, and status scored, pending or unavailable. A fill_character_angle job also has fill: whether the image was added to the character (added, pending, refused, not_added or removed) and why. When older library files were removed automatically to make room for this job, purged lists them (assetId, bytes, purgedAt, keptInDrive). Pass waitSeconds (up to 25) to hold the call until the state changes, instead of polling; for a job already saved with a pending score, until the score arrives.',
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({ jobId: z.string().min(1).max(64), waitSeconds: z.number().int().min(0).max(25).optional() }),
@@ -381,9 +391,11 @@ export const getJobTool = defineTool({
     const fill = await fillView(ctx.env, job, assets);
     // How an agent's job chose its provider, and whether it moved to its fallback.
     const kept = parseRouting(job.routing_json);
+    // Older library files removed to make room for this job's reservation or results.
+    const purged = await purgesForJob(ctx.env, owner, job.id);
     return {
-      structured: { job: jobView(job), outputs, ...(fill ? { fill } : {}), ...(kept ? { routing: recordView(kept, job.provider) } : {}) },
-      text: `${kept?.attempt ? `${recordSentence(kept).trim()} ` : ''}${fill ? `${fill.message} ` : ''}${job.state === 'saved' ? `Job ${job.id} is saved with ${outputs.length} output${outputs.length === 1 ? '' : 's'}. Call view_asset to look at one.` : `Job ${job.id} is ${job.state}.`}${jobView(job).draftId ? ` draftId is ${jobView(job).draftId}. Call finalize_draft to render it at 1080p; that is a separate charge.` : ''}${outputs.map(output => describeMatches(output.match)).join('')}`,
+      structured: { job: jobView(job), outputs, ...(fill ? { fill } : {}), ...(kept ? { routing: recordView(kept, job.provider) } : {}), ...(purged.length ? { purged } : {}) },
+      text: `${kept?.attempt ? `${recordSentence(kept).trim()} ` : ''}${fill ? `${fill.message} ` : ''}${job.state === 'saved' ? `Job ${job.id} is saved with ${outputs.length} output${outputs.length === 1 ? '' : 's'}. Call view_asset to look at one.` : `Job ${job.id} is ${job.state}.`}${jobView(job).draftId ? ` draftId is ${jobView(job).draftId}. Call finalize_draft to render it at 1080p; that is a separate charge.` : ''}${outputs.map(output => describeMatches(output.match)).join('')}${describePurged(purged)}`,
       content: outputs.map(output => ({ type: 'resource_link' as const, uri: output.downloadUrl, name: output.assetId, mimeType: output.mimeType })),
     };
   },

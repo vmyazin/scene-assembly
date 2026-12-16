@@ -11,6 +11,7 @@ import type { CloudJobRequest, CloudJobState, CloudJobView } from '../../lib/acc
 import { hash, isLocal, type Env } from './security';
 import type { Provider } from './vault';
 import { MAX_INLINE_INPUT_BYTES } from './limits';
+import { tryFreeLibrarySpace, type PurgedAsset } from './purge';
 export const FREE_BYTES = 1_000_000_000;
 export const MAX_ACTIVE_JOBS = 10;
 export const MAX_GLOBAL_ACTIVE_JOBS = 100;
@@ -138,7 +139,8 @@ export async function assertProviderInputs(env: Env, owner: string, request: Clo
   }
   return measuredSeconds;
 }
-export async function acceptJob(env: Env, owner: string, token: string, request: CloudJobRequest, agentId: string | null = null, routingJson: string | null = null): Promise<JobRow> {
+/** `purged`, when given, collects the library files intake purged to make room (cloud/src/purge.ts). */
+export async function acceptJob(env: Env, owner: string, token: string, request: CloudJobRequest, agentId: string | null = null, routingJson: string | null = null, purged?: PurgedAsset[]): Promise<JobRow> {
   if (!/^[a-zA-Z0-9_-]{16,128}$/.test(token)) throw new AccountError('Invalid submission token.', 400, 'invalid_token');
   const inputIds=jobInputIds(request);
   if(new Set(inputIds).size!==inputIds.length)throw new AccountError('Duplicate references are not supported.',400,'invalid_references');
@@ -169,7 +171,7 @@ export async function acceptJob(env: Env, owner: string, token: string, request:
   // Digest stays on the caller's body so a retry still matches. The stored
   // copy carries the container length, which is what the ledger prices.
   const stored = typeof measuredSeconds === 'number' ? { ...request, values: { ...request.values, sourceDurationSeconds: measuredSeconds } } : request;
-  await env.DB.batch([
+  const insert = () => env.DB.batch([
     env.DB.prepare('INSERT OR IGNORE INTO account_storage (user_id) VALUES (?)').bind(owner),
     env.DB.prepare(`INSERT OR IGNORE INTO account_jobs (id,user_id,request_token,request_digest,connection_id,connection_revision,provider,request_json,reservation_bytes,created_at,updated_at,agent_id,routing_json)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM account_storage WHERE user_id = ? AND used_bytes + reserved_bytes + ? <= limit_bytes AND (${RUNNING_JOB_COUNT}) < ? AND (${GLOBAL_OCCUPIED_SLOTS}) < ${MAX_GLOBAL_ACTIVE_JOBS} AND NOT EXISTS (${OWNER_OVERFLOW}) AND (SELECT COUNT(*) FROM account_uploads WHERE user_id=? AND state='ready' AND expires_at>? AND id IN (SELECT value FROM json_each(?)))=?`)
@@ -178,48 +180,70 @@ export async function acceptJob(env: Env, owner: string, token: string, request:
     env.DB.prepare('UPDATE account_jobs SET reservation_accounted = 1 WHERE id = ?').bind(id),
     env.DB.prepare('INSERT OR IGNORE INTO account_job_inputs (job_id,upload_id) SELECT ?,id FROM account_uploads WHERE user_id=? AND id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM account_jobs WHERE id=?)').bind(id,owner,references,id),
   ]);
-  const row = await env.DB.prepare('SELECT * FROM account_jobs WHERE user_id = ? AND request_token = ?').bind(owner, token).first<JobRow>();
+  const accepted = () => env.DB.prepare('SELECT * FROM account_jobs WHERE user_id = ? AND request_token = ?').bind(owner, token).first<JobRow>();
+  await insert();
+  let row = await accepted();
   if (!row) {
-    if(await env.DB.prepare(OWNER_OVERFLOW).bind(owner).first())throw new AccountError('Resolve your temporary results before starting another cloud job. Download and delete them, wait for their displayed expiry, or free space and resume jobs still awaiting saving.',409,'temporary_results');
-    const global=await env.DB.prepare(`SELECT ${GLOBAL_OCCUPIED_SLOTS} AS active`).first<{active:number}>();
-    if((global?.active??0)>=MAX_GLOBAL_ACTIVE_JOBS)throw new AccountError('Background generation is busy. Try again shortly or explicitly choose browser-only generation.',503,'service_capacity');
-    // One sentence used to cover everything below, and named storage first —
-    // which is the only figure the account page shows prominently, and rarely
-    // the one that actually stopped the job. A reader with an almost empty
-    // library was being sent to delete files that were never the problem.
-    if (inputIds.length) {
-      const ready = await env.DB.prepare(`SELECT COUNT(*) AS ready FROM account_uploads
-        WHERE user_id=? AND state='ready' AND expires_at>? AND id IN (SELECT value FROM json_each(?))`)
-        .bind(owner, now, references).first<{ ready: number }>();
-      if ((ready?.ready ?? 0) !== inputIds.length) {
-        throw new AccountError('A reference image is no longer available. Attach it again and start the job.', 409, 'reference_unavailable');
+    // Only a refusal that is about library room is worth a purge, and only once: the
+    // oldest files go (cloud/src/purge.ts) and the same insert runs again. When the
+    // purge cannot make the whole room it removes nothing and the refusal stands.
+    const refusal = await intakeRefusal(env, owner, now, references, inputIds.length, reservation);
+    if (refusal.storage) {
+      const freed = await tryFreeLibrarySpace(env, owner, { bytes: reservation }, { reason: 'job_intake', triggerJobId: id, now });
+      purged?.push(...freed.purged);
+      if (freed.purged.length) {
+        await insert();
+        row = await accepted();
       }
     }
-    const account = await env.DB.prepare('SELECT used_bytes, reserved_bytes, active_jobs, limit_bytes FROM account_storage WHERE user_id = ?')
-      .bind(owner).first<{ used_bytes: number; reserved_bytes: number; active_jobs: number; limit_bytes: number }>();
-    const used = account?.used_bytes ?? 0, held = account?.reserved_bytes ?? 0, limit = account?.limit_bytes ?? 0;
-    // The same live count the guard used, not `account.active_jobs`: that
-    // column includes jobs stuck awaiting a decision, which no longer occupy a
-    // slot, so reading it here would name a limit the intake did not apply.
-    const running = await env.DB.prepare(`SELECT (${RUNNING_JOB_COUNT}) AS running`).bind(owner).first<{ running: number }>();
-    if ((running?.running ?? 0) >= MAX_ACTIVE_JOBS) {
-      // No longer suggests dismissing: a dismissed job was already not counted,
-      // so that advice would send someone to do something that changes nothing.
-      throw new AccountError(`This account already has ${MAX_ACTIVE_JOBS} jobs running. Wait for one to finish, or cancel one on your account page.`, 409, 'active_jobs');
-    }
-    // What the intake actually weighed: every job in flight holds its whole
-    // possible output, so an account can be out of room with nothing saved.
-    if (used + held + reservation > limit) {
-      throw used + reservation <= limit
-        ? new AccountError(`Jobs in progress are holding ${megabytes(held)} of this account's ${megabytes(limit)}. Wait for them to finish, or dismiss them on your account page.`, 409, 'reserved_capacity')
-        : new AccountError(`This account has ${megabytes(used)} saved of ${megabytes(limit)}, with no room for this job. Delete saved results to make space.`, 409, 'capacity');
-    }
-    // Nothing above accounts for it, so say that rather than name a limit that
-    // was not the one in the way.
-    throw new AccountError('This job could not be started. Try again shortly.', 409, 'capacity');
+    if (!row) throw refusal.storage ? (await intakeRefusal(env, owner, now, references, inputIds.length, reservation)).error : refusal.error;
   }
   if (row.request_digest !== digest) throw new AccountError('Submission token already used.', 409, 'token_conflict');
   return row;
+}
+/**
+ * Why acceptJob's insert did not land, most specific cause first. `storage` marks the
+ * one refusal a library purge can fix: the quota, counting what jobs in flight hold.
+ */
+async function intakeRefusal(env: Env, owner: string, now: number, references: string, inputCount: number, reservation: number): Promise<{ error: AccountError; storage: boolean }> {
+  const refuse = (error: AccountError, storage = false) => ({ error, storage });
+  if(await env.DB.prepare(OWNER_OVERFLOW).bind(owner).first())return refuse(new AccountError('Resolve your temporary results before starting another cloud job. Download and delete them, wait for their displayed expiry, or free space and resume jobs still awaiting saving.',409,'temporary_results'));
+  const global=await env.DB.prepare(`SELECT ${GLOBAL_OCCUPIED_SLOTS} AS active`).first<{active:number}>();
+  if((global?.active??0)>=MAX_GLOBAL_ACTIVE_JOBS)return refuse(new AccountError('Background generation is busy. Try again shortly or explicitly choose browser-only generation.',503,'service_capacity'));
+  // One sentence used to cover everything below, and named storage first —
+  // which is the only figure the account page shows prominently, and rarely
+  // the one that actually stopped the job. A reader with an almost empty
+  // library was being sent to delete files that were never the problem.
+  if (inputCount) {
+    const ready = await env.DB.prepare(`SELECT COUNT(*) AS ready FROM account_uploads
+      WHERE user_id=? AND state='ready' AND expires_at>? AND id IN (SELECT value FROM json_each(?))`)
+      .bind(owner, now, references).first<{ ready: number }>();
+    if ((ready?.ready ?? 0) !== inputCount) {
+      return refuse(new AccountError('A reference image is no longer available. Attach it again and start the job.', 409, 'reference_unavailable'));
+    }
+  }
+  const account = await env.DB.prepare('SELECT used_bytes, reserved_bytes, active_jobs, limit_bytes FROM account_storage WHERE user_id = ?')
+    .bind(owner).first<{ used_bytes: number; reserved_bytes: number; active_jobs: number; limit_bytes: number }>();
+  const used = account?.used_bytes ?? 0, held = account?.reserved_bytes ?? 0, limit = account?.limit_bytes ?? 0;
+  // The same live count the guard used, not `account.active_jobs`: that
+  // column includes jobs stuck awaiting a decision, which no longer occupy a
+  // slot, so reading it here would name a limit the intake did not apply.
+  const running = await env.DB.prepare(`SELECT (${RUNNING_JOB_COUNT}) AS running`).bind(owner).first<{ running: number }>();
+  if ((running?.running ?? 0) >= MAX_ACTIVE_JOBS) {
+    // No longer suggests dismissing: a dismissed job was already not counted,
+    // so that advice would send someone to do something that changes nothing.
+    return refuse(new AccountError(`This account already has ${MAX_ACTIVE_JOBS} jobs running. Wait for one to finish, or cancel one on your account page.`, 409, 'active_jobs'));
+  }
+  // What the intake actually weighed: every job in flight holds its whole
+  // possible output, so an account can be out of room with nothing saved.
+  if (used + held + reservation > limit) {
+    return refuse(used + reservation <= limit
+      ? new AccountError(`Jobs in progress are holding ${megabytes(held)} of this account's ${megabytes(limit)}. Wait for them to finish, or dismiss them on your account page.`, 409, 'reserved_capacity')
+      : new AccountError(`This account has ${megabytes(used)} saved of ${megabytes(limit)}, with no room for this job. Delete saved results to make space.`, 409, 'capacity'), true);
+  }
+  // Nothing above accounts for it, so say that rather than name a limit that
+  // was not the one in the way.
+  return refuse(new AccountError('This job could not be started. Try again shortly.', 409, 'capacity'));
 }
 /**
  * Records the specific cause, separately from the coarse state transition.

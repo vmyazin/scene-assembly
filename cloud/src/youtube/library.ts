@@ -1,15 +1,20 @@
 import { YOUTUBE_CLIP_MODEL, type ClipOrigin } from '../../../lib/youtube/clip';
 import { writeOutput } from '../assets';
 import { AccountError } from '../jobs';
+import { tryFreeLibrarySpace } from '../purge';
 import type { Env } from '../security';
 
 /** Holds library room for a clip before any byte is written, so a full library is known
  *  while the clip can still go to a temporary input instead. False when it does not fit. */
 export async function reserveLibraryRoom(env: Env, owner: string, bytes: number): Promise<boolean> {
   await env.DB.prepare('INSERT OR IGNORE INTO account_storage (user_id) VALUES (?)').bind(owner).run();
-  const reserved = await env.DB.prepare('UPDATE account_storage SET reserved_bytes=reserved_bytes+? WHERE user_id=? AND used_bytes+reserved_bytes+?<=limit_bytes')
-    .bind(bytes, owner, bytes).run();
-  return reserved.meta.changes > 0;
+  const reserve = async () => (await env.DB.prepare('UPDATE account_storage SET reserved_bytes=reserved_bytes+? WHERE user_id=? AND used_bytes+reserved_bytes+?<=limit_bytes')
+    .bind(bytes, owner, bytes).run()).meta.changes > 0;
+  if (await reserve()) return true;
+  // Full: the oldest library files make the room (cloud/src/purge.ts), or, when they
+  // cannot, nothing is purged and the clip stays a temporary input as before.
+  const freed = await tryFreeLibrarySpace(env, owner, { bytes }, { reason: 'youtube_clip' });
+  return freed.purged.length > 0 && reserve();
 }
 
 async function releaseLibraryRoom(env: Env, owner: string, bytes: number) {

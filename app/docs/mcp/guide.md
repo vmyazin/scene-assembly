@@ -116,6 +116,12 @@ Each step is one tool call. The arguments are examples.
    { "assetId": "<outputs[0].assetId from get_job>" }
    ```
 
+### Library storage
+
+The cloud library holds 1 GB. When a job, a result, an import or a saved YouTube clip needs more room than is left, Scene Assembly removes the oldest library files automatically, just enough to make it. Files rated Good or Great go only after every other file, and a file saved in the last 24 hours, a result of a job still in progress, or a character's images are never removed. If removing every eligible file would still not make the room, nothing is removed and the request is refused or saved temporarily as before. A removed file that was already copied to the person's Google Drive backup stays there.
+
+`generate` and `get_job` list the files removed for that job in `purged` (`assetId`, `kind`, `bytes`, `reason`, `purgedAt`, `createdAt`, `keptInDrive`), and `list_assets` lists those removed in the last seven days in `recentlyPurged`. A removed file's `assetId` no longer works anywhere.
+
 ### Cheapest provider and fallback
 
 Many models are sold by more than one provider. Nano Banana 3, for example, runs on Atlas Cloud, CometAPI, fal.ai, Google Gemini, Kie.ai and Runware, at different prices. Leave out `provider` on `estimate_cost` and `generate` and Scene Assembly runs the job on the cheapest connected provider that can make the same output:
@@ -256,12 +262,12 @@ The server offers 18 tools. `delete_asset` is offered only when you allowed the 
 | `add_reference` | Stages a reference image, reference video, reference audio, or a source video for edit mode (from a file, a link, or a section of a YouTube video), and returns an `uploadId`. | `url`, `upload` with `mimeType` and `bytes`, or `youtube` with `url`, `startSeconds` and `endSeconds` |
 | `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Without `provider`, runs on the cheapest connected provider for that model and those settings, with one fallback (`routing`). Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider` (optional), `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `characters`, `chain`, `allowFallback`, `idempotencyKey` |
 | `finalize_draft` | Renders one Seedance 2.5 draft at 1080p. A new job and a separate charge. Do not resend the prompt or media. The length is the one saved on that draft; a different `durationSeconds` is refused. | `jobId` or `draftId`, `idempotencyKey` |
-| `get_job` | A job's state and, once saved, its outputs with download links and, for a scene with characters, `match`. A Seedance draft includes `draftId`. A job `generate` routed has `routing`, with `fallbackOccurred` and why. Can wait for a change, including a pending match score. | `jobId`, `waitSeconds` (0 to 25) |
+| `get_job` | A job's state and, once saved, its outputs with download links and, for a scene with characters, `match`. A Seedance draft includes `draftId`. A job `generate` routed has `routing`, with `fallbackOccurred` and why. `purged` lists older library files removed to make room for it. Can wait for a change, including a pending match score. | `jobId`, `waitSeconds` (0 to 25) |
 | `list_jobs` | The account's recent jobs, newest first, including ones started in the browser. | `state` (`active`, `needs_attention`, `finished` or `all`), `limit` (up to 100) |
 | `cancel_job` | Cancels a job that is still queued and releases its charge. | `jobId` |
 | `resume_job` | Tries again on a job that needs attention, when its `failureReason` can be fixed by trying again. At most three times. | `jobId` |
 | `dismiss_job` | Stops tracking a job that needs attention. The provider may still finish it and charge for it. | `jobId`, `remove` (also takes it off the list) |
-| `list_assets` | The library's saved images and videos, newest first, 50 at a time, with the prompt, provider and model that made each one, and `match` for results made with characters. | `kind`, `temporaryOnly`, `cursor` |
+| `list_assets` | The library's saved images and videos, newest first, 50 at a time, with the prompt, provider and model that made each one, and `match` for results made with characters. `recentlyPurged` lists files removed automatically in the last seven days. | `kind`, `temporaryOnly`, `cursor` |
 | `view_asset` | One saved file: an image inline as a WebP up to 1024 px plus a download link, or a video's download link. | `assetId` |
 | `delete_asset` | Permanently deletes a file from the library. Hidden unless you allowed it. | `assetId` |
 | `get_spend` | Account spend totals, this agent's limit and what is left, and optionally ledger entries and provider balances. | `entries` (up to 50), `balances` |
@@ -323,7 +329,7 @@ An HTTP 401 from the server is not a refusal. It means the connection was discon
 | `rate_limited` | Yes | This agent is calling too often. Wait `retryAfterSeconds`, then retry. |
 | `active_jobs` | No | The account already has 10 jobs running. Wait for one to finish (`list_jobs` with `state: "active"`), or cancel one. |
 | `service_capacity` | Yes | Background generation is busy for everyone. Try again shortly. |
-| `capacity` | No | Either the account's storage has no room for this job's output, or the job could not be started for another reason. Read the message: if it says the storage is full, delete files from the library or ask the person to; if it says to try again shortly, wait and retry once. |
+| `capacity` | No | Either the account's storage has no room for this job's output even after removing the oldest eligible files, or the job could not be started for another reason. Read the message: if it says the storage is full, the remaining files are too new or in use to remove automatically; delete files from the library or ask the person to. If it says to try again shortly, wait and retry once. |
 | `reserved_capacity` | No | Jobs in progress are holding the rest of the account's storage. Wait for them to finish. |
 | `temporary_results` | No | The account has results saved only temporarily because its storage was full. Download and delete them (`list_assets` with `temporaryOnly: true`), or wait for them to expire, before starting another job. |
 

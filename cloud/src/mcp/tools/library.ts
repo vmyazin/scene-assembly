@@ -2,6 +2,7 @@ import * as z from 'zod';
 import type { CloudAsset } from '../../../../lib/account/contracts';
 import { assetView, deleteAsset, getAsset, type AssetRow } from '../../assets';
 import { listAssets } from '../../job-routes';
+import { recentPurges } from '../../purge';
 import { mediaAccess } from '../../media';
 import { readAccountBilling } from '../../provider-billing';
 import { agentMatches, assetMatches, type AgentMatchView } from '../../scoring/scores';
@@ -62,14 +63,16 @@ export function describeMatches(match: readonly AgentMatchView[] | undefined): s
 export const listAssetsTool = defineTool({
   name: 'list_assets',
   title: 'List library files',
-  description: 'The account\'s saved images and videos, newest first, 50 at a time; pass nextCursor back as cursor for the next page. Each asset carries the request that made it (prompt, provider, model) and, when an agent started it, which one. A result made with characters has match: one entry per character with a 0 to 100 score, drifted, and status scored, pending or unavailable.',
+  description: 'The account\'s saved images and videos, newest first, 50 at a time; pass nextCursor back as cursor for the next page. Each asset carries the request that made it (prompt, provider, model) and, when an agent started it, which one. A result made with characters has match: one entry per character with a 0 to 100 score, drifted, and status scored, pending or unavailable. When the 1 GB library fills up, the oldest files are removed automatically (rated Good or Great last, never files under a day old); recentlyPurged lists those removed in the last week.',
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({ kind: z.enum(['image', 'video']).optional(), temporaryOnly: z.boolean().optional(), cursor: z.string().max(200).optional() }),
   async run(ctx, args) {
     const listed = await listAssets(ctx.env, ctx.agent.user_id, { kind: args.kind ?? null, cursor: args.cursor ?? null, temporaryOnly: args.temporaryOnly === true }, ctx.now());
-    const page = { ...listed, assets: await withAgentMatches(ctx.env, ctx.agent.user_id, listed.assets) };
-    return { structured: page, text: `${page.assets.length} of ${page.counts.all} files.${page.nextCursor ? ' More with cursor.' : ''}` };
+    // Files the library removed automatically in the last week to make room (cloud/src/purge.ts).
+    const recentlyPurged = await recentPurges(ctx.env, ctx.agent.user_id, ctx.now());
+    const page = { ...listed, assets: await withAgentMatches(ctx.env, ctx.agent.user_id, listed.assets), ...(recentlyPurged.length ? { recentlyPurged } : {}) };
+    return { structured: page, text: `${page.assets.length} of ${page.counts.all} files.${page.nextCursor ? ' More with cursor.' : ''}${recentlyPurged.length ? ` ${recentlyPurged.length} older file${recentlyPurged.length === 1 ? ' was' : 's were'} removed automatically this week to make room (recentlyPurged).` : ''}` };
   },
 });
 

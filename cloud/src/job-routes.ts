@@ -21,7 +21,10 @@ export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
   try{
     if(path==='/api/account/storage'&&request.method==='GET'){
       const storage=await env.DB.prepare('SELECT limit_bytes AS limitBytes, used_bytes AS usedBytes, reserved_bytes AS reservedBytes, active_jobs AS activeJobs FROM account_storage WHERE user_id = ?').bind(account.id).first();
-      return json({storage:storage||{limitBytes:1_000_000_000,usedBytes:0,reservedBytes:0,activeJobs:0}});
+      // For the library's auto-purge line: whether removed files have a Google Drive copy to
+      // be kept in. One primary-key read, so the library needs no second request for it.
+      const backup=await env.DB.prepare('SELECT 1 AS connected FROM account_backups WHERE user_id = ?').bind(account.id).first();
+      return json({storage:{...(storage||{limitBytes:1_000_000_000,usedBytes:0,reservedBytes:0,activeJobs:0}),backupConnected:Boolean(backup)}});
     }
     if(path==='/api/account/relaxed-consent'&&request.method==='POST'){
       const body=await request.json().catch(()=>null) as {ageConfirmed?: unknown; policyVersion?: unknown} | null;
