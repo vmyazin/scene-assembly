@@ -30,6 +30,7 @@ import type { AccountIdentity } from '@/store/useAccountStore';
 import { useAccountStore } from '@/store/useAccountStore';
 import { useAppStore } from '@/store/useAppStore';
 import { useGalleryStore } from '@/store/useGalleryStore';
+import { autoPurgeNote } from '@/lib/account/auto-purge';
 
 function RailLabel({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
   return (
@@ -291,6 +292,7 @@ export default function AccountConsole({
                   ? `${storage.activeJobs} unfinished ${storage.activeJobs === 1 ? 'job' : 'jobs'} · ${size(storage.reservedBytes)} reserved`
                   : `${size(storage.reservedBytes)} reserved for unfinished jobs`}
               </p>
+              <p className="mt-1 text-[11px] text-[var(--foreground-subtle)]">{autoPurgeNote(storage)}</p>
             </>
           ) : (
             <p className="mt-2 text-xs text-[var(--foreground-muted)]">Checking your storage…</p>

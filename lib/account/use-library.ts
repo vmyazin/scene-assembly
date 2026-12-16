@@ -12,7 +12,9 @@ import type { Rating, RatingFilter } from '@/lib/results/rating';
  *  page, because a job that never produced an asset cannot be an asset query. */
 export type LibraryKind = 'all' | 'image' | 'video' | 'temporary';
 
-export interface AccountStorage { limitBytes:number; usedBytes:number; reservedBytes:number; activeJobs:number }
+export interface AccountStorage { limitBytes:number; usedBytes:number; reservedBytes:number; activeJobs:number;
+  /** Whether Google Drive backup is connected, for the auto-purge line. Absent from an older Worker. */
+  backupConnected?:boolean }
 export function formatAccountBytes(bytes:number) {
   if(bytes===0)return '0 MB';
   if(bytes<1_000)return `${bytes} B`;
