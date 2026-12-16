@@ -18,6 +18,7 @@ import type { ChargeOutcome } from '../budget';
 import { ToolError } from '../errors';
 import type { ToolContext } from '../tool';
 import type { Env } from '../../security';
+import { FALLBACK_PRICE_CEILING } from '../routing/select';
 
 export const referenceSchema = z.union([
   z.object({ uploadId: z.string().min(1).max(128).describe('An id returned by add_reference.') }),
@@ -43,8 +44,8 @@ export const chainSchema = z.object({
 export type ChainInput = z.infer<typeof chainSchema>;
 
 export const requestShape = {
-  provider: z.enum(CLOUD_PROVIDERS).describe('A provider from list_models.'),
-  modelId: z.string().min(1).max(256).describe('The model id exactly as list_models gives it.'),
+  provider: z.enum(CLOUD_PROVIDERS).optional().describe('A provider from list_models. Leave it out to let Scene Assembly pick the cheapest connected provider that runs this model with these settings; the response\'s routing says which, at what price, and what else was compared.'),
+  modelId: z.string().min(1).max(256).describe('The model id exactly as list_models gives it. Without provider, a family id from list_models (for example "nano-banana-3") also works.'),
   mediaType: z.enum(['image', 'video']),
   inputMode: z.enum(['text', 'image', 'frames', 'reference', 'edit']).describe('One of the modes list_models lists for this model.'),
   prompt: z.string().min(1).max(20_000),
@@ -55,8 +56,11 @@ export const requestShape = {
   sourceVideo: referenceSchema.optional().describe('The clip to edit, in edit mode only.'),
   characters: z.array(castEntrySchema).max(MAX_CAST).optional().describe('The person\'s characters to put in the scene, in order, from list_characters. Writing @handle in the prompt does the same. Needs a model that get_character lists, in the inputMode it lists: "reference" for reference-image models, "edit" for edit models that take each character as an element (@Element1). Their images take the first reference slots, ahead of references.'),
   chain: chainSchema.optional().describe('Continue from an earlier shot (shot chaining): its last frame is checked against every character\'s master image and, if nobody has drifted, sent with this shot right after the character images. Reference mode only. Without characters or @handle, the earlier shot\'s characters and looks are used.'),
+  allowFallback: z.boolean().optional().describe(`If the chosen provider cannot accept the job (unreachable, overloaded or rate-limited before it starts), move it once to the next cheapest provider for the same model and settings that costs at most ${FALLBACK_PRICE_CEILING}x as much and is at least as reliable. On by default without provider, off by default with one.`),
 };
 export type RequestInput = z.infer<z.ZodObject<typeof requestShape>>;
+/** A request with its provider settled, by the agent or by the router. */
+export type RoutedInput = Omit<RequestInput, 'provider'> & { provider: NonNullable<RequestInput['provider']> };
 
 export interface PreparedRequest {
   request: CloudJobRequest; model: ModelDescriptor; mode: ModeDescriptor;
@@ -122,7 +126,7 @@ function castPicks(entries: readonly CastEntryInput[], characters: readonly Comp
  * Refusals keep today's codes: `not_found` for a character, `invalid_field`
  * for the rest, with the studio's own reason text.
  */
-async function compileCast(ctx: ToolContext, input: RequestInput, model: ModelDescriptor, mode: ModeDescriptor, available: () => Promise<{ provider: string; modelId: string }[]>, chain?: ResolvedChain): Promise<CompiledScene | null> {
+async function compileCast(ctx: ToolContext, input: RoutedInput, model: ModelDescriptor, mode: ModeDescriptor, available: () => Promise<{ provider: string; modelId: string }[]>, chain?: ResolvedChain): Promise<CompiledScene | null> {
   const prompt = input.prompt.trim();
   const mentions = promptMentions(prompt);
   // Most requests name no character: skip the read entirely.
@@ -285,7 +289,7 @@ export async function connectedProviders(env: Env, userId: string): Promise<stri
  * own validateRequest accepts it. Reference ids are placeholders until generate
  * resolves the real uploads.
  */
-export async function prepareRequest(ctx: ToolContext, input: RequestInput): Promise<PreparedRequest> {
+export async function prepareRequest(ctx: ToolContext, input: RoutedInput): Promise<PreparedRequest> {
   const { env, agent } = ctx;
   const provider = input.provider as AgentProvider;
   if (!enabledProviders(env).includes(provider)) throw new ToolError('provider_unavailable', `${providerLabel(provider)} is not available for background generation.`);

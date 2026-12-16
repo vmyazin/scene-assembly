@@ -6,6 +6,7 @@ import { captureFailureDetail, captureFailureReason, providerFailureReason } fro
 import { captureResult, type ProviderResult } from './assets';
 import { adapterFor, type GenerationAdapter, type ProviderHandle } from './providers';
 import { scoreAgentJob, wantsServerScore } from './scoring/client';
+import { moveToFallback } from './mcp/routing/fallback';
 import { admitAgentFill, fillOf } from './scoring/fill';
 
 export interface DurableStep {
@@ -23,14 +24,17 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
   try{
     // Saving persisted results needs neither a provider connection nor an
     // enabled submit adapter (both may have changed since generation finished).
-    const adapter=()=>override||adapterFor(env,job!.provider);
+    // Keyed on the row it is given: an agent's job can move to its fallback
+    // provider during submission (mcp/routing/fallback.ts), and every later
+    // step must then talk to the provider the row now names.
+    const adapter=(row:JobRow=job!)=>override||adapterFor(env,row.provider);
     await step.do('submit',SINGLE,async()=>{
       const current=await getJob(env,jobId);
       if(!current||['saved','failed','cancelled'].includes(current.state)||current.provider_task||current.result_json)return;
       // A synchronous response may have reached R2 before D1 was committed.
       // Recover that object even though repeating the paid call is forbidden.
-      if(current.state!=='queued' && adapter().recover){
-        const recovered=await adapter().recover!(env,current);
+      if(current.state!=='queued' && adapter(current).recover){
+        const recovered=await adapter(current).recover!(env,current);
         if(recovered){
           await env.DB.prepare("UPDATE account_jobs SET result_json=?,state='saving',updated_at=? WHERE id=? AND deleted=0 AND state NOT IN ('saved','failed','cancelled')").bind(JSON.stringify(recovered),Date.now(),jobId).run();
           return;
@@ -47,7 +51,7 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
       // and refused it is a different thing to read on the row than one that
       // was never reached. What the vendor said reaches D1 only through
       // `sanitizeProviderMessage`, and never the Workflow's own error store.
-      const result=await adapter().submit(env,current).catch(async error=>{
+      const submitted=async(row:JobRow,fallback:boolean):Promise<{handle?:ProviderHandle;result?:ProviderResult}|null>=>adapter(row).submit(env,row).catch(async error=>{
         const {reason,detail}=providerFailureReason(error);
         // Kie's create endpoint can return HTTP 200 with a validation error in
         // its envelope. The client preserves that code before the Workflow boundary.
@@ -55,9 +59,17 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
           await finishJob(env,jobId,'failed','provider_failed',{reason,detail});
           return null;
         }
+        // An agent's job may move once to the fallback generate chose, when the
+        // provider never reached a decision. Nothing was submitted, so this is
+        // still the one submission; see mcp/routing/fallback.ts for the rule.
+        if(fallback){
+          const moved=await moveToFallback(env,row,error).catch(()=>null);
+          if(moved){job=moved;return submitted(moved,false);}
+        }
         await recordFailure(env,jobId,reason,detail).catch(()=>{});
         throw new Error('Provider submission could not be confirmed');
       });
+      const result=await submitted(current,true);
       if(result === null)return;
       if(!result.handle&&!result.result)throw new Error('submission_ambiguous');
       await env.DB.prepare("UPDATE account_jobs SET provider_task = ?, result_json = ?, state = ?, updated_at = ? WHERE id = ? AND deleted = 0 AND state NOT IN ('saved','failed','cancelled')")
@@ -71,7 +83,7 @@ export async function runGeneration(env:Env,jobId:string,step:DurableStep,overri
       const outcome=await step.do(`poll-${attempt}`,SAFE,async()=>{
         const current=await getJob(env,jobId);if(!current)return 'deleted';
         if(['saved','failed','cancelled'].includes(current.state))return 'terminal';
-        const status=await adapter().poll(env,current,JSON.parse(current.provider_task!) as ProviderHandle).catch(async error=>{
+        const status=await adapter(current).poll(env,current,JSON.parse(current.provider_task!) as ProviderHandle).catch(async error=>{
           const {reason,detail}=providerFailureReason(error);
           await recordFailure(env,jobId,reason,detail).catch(()=>{});
           throw new Error('Provider status could not be read');

@@ -187,6 +187,10 @@ CREATE INDEX IF NOT EXISTS account_character_media_remote ON account_character_m
  *  A column added after account_agents' first creation, so it is its own statement: 0013 stays as production applied it. */
 export const AGENT_CHARACTER_EDITS_SCHEMA = 'ALTER TABLE account_agents ADD COLUMN allow_character_edits INTEGER NOT NULL DEFAULT 0;';
 
+/** An agent job's routing record (cost-aware provider choice and its one fallback).
+ *  The same statement as migrations/0020_job_routing.sql. */
+export const JOB_ROUTING_SCHEMA = 'ALTER TABLE account_jobs ADD COLUMN routing_json TEXT;';
+
 /** Automatic Google Drive backup (docs/claude/specs/2026-12-11-google-drive-backup-design.md).
  *  The same text as migrations/0019_google_drive_backup.sql, held together by
  *  tests/backup-schema.test.ts. Comments avoid the statement separator. */
@@ -248,7 +252,7 @@ CREATE INDEX IF NOT EXISTS account_backup_items_conn ON account_backup_items(use
 /** Every CREATE statement; `bootstrapLocalSchema` runs these on each start, then adds the later columns one by one. */
 const CREATE_LOCAL_SCHEMA = `${BASE_LOCAL_SCHEMA}\n${AGENT_SCHEMA}\n${CHARACTER_SCHEMA}\n${CHARACTER_MEDIA_SCHEMA}\n${BACKUP_SCHEMA}`;
 /** A fresh database, as every test opens one: the tables, then the columns added since. */
-export const LOCAL_SCHEMA = `${CREATE_LOCAL_SCHEMA}\n${AGENT_CHARACTER_EDITS_SCHEMA}`;
+export const LOCAL_SCHEMA = `${CREATE_LOCAL_SCHEMA}\n${AGENT_CHARACTER_EDITS_SCHEMA}\n${JOB_ROUTING_SCHEMA}`;
 
 /** Upgrade existing local databases without resetting accounts or saved work.
  *  `CREATE TABLE IF NOT EXISTS` above is a no-op on a database that already has
@@ -271,6 +275,9 @@ export async function bootstrapLocalSchema(db: D1Database) {
   }
   if (!jobs.results.some(column => column.name === 'agent_id')) {
     await db.prepare('ALTER TABLE account_jobs ADD COLUMN agent_id TEXT').run();
+  }
+  if (!jobs.results.some(column => column.name === 'routing_json')) {
+    await db.prepare(JOB_ROUTING_SCHEMA.replace(/;$/, '')).run();
   }
   const assets = await db.prepare('PRAGMA table_info(account_assets)').all<{ name: string }>();
   if (!assets.results.some(column => column.name === 'rating')) {

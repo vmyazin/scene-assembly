@@ -116,9 +116,26 @@ Each step is one tool call. The arguments are examples.
    { "assetId": "<outputs[0].assetId from get_job>" }
    ```
 
+### Cheapest provider and fallback
+
+Many models are sold by more than one provider. Nano Banana 3, for example, runs on Atlas Cloud, CometAPI, fal.ai, Google Gemini, Kie.ai and Runware, at different prices. Leave out `provider` on `estimate_cost` and `generate` and Scene Assembly runs the job on the cheapest connected provider that can make the same output:
+
+```json
+{ "modelId": "nano-banana-3", "mediaType": "image", "inputMode": "text", "prompt": "A paper kite over a harbour at dawn", "values": { "aspectRatio": "16:9", "resolution": "2K" }, "idempotencyKey": "harbour-kite-2" }
+```
+
+- **`modelId`** is any provider's model id from `list_models`, or the model's `family` id (`list_models` gives one for every model). `families` in `list_models` lists, for each model more than one of your providers sells, its routes cheapest first at default settings.
+- **Settings** may use any provider's names (`aspectRatio` or `aspect_ratio`, `resolution` or `imageSize`, `size: "720p · 16:9"` or `size` and `aspectRatio`, `durationSeconds` or `duration`). Every route is priced for the same output: the same size, length, ratio and sound. A route that cannot make that output, or does not have a setting you passed, is left out and listed with the reason. A setting only one provider has (a thinking level, a seed) keeps the job on that provider.
+- **Prices** are the ones the spend ledger uses, at the moment of the call, so a dated sale wins while it runs and stops winning when it ends. Where a provider reports its price only after the run (Runware) or never (Kie.ai), the route is ranked by its published list price (`priceBasis: "list"`) and runs only if you allowed models without a published price.
+- **`routing`** in the response names the `chosen` route with its price, every route compared (`alternatives`, ranked, with prices, reliability and any open sale), and the `fallback`.
+- **Fallback.** If the chosen provider cannot accept the job (no response, a timeout, rate limiting or a server error, before it starts), the job moves once to the fallback route: the next cheapest one that costs at most 1.5 times as much and is at least as reliable. There is no fallback for a refusal (bad settings, the content filter), for a job the provider has already started, or beyond 1.5 times the price. The spend limit holds only the route that runs, and it must still fit; the failed attempt is not charged. `get_job` reports `routing.fallbackOccurred` and why. Pass `allowFallback: false` to turn it off.
+- **Naming a provider** keeps the job on it, exactly as before. `routing` still shows the other routes and what they cost. Add `allowFallback: true` to allow one fallback from it.
+- A provider that failed on its own side on two or more of your recent jobs (at least half of them in the last day) is passed over for the next cheapest one within 1.5 times the price.
+- Characters and chained shots are compiled for one model, so they never fall back.
+
 ### Idempotency
 
-The `idempotencyKey` is any string you choose, up to 200 characters, and it belongs to this agent only. Reuse the key when you retry the same request, for example after a timeout: you get the same job back and are not charged again. A new key, or no key at all, starts a new job and a new charge. Reusing a key with a different request, or with a job that was removed, is refused with `token_conflict`. If the first call with a key is still starting, a second one is refused with `request_in_progress`; wait a few seconds and retry, or call `list_jobs`. Both refusals are described under [Errors](#idempotency-2).
+The `idempotencyKey` is any string you choose, up to 200 characters, and it belongs to this agent only. Reuse the key when you retry the same request, for example after a timeout: you get the same job back and are not charged again. A new key, or no key at all, starts a new job and a new charge. Reusing a key with a different request, or with a job that was removed, is refused with `token_conflict`. A request without `provider` is the same request when its fields are the same, even if a different provider is now cheapest or the job has moved to its fallback: you get the job that already started. If the first call with a key is still starting, a second one is refused with `request_in_progress`; wait a few seconds and retry, or call `list_jobs`. Both refusals are described under [Errors](#idempotency-2).
 
 ## References
 
@@ -230,16 +247,16 @@ The server offers 18 tools. `delete_asset` is offered only when you allowed the 
 
 | Tool | What it does | Key inputs |
 | --- | --- | --- |
-| `list_models` | Models your connected providers can run. Filter by provider or model to get each mode's settings. | `provider`, `modelId`, `mediaType`, `inputMode` (all optional) |
+| `list_models` | Models your connected providers can run, each with its `family`, and `families`: each model more than one provider sells, its routes cheapest first. Filter by provider or model (or family id) to get each mode's settings. | `provider`, `modelId`, `mediaType`, `inputMode` (all optional) |
 | `list_characters` | The account's characters, with handles, looks, how many views each has, and a short-lived thumbnail link. | None |
 | `get_character` | One character in full, its master inline, and the connected models that can take it. With "Allow changing characters", also its empty angles and the fill models with their price. | `characterId` or `handle` |
 | `add_character_view` | Adds a library image to an empty angle of a character, only if it matches the master image. Hidden unless you allowed changing characters. | `characterId` or `handle`, `slot`, `assetId` |
 | `fill_character_angle` | Draws an empty angle with an image model and charges it to the agent's limit; it joins only if it matches the master image. Hidden unless you allowed changing characters. | `characterId` or `handle`, `slot`, `provider` and `modelId` (optional), `idempotencyKey` |
-| `estimate_cost` | Prices a request and checks it against the agent's limit, without running it. With characters, also returns the compiled prompt and which image goes in which slot. | The same fields as `generate` |
+| `estimate_cost` | Prices a request and checks it against the agent's limit, without running it. Without `provider`, shows the route `generate` would choose and every route compared (`routing`). With characters, also returns the compiled prompt and which image goes in which slot. | The same fields as `generate` |
 | `add_reference` | Stages a reference image, reference video, reference audio, or a source video for edit mode (from a file, a link, or a section of a YouTube video), and returns an `uploadId`. | `url`, `upload` with `mimeType` and `bytes`, or `youtube` with `url`, `startSeconds` and `endSeconds` |
-| `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider`, `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `characters`, `chain`, `idempotencyKey` |
+| `generate` | Starts an image or video job and charges its estimate to the agent's limit. Returns at once. Without `provider`, runs on the cheapest connected provider for that model and those settings, with one fallback (`routing`). Seedance 2.5 draft is `values.draft: true` and is off unless you set it. | `provider` (optional), `modelId`, `mediaType`, `inputMode`, `prompt`, `values`, `references`, `referenceVideos`, `referenceAudios`, `sourceVideo`, `characters`, `chain`, `allowFallback`, `idempotencyKey` |
 | `finalize_draft` | Renders one Seedance 2.5 draft at 1080p. A new job and a separate charge. Do not resend the prompt or media. The length is the one saved on that draft; a different `durationSeconds` is refused. | `jobId` or `draftId`, `idempotencyKey` |
-| `get_job` | A job's state and, once saved, its outputs with download links and, for a scene with characters, `match`. A Seedance draft includes `draftId`. Can wait for a change, including a pending match score. | `jobId`, `waitSeconds` (0 to 25) |
+| `get_job` | A job's state and, once saved, its outputs with download links and, for a scene with characters, `match`. A Seedance draft includes `draftId`. A job `generate` routed has `routing`, with `fallbackOccurred` and why. Can wait for a change, including a pending match score. | `jobId`, `waitSeconds` (0 to 25) |
 | `list_jobs` | The account's recent jobs, newest first, including ones started in the browser. | `state` (`active`, `needs_attention`, `finished` or `all`), `limit` (up to 100) |
 | `cancel_job` | Cancels a job that is still queued and releases its charge. | `jobId` |
 | `resume_job` | Tries again on a job that needs attention, when its `failureReason` can be fixed by trying again. At most three times. | `jobId` |

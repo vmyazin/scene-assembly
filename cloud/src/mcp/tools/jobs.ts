@@ -3,7 +3,7 @@ import * as z from 'zod';
 import { jobInputIds, type CloudJobRequest, type CloudJobState } from '../../../../lib/account/contracts';
 import { estimateCloudJob } from '../../../../lib/spend/estimate';
 import { jobAssets } from '../../assets';
-import { acceptJob, AccountError, cancelQueuedJob, dismissAttentionJob, dispatchJob, getJob, jobView, resultDraftId, type JobRow } from '../../jobs';
+import { acceptJob, AccountError, assertProviderInputs, cancelQueuedJob, dismissAttentionJob, dispatchJob, getJob, jobView, resultDraftId, type JobRow } from '../../jobs';
 import { enabledProviders, validateRequest } from '../../providers';
 import { isSeedance25, seedanceDraftSeconds, seedanceFinalizeValuesError } from '../../../../lib/providers/seedance-draft';
 import { listJobs, resumeJob } from '../../job-routes';
@@ -16,8 +16,9 @@ import { defineTool, type ToolContext } from '../tool';
 import { copyCastViews, resolveReferences, stageChainFrame } from './references';
 import { describeMatches, rowMatches } from './library';
 import { fillView } from '../../scoring/fill';
-import { budgetRefusal, connectedProviders, prepareRequest, requestShape } from './request';
-import { priceEditSource } from './source-duration';
+import { budgetRefusal, connectedProviders, requestShape } from './request';
+import { planRoute, routingIntent, type RoutingPlan } from '../routing/plan';
+import { parseRouting, recordSentence, recordView, routingRecord, routingSentence, routingView } from '../routing/record';
 
 const TERMINAL: CloudJobState[] = ['saved', 'failed', 'cancelled'];
 const POLL_MS = 2000;
@@ -41,21 +42,35 @@ function sameRun(saved: CloudJobRequest, next: CloudJobRequest) {
   return shape(saved) === shape(next);
 }
 
-async function started(ctx: ToolContext, job: JobRow, estimate: ReturnType<typeof estimateCloudJob>) {
+async function started(ctx: ToolContext, job: JobRow, estimate: ReturnType<typeof estimateCloudJob>, plan?: RoutingPlan) {
   const budget = await budgetStatus(ctx.env, ctx.agent, ctx.now());
+  // A fresh job reports the plan it was routed by; a resumed one, what it kept.
+  const kept = plan ? null : parseRouting(job.routing_json);
+  const routing = plan ? routingView(plan) : kept ? recordView(kept, job.provider) : undefined;
   return {
-    structured: { job: jobView(job), estimate: { costUsd: estimate.costUsd, confidence: estimate.confidence }, budget },
-    text: `Job ${job.id} is ${job.state}. Call get_job with waitSeconds to follow it.`,
+    structured: { job: jobView(job), estimate: { costUsd: estimate.costUsd, confidence: estimate.confidence }, budget, ...(routing ? { routing } : {}) },
+    text: `Job ${job.id} is ${job.state}. Call get_job with waitSeconds to follow it.${plan ? ` ${routingSentence(plan)}` : kept ? recordSentence(kept) : ''}`,
   };
 }
 
 /** Shared by the up-front existing-token lookup and the reserveCharge
  *  created:false path: a job already sitting under this token is either the
  *  exact same run (resume it) or a genuine conflict (refuse either way). */
-function resumeExistingJob(ctx: ToolContext, job: JobRow, request: CloudJobRequest, estimate: ReturnType<typeof estimateCloudJob>) {
+function resumeExistingJob(ctx: ToolContext, job: JobRow, request: CloudJobRequest, estimate: ReturnType<typeof estimateCloudJob>, intent?: string) {
   if (job.deleted) throw new AccountError('That idempotencyKey belongs to a job that was removed. Use a new idempotencyKey.', 409, 'token_conflict');
-  if (!sameRun(JSON.parse(job.request_json), request)) throw new AccountError('Submission token already used.', 409, 'token_conflict');
+  if (!isSameRun(job, request, intent)) throw new AccountError('Submission token already used.', 409, 'token_conflict');
   return started(ctx, job, estimate);
+}
+
+/**
+ * An auto-routed run is the same run when the agent asked for the same thing:
+ * the route may differ between two calls (a sale ended) or after a fallback.
+ * Otherwise the request as it was accepted, before any fallback replaced it.
+ */
+function isSameRun(job: JobRow, request: CloudJobRequest, intent?: string): boolean {
+  const routing = parseRouting(job.routing_json);
+  if (intent && routing?.intent) return routing.intent === intent;
+  return sameRun(routing?.attempt?.from.request ?? JSON.parse(job.request_json), request);
 }
 
 /** True when `job`'s own saved request uses any upload id in `copiedIds` — ids
@@ -69,7 +84,11 @@ function jobUsesAnyOf(job: JobRow, copiedIds: string[]): boolean {
   return copiedIds.some(id => used.has(id));
 }
 
-interface StagedRequest { request: CloudJobRequest; copiedIds: string[]; ownJob?: (job: JobRow) => boolean }
+interface StagedRequest {
+  request: CloudJobRequest; copiedIds: string[]; ownJob?: (job: JobRow) => boolean;
+  /** `account_jobs.routing_json` for a routed generate (mcp/routing/record.ts). */
+  routing?: string;
+}
 
 /**
  * The reservation, accept, and failure protocol shared by generate and
@@ -91,16 +110,18 @@ export async function submitPrepared(
   estimate: ReturnType<typeof estimateCloudJob>,
   idempotencyKey: string | undefined,
   materialize: () => Promise<StagedRequest>,
+  plan?: RoutingPlan,
 ) {
   const { env, agent } = ctx;
+  const intent = plan?.intent;
   const token = await agentJobToken(agent.id, idempotencyKey);
   const existing = await env.DB.prepare('SELECT * FROM account_jobs WHERE user_id = ? AND request_token = ?').bind(agent.user_id, token).first<JobRow>();
-  if (existing) return resumeExistingJob(ctx, existing, request, estimate);
+  if (existing) return resumeExistingJob(ctx, existing, request, estimate, intent);
   const outcome = await reserveCharge(env, agent, token, estimate, ctx.now());
   if (!outcome.ok) throw budgetRefusal(outcome, estimate);
   if (!outcome.created) {
     const job = await env.DB.prepare('SELECT * FROM account_jobs WHERE user_id = ? AND request_token = ?').bind(agent.user_id, token).first<JobRow>();
-    if (job) return resumeExistingJob(ctx, job, request, estimate);
+    if (job) return resumeExistingJob(ctx, job, request, estimate, intent);
     throw new AccountError('A request with this idempotencyKey is still starting. Retry in a few seconds, or call list_jobs.', 425, 'request_in_progress');
   }
 
@@ -115,7 +136,7 @@ export async function submitPrepared(
 
   let job: JobRow;
   try {
-    job = await acceptJob(env, agent.user_id, token, staged.request, agent.id);
+    job = await acceptJob(env, agent.user_id, token, staged.request, agent.id, staged.routing ?? null);
   } catch (error) {
     let reread: JobRow | null;
     try {
@@ -126,11 +147,11 @@ export async function submitPrepared(
     if (reread && owns(reread)) {
       await attachCharge(env, token, reread.id);
       if (!reread.dispatched) await dispatchJob(env, reread).catch(() => {});
-      return started(ctx, (await getJob(env, reread.id, agent.user_id)) ?? reread, estimate);
+      return started(ctx, (await getJob(env, reread.id, agent.user_id)) ?? reread, estimate, plan);
     }
     if (reread) {
       if (staged.copiedIds.length) await discardUploads(env, agent.user_id, staged.copiedIds).catch(() => {});
-      if (sameRun(JSON.parse(reread.request_json), request)) return started(ctx, reread, estimate);
+      if (isSameRun(reread, request, intent)) return started(ctx, reread, estimate);
       throw error;
     }
     if (outcome.created) await dropCharge(env, token).catch(() => {});
@@ -140,7 +161,7 @@ export async function submitPrepared(
 
   await attachCharge(env, token, job.id);
   if (!job.dispatched) await dispatchJob(env, job).catch(() => {});
-  return started(ctx, (await getJob(env, job.id, agent.user_id)) ?? job, estimate);
+  return started(ctx, (await getJob(env, job.id, agent.user_id)) ?? job, estimate, plan);
 }
 
 export const generate = defineTool({
@@ -153,10 +174,21 @@ export const generate = defineTool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   input: z.object({ ...requestShape, idempotencyKey: z.string().min(1).max(200).optional() }),
   async run(ctx, args) {
-    const prepared = await prepareRequest(ctx, args);
-    // Measured before the reserve. An agent-supplied length is only a check.
-    const request = await priceEditSource(ctx, prepared.request, args.sourceVideo);
-    const estimate = estimateCloudJob(request);
+    // Without a provider, an auto-routed retry of a key that already started a
+    // job is that job, whatever the cheapest route is now: answer before routing.
+    if (!args.provider && args.idempotencyKey) {
+      const existing = await agentJobFor(ctx, args.idempotencyKey);
+      const kept = existing && !existing.deleted ? parseRouting(existing.routing_json) : null;
+      if (existing && kept?.intent && kept.intent === await routingIntent(args)) {
+        return started(ctx, existing, estimateCloudJob(JSON.parse(existing.request_json) as CloudJobRequest, ctx.now()));
+      }
+    }
+    // The cheapest route that runs these settings, or the one the agent named.
+    // Edit sources are measured inside, before any reserve; an agent-supplied length is only a check.
+    const plan = await planRoute(ctx, args);
+    const prepared = plan.chosen.prepared;
+    const request = plan.chosen.request;
+    const estimate = estimateCloudJob(request, ctx.now());
     if (request.inputMode === 'edit' && request.values.draft === true && isSeedance25(request.modelId) && estimate.costUsd === null) {
       throw new ToolError('invalid_field', 'This Seedance draft could not be priced from the source clip, so it was not reserved.', { field: 'sourceVideo' });
     }
@@ -174,19 +206,41 @@ export const generate = defineTool({
         await discardUploads(ctx.env, ctx.agent.user_id, [...castIds, ...frameIds]);
         throw error;
       }
+      const staged = (route: CloudJobRequest): CloudJobRequest => ({
+        ...route,
+        referenceIds: [...castIds, ...frameIds, ...references.referenceIds],
+        ...(references.sourceVideoId ? { sourceVideoId: references.sourceVideoId } : {}),
+        ...(references.referenceVideoIds.length ? { referenceVideoIds: references.referenceVideoIds } : {}),
+        ...(references.referenceAudioIds.length ? { referenceAudioIds: references.referenceAudioIds } : {}),
+      });
       return {
-        request: {
-          ...request,
-          referenceIds: [...castIds, ...frameIds, ...references.referenceIds],
-          ...(references.sourceVideoId ? { sourceVideoId: references.sourceVideoId } : {}),
-          ...(references.referenceVideoIds.length ? { referenceVideoIds: references.referenceVideoIds } : {}),
-          ...(references.referenceAudioIds.length ? { referenceAudioIds: references.referenceAudioIds } : {}),
-        },
+        request: staged(request),
         copiedIds: [...castIds, ...frameIds, ...references.copiedIds],
+        routing: JSON.stringify(await stagedRouting(ctx, plan, staged)),
       };
-    });
+    }, plan);
   },
 });
+
+/**
+ * The routing record, with the fallback route holding the same staged inputs
+ * as the chosen one and held to acceptJob's provider checks now, so the
+ * Workflow never switches to a route acceptJob would have refused. A fallback
+ * that fails them is dropped, and the record says why.
+ */
+async function stagedRouting(ctx: ToolContext, plan: RoutingPlan, staged: (route: CloudJobRequest) => CloudJobRequest) {
+  const fallback = plan.fallback.route;
+  if (!fallback) return routingRecord(plan, null, plan.fallback.reason);
+  const request = staged(fallback.request);
+  try {
+    const measured = await assertProviderInputs(ctx.env, ctx.agent.user_id, request);
+    const stored = typeof measured === 'number' ? { ...request, values: { ...request.values, sourceDurationSeconds: measured } } : request;
+    return routingRecord(plan, stored, plan.fallback.reason);
+  } catch (error) {
+    const why = error instanceof AccountError ? error.message : 'Its input checks failed.';
+    return routingRecord(plan, null, `The fallback route cannot take these inputs: ${why}`);
+  }
+}
 
 export const finalizeDraft = defineTool({
   name: 'finalize_draft',
@@ -288,7 +342,7 @@ function costliestFinalizeMode(modelId: string, draftId: string): CloudJobReques
 export const getJobTool = defineTool({
   name: 'get_job',
   title: 'Get a job',
-  description: 'A job\'s state and, once it is saved, its outputs with download links that expire in a few minutes. An output made with characters has match: per character a 0 to 100 score, drifted, and status scored, pending or unavailable. A fill_character_angle job also has fill: whether the image was added to the character (added, pending, refused, not_added or removed) and why. Pass waitSeconds (up to 25) to hold the call until the state changes, instead of polling; for a job already saved with a pending score, until the score arrives.',
+  description: 'A job\'s state and, once it is saved, its outputs with download links that expire in a few minutes. A job generate routed has routing: the route it was given, its fallback, and fallbackOccurred with why when the first provider could not accept it. An output made with characters has match: per character a 0 to 100 score, drifted, and status scored, pending or unavailable. A fill_character_angle job also has fill: whether the image was added to the character (added, pending, refused, not_added or removed) and why. Pass waitSeconds (up to 25) to hold the call until the state changes, instead of polling; for a job already saved with a pending score, until the score arrives.',
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({ jobId: z.string().min(1).max(64), waitSeconds: z.number().int().min(0).max(25).optional() }),
@@ -325,9 +379,11 @@ export const getJobTool = defineTool({
       return { assetId: asset.id, kind: asset.kind, mimeType: asset.mime_type, bytes: asset.bytes, ...(match ? { match } : {}), downloadUrl: access.url, expiresAt: access.expiresAt };
     }));
     const fill = await fillView(ctx.env, job, assets);
+    // How an agent's job chose its provider, and whether it moved to its fallback.
+    const kept = parseRouting(job.routing_json);
     return {
-      structured: { job: jobView(job), outputs, ...(fill ? { fill } : {}) },
-      text: `${fill ? `${fill.message} ` : ''}${job.state === 'saved' ? `Job ${job.id} is saved with ${outputs.length} output${outputs.length === 1 ? '' : 's'}. Call view_asset to look at one.` : `Job ${job.id} is ${job.state}.`}${jobView(job).draftId ? ` draftId is ${jobView(job).draftId}. Call finalize_draft to render it at 1080p; that is a separate charge.` : ''}${outputs.map(output => describeMatches(output.match)).join('')}`,
+      structured: { job: jobView(job), outputs, ...(fill ? { fill } : {}), ...(kept ? { routing: recordView(kept, job.provider) } : {}) },
+      text: `${kept?.attempt ? `${recordSentence(kept).trim()} ` : ''}${fill ? `${fill.message} ` : ''}${job.state === 'saved' ? `Job ${job.id} is saved with ${outputs.length} output${outputs.length === 1 ? '' : 's'}. Call view_asset to look at one.` : `Job ${job.id} is ${job.state}.`}${jobView(job).draftId ? ` draftId is ${jobView(job).draftId}. Call finalize_draft to render it at 1080p; that is a separate charge.` : ''}${outputs.map(output => describeMatches(output.match)).join('')}`,
       content: outputs.map(output => ({ type: 'resource_link' as const, uri: output.downloadUrl, name: output.assetId, mimeType: output.mimeType })),
     };
   },

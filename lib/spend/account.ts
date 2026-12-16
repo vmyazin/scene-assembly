@@ -11,6 +11,7 @@ import { falDurationSeconds } from '../fal/pricing';
 import { findModel, generatedEditSeconds } from '../providers/catalog';
 import { withModelSale } from '../providers/model-promotions';
 import { seedanceCatalogFigure } from '../providers/seedance-draft';
+import type { ProviderId } from '../providers/types';
 import { excerpt, type SpendEntry } from './ledger';
 import {
   resolveCatalogRate,
@@ -147,6 +148,20 @@ export function buildAccountSpendEntry(args: BuildAccountSpendEntryArgs): Accoun
     return { ...base, ...unknownFigure('catalog-rate', 'This job used your provider credentials, but no per-job billing amount was returned.') };
   }
 
+  return { ...base, ...catalogRateFigure(request as CloudJobRequest & { provider: ProviderId }, outputs, args.pricedAt ?? args.at) };
+}
+
+/**
+ * The published catalog rate for an aggregator job (Atlas, PiAPI, Comet, and
+ * Runware's list price), as the ledger files it for the first three.
+ *
+ * Split out of `buildAccountSpendEntry` so the agent router can read Runware's
+ * list price through the same resolver instead of a second price table. The
+ * ledger itself never sends Runware here: Runware's ledger figure waits for the
+ * cost the provider reports. Runware images read `values.resolution` the way
+ * Atlas does, which only the list price path can reach.
+ */
+export function catalogRateFigure(request: CloudJobRequest & { provider: ProviderId }, outputs = 1, pricedAt = Date.now()): SpendFigure {
   const model = findModel(request.provider, request.modelId);
   const edit = request.inputMode === 'edit';
   const sourceDuration = typeof request.values.sourceDurationSeconds === 'number' ? request.values.sourceDurationSeconds : undefined;
@@ -172,30 +187,28 @@ export function buildAccountSpendEntry(args: BuildAccountSpendEntryArgs): Accoun
   // the same way PiAPI renders 1K. Leaving the size blank prices that render
   // as unknown.
   // Comet's Nano Banana 3 lists tiers the same way; its other image models
-  // list none and keep their unpriced `metered` entry.
-  const tieredComet = request.provider === 'comet' && Boolean(model?.sizes?.length);
+  // list none and keep their unpriced `metered` entry. Runware's tiered image
+  // models (list price only; see above) read their tier the same way.
+  const tieredComet = (request.provider === 'comet' || request.provider === 'runware') && Boolean(model?.sizes?.length);
   const imageResolution = request.mediaType === 'image' && (request.provider === 'piapi' || request.provider === 'atlas' || tieredComet)
     ? (typeof request.values.resolution === 'string'
       ? request.values.resolution
       : request.provider === 'piapi' ? '1K' : model?.sizes?.[0]?.label)
     : undefined;
-  const resolved = resolveCatalogRate(withModelSale(model, args.pricedAt ?? args.at), duration, outputs, {
+  const resolved = resolveCatalogRate(withModelSale(model, pricedAt), duration, outputs, {
     audio: request.values.audio === true,
     size: imageResolution ?? (typeof request.values.size === 'string' ? request.values.size : undefined),
     inputImages: request.referenceIds.length,
     inputMode: request.inputMode,
     draft: request.values.draft === true,
-    pricedAt: args.pricedAt ?? args.at,
+    pricedAt,
   });
-  if (resolved.costUsd !== null) return { ...base, ...resolved };
+  if (resolved.costUsd !== null) return resolved;
   const perSecond = (edit ? model?.videoEdit?.rate : model?.rate)?.per === 'second';
-  return {
-    ...base,
-    ...withNote(
-      resolved,
-      resolved.note ?? (perSecond
-        ? 'The published per-second rate cannot be applied without a saved duration.'
-        : 'The provider catalog does not publish a rate for this model.')
-    ),
-  };
+  return withNote(
+    resolved,
+    resolved.note ?? (perSecond
+      ? 'The published per-second rate cannot be applied without a saved duration.'
+      : 'The provider catalog does not publish a rate for this model.')
+  );
 }

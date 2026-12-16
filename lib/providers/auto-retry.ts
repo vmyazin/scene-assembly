@@ -2,26 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { classifyFailure } from '@/lib/moderation/classify';
-import { isRetryableStatus, routeStatus } from './route-error';
+// The rule itself is shared with the Worker's agent fallback; re-exported so
+// every workspace keeps importing it from here.
+export { isRetryableFailure } from './retryable-failure';
 
 /** How long a failed submission waits before it is sent again on its own. */
 export const AUTO_RETRY_DELAY_SECONDS = 10;
 /** Automatic attempts made after the one the user asked for. */
 export const AUTO_RETRY_LIMIT = 5;
-
-export function isRetryableFailure(error: unknown): boolean {
-  // A content filter has already decided. Sending it again spends another
-  // attempt on the same refusal, so policy and floor messages are never
-  // retried even when a provider wraps them in a 500.
-  const message = error instanceof Error ? error.message : '';
-  const kind = classifyFailure(message).kind;
-  if (kind === 'policy' || kind === 'floor') return false;
-  const status = routeStatus(error);
-  if (status !== undefined) return isRetryableStatus(status);
-  // fetch() rejects with a TypeError when the request never left the machine.
-  return error instanceof TypeError;
-}
 
 export interface PendingRetry {
   /** 1-based, counted against AUTO_RETRY_LIMIT. */
