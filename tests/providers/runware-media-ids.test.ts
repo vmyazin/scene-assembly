@@ -37,6 +37,7 @@ describe('media ids in the catalog', () => {
       'runware/bytedance:seedance@2.5/reference',
       'runware/heygen:video@1.0/reference',
       'runware/klingai:kling-video@4.0-flash/reference',
+      'runware/pixverse:pixverse@7/reference',
     ]);
   });
 });

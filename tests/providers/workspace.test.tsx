@@ -215,7 +215,8 @@ describe('ProviderVideoWorkspace', () => {
     fireEvent.change(screen.getByLabelText('Search compatible models'), { target: { value: 'pixverse' } });
 
     const options = within(screen.getByRole('listbox', { name: 'Model' })).getAllByRole('option');
-    expect(options).toHaveLength(1);
+    expect(options).toHaveLength(2);
     expect(options[0]).toHaveAccessibleName('PixVerse V5 Fast');
+    expect(options[1]).toHaveAccessibleName('PixVerse V7');
   });
 });

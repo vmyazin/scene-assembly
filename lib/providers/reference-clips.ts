@@ -183,6 +183,40 @@ export const LTX_23_PRO_AUDIO_CLIPS: ReferenceClipsCapability = {
   },
 };
 
+/**
+ * Runware PixVerse V7, read 2026-12-17 from the model's `schema.json`
+ * (`inputs`, `x-constraints`, `x-modes`). `inputs.referenceVideos` up to 5,
+ * each at most 50 MiB, at least 3 s, at most 3839 px on either side, 30 s
+ * together; `inputs.referenceAudios` up to 5, each at most 15 MiB and at
+ * least 3 s, 30 s together. Every combination of reference images, videos and
+ * audio is an `x-modes` entry, so any one list may be the only reference.
+ * Each item is sent as `{video, tag}` / `{audio, tag}` (lib/providers/runware.ts).
+ *
+ * Bytes are the vendor's where they are under the app's caps (video 50 MiB,
+ * under 100 MB) and the app's where they are not (audio 15 MB, under the
+ * vendor's 15 MiB). No single-clip ceiling is published beyond the 30 s total,
+ * so `maxSeconds` is that total. No combined file count, no pixel floor, ratio
+ * or frame-rate bound is published, so none is invented (the `minEdge` of 1
+ * only lets `maxEdge` be checked; the probe needs both).
+ */
+export const PIXVERSE_V7_REFERENCE_CLIPS: ReferenceClipsCapability = {
+  // Reference mode only: "frameImages cannot be combined with" any reference
+  // list, and a clip in Text mode would be a reference run the Text tray hides.
+  modes: ['reference'],
+  audioRequiresVisual: false,
+  video: {
+    max: 5, minSeconds: 3, maxSeconds: 30, maxTotalSeconds: 30,
+    maxBytes: Math.min(REFERENCE_VIDEO_MAX_BYTES, 50 * 1024 * 1024),
+    accept: REFERENCE_VIDEO_MIMES, formatsLabel: 'MP4 or MOV', token: 'Video',
+    minEdge: 1, maxEdge: 3839,
+  },
+  audio: {
+    max: 5, minSeconds: 3, maxSeconds: 30, maxTotalSeconds: 30,
+    maxBytes: Math.min(REFERENCE_AUDIO_MAX_BYTES, 15 * 1024 * 1024),
+    accept: REFERENCE_AUDIO_MIMES, formatsLabel: 'MP3 or WAV', token: 'Audio',
+  },
+};
+
 /** Atlas Seedance 2.0 reference-to-video. Audio is refused unless an image or video is attached. */
 export const SEEDANCE_20_REFERENCE_CLIPS: ReferenceClipsCapability = {
   modes: ['reference'],

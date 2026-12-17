@@ -170,6 +170,11 @@ async function handleProviderRequest(provider: ProviderId, body: Record<string, 
       ...(catalogModel?.qualities?.options.some((option) => option.value === config.quality)
         ? { quality: config.quality as string }
         : {}),
+      // What the images are for (P-Image-2). Only a role the model lists
+      // travels, and only with images; the adapter refuses a bad combination.
+      ...(images.length > 0 && catalogModel?.referenceUses?.options.some((option) => option.value === config.referenceUse)
+        ? { referenceUse: config.referenceUse as string }
+        : {}),
       ...(moderation === 'relaxed' ? { moderation } : {}),
     });
 

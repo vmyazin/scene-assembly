@@ -172,6 +172,43 @@ export const FLUX_31_VIDEO_PROMOTION: ModelPromotion = {
   note: '50% off through Dec 23: Quality $0.06 / s at 720p, $0.11 at 1080p, $0.14 at 2K and $0.205 at 4K, Fast $0.05, $0.10, $0.13 and $0.195; with references Quality $0.065, $0.115, $0.15 and $0.22, Fast $0.055, $0.105, $0.14 and $0.21.',
 };
 
+export const P_IMAGE_2_MODEL_ID = 'prunaai:p-image@2';
+
+/**
+ * Read 2026-12-17 from https://runware.ai/docs/models/prunaai-p-image-2 and
+ * its `schema.json`: `info.x-pricing.sale = { title: "50% OFF", description:
+ * "50% off all generations until December 30, 2026", percentOff: 50, endsAt:
+ * "2026-12-30T17:00:00Z" }`, with a `saleAmount` beside every rate. The
+ * instant is used as published, so the last hours of Dec 30 UTC estimate at
+ * list, never under it. Rates are the page's own `saleAmount` figures (each
+ * exactly half of list).
+ *
+ * `startsAt` is the day the model launched (2026-12-16, `x-released-at`): the
+ * sale ran from launch, and a job saved since then keeps its price.
+ *
+ * `saleCopy` replaces `rate` wholesale, so this one carries every mode and the
+ * precise-edit `pixelTiers` too. During the sale Quality at 1K is $0.004 and
+ * Cost at 1K $0.0015, the cheapest priced image model in the app.
+ */
+export const P_IMAGE_2_PROMOTION: ModelPromotion = {
+  modelIds: [P_IMAGE_2_MODEL_ID],
+  startsAt: Date.parse('2026-12-16T00:00:00Z'),
+  endsAt: Date.parse('2026-12-30T17:00:00Z'),
+  price: '$0.004 / image @ quality 1K · $0.0025 0.5K · $0.00325 0.75K · $0.007 1.5K · $0.0125 2K · $0.0175 2.5K · cost $0.0015 · $0.0005 · $0.00075 · $0.003 · $0.006 · $0.011 · speed $0.003 · $0.0015 · $0.00225 · $0.0045 · $0.0075 · $0.0125 · max $0.0175 · $0.0175 · $0.0175 · $0.02 · $0.025 · $0.03',
+  rate: {
+    per: 'image',
+    usdByResolution: { '0.5k': 0.0025, '0.75k': 0.00325, '1k': 0.004, '1.5k': 0.007, '2k': 0.0125, '2.5k': 0.0175 },
+    usdByQuality: {
+      cost: { '0.5k': 0.0005, '0.75k': 0.00075, '1k': 0.0015, '1.5k': 0.003, '2k': 0.006, '2.5k': 0.011 },
+      speed: { '0.5k': 0.0015, '0.75k': 0.00225, '1k': 0.003, '1.5k': 0.0045, '2k': 0.0075, '2.5k': 0.0125 },
+      quality: { '0.5k': 0.0025, '0.75k': 0.00325, '1k': 0.004, '1.5k': 0.007, '2k': 0.0125, '2.5k': 0.0175 },
+      max: { '0.5k': 0.0175, '0.75k': 0.0175, '1k': 0.0175, '1.5k': 0.02, '2k': 0.025, '2.5k': 0.03 },
+    },
+    pixelTiers: [{ key: '1k', maxPixels: 1_200_000 }, { key: '1.5k', maxPixels: 2_400_000 }, { key: '2k' }],
+  },
+  note: '50% off through Dec 30: Quality $0.004 at 1K, $0.007 at 1.5K and $0.0125 at 2K; Cost $0.0015, Speed $0.003 and Max $0.0175 at 1K.',
+};
+
 /**
  * Atlas's "$1M AI Giveback", read 2026-12-08 from the campaign page and the
  * calculator (`POST https://api.atlascloud.ai/api/v1/model/calculate`), whose
@@ -353,6 +390,7 @@ export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
   FLUX_31_IMAGE_PROMOTION,
   FLUX_31_VIDEO_PROMOTION,
+  P_IMAGE_2_PROMOTION,
   ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
   ATLAS_KLING_40_GIVEBACK_PROMOTION,
   ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION,

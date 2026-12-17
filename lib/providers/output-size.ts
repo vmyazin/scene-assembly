@@ -368,6 +368,73 @@ export const RUNWARE_LTX_23_PRO_MODEL = 'lightricks:ltx@2.3-pro';
 
 export const isLtx23Pro = (model: string) => model === RUNWARE_LTX_23_PRO_MODEL;
 
+/**
+ * PixVerse V7 on Runware takes `width`/`height` only as one of the 32 exact
+ * pairs its `schema.json` lists (the `oneOf` under "if width or height",
+ * read 2026-12-17), eight ratios per tier, and refuses `resolution` beside
+ * them. Copied verbatim. Keys are the tier labels the catalog sizes and rates
+ * use; the wire spells the top tier `2K`.
+ *
+ * A text run, or a run whose only reference is audio, must send a pair (the
+ * schema requires one when no frame, reference image or reference video is
+ * attached). A first frame forbids the pair, and a reference image or video
+ * may take either; both send the tier (`tierWithInputs: 'media'`), and the
+ * input sets the shape.
+ */
+export const RUNWARE_PIXVERSE_V7_DIMENSIONS: Record<'480p' | '720p' | '1080p' | '2K', Record<string, Dimensions>> = {
+  '480p': {
+    '16:9': [854, 480], '9:16': [480, 854], '1:1': [640, 640], '4:3': [720, 540],
+    '3:4': [540, 720], '3:2': [780, 520], '2:3': [520, 780], '21:9': [854, 360],
+  },
+  '720p': {
+    '16:9': [1280, 720], '9:16': [720, 1280], '1:1': [960, 960], '4:3': [1120, 840],
+    '3:4': [840, 1120], '3:2': [1200, 800], '2:3': [800, 1200], '21:9': [1280, 540],
+  },
+  '1080p': {
+    '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1440, 1440], '4:3': [1680, 1260],
+    '3:4': [1260, 1680], '3:2': [1800, 1200], '2:3': [1200, 1800], '21:9': [1920, 810],
+  },
+  '2K': {
+    '16:9': [2560, 1440], '9:16': [1440, 2560], '1:1': [1920, 1920], '4:3': [2240, 1680],
+    '3:4': [1680, 2240], '3:2': [2400, 1600], '2:3': [1600, 2400], '21:9': [2560, 1080],
+  },
+};
+
+/** https://runware.ai/docs/models/pixverse-v7 — the AIR the API takes. */
+export const RUNWARE_PIXVERSE_V7_MODEL = 'pixverse:pixverse@7';
+
+export const isPixverseV7 = (model: string) => model === RUNWARE_PIXVERSE_V7_MODEL;
+
+/**
+ * P-Image-2 (Pruna) on Runware takes any `width`/`height` on a 32-pixel grid,
+ * each edge 256–3584, at most 4,403,200 pixels (schema `x-constraints`, read
+ * 2026-12-17). Its price is per output tier, named by megapixels: 0.5K up to
+ * 0.3 MP, 0.75K 0.3–0.6, 1K 0.6–1.2, 1.5K 1.2–2.4, 2K 2.4–6, 2.5K above 6.
+ *
+ * The page does not say whether "MP" is 10^6 or 2^20 pixels, so every pair
+ * here sits inside its band on both readings (above 1.2 × 2^20 and at or under
+ * 2,400,000 for 1.5K, and so on): the tier on the card is the tier billed
+ * either way. 1024 × 1024 (1K) and 1536 × 1024 (1.5K) are the sizes the page's
+ * own examples bill at $0.004 and $0.007. 2K stops at the area cap, so 2.5K
+ * (about 8 MP, "generated at 4 megapixels and upscaled") exists only as the
+ * `resolution` preset of a reference run, never as a pair.
+ */
+export const RUNWARE_P_IMAGE_2_DIMENSIONS: Record<string, Record<string, Dimensions>> = {
+  '0.5k': { '1:1': [512, 512], '16:9': [672, 384], '9:16': [384, 672], '4:3': [608, 448], '3:4': [448, 608], '3:2': [576, 384], '2:3': [384, 576], '21:9': [736, 320] },
+  '0.75k': { '1:1': [704, 704], '16:9': [960, 544], '9:16': [544, 960], '4:3': [800, 608], '3:4': [608, 800], '3:2': [864, 576], '2:3': [576, 864], '21:9': [1120, 480] },
+  '1k': { '1:1': [1024, 1024], '16:9': [1376, 768], '9:16': [768, 1376], '4:3': [1184, 896], '3:4': [896, 1184], '3:2': [1248, 832], '2:3': [832, 1248], '21:9': [1568, 672] },
+  '1.5k': { '1:1': [1440, 1440], '16:9': [1920, 1088], '9:16': [1088, 1920], '4:3': [1664, 1248], '3:4': [1248, 1664], '3:2': [1536, 1024], '2:3': [1024, 1536], '21:9': [2240, 960] },
+  '2k': { '1:1': [2048, 2048], '16:9': [2720, 1536], '9:16': [1536, 2720], '4:3': [2336, 1760], '3:4': [1760, 2336], '3:2': [2496, 1664], '2:3': [1664, 2496], '21:9': [3136, 1344] },
+};
+
+/** The tier a P-Image-2 request with no size, or one it cannot send as a pair, renders. */
+export const RUNWARE_P_IMAGE_2_DEFAULT_TIER = '1k';
+
+/** https://runware.ai/docs/models/prunaai-p-image-2 — the AIR the API takes. */
+export const RUNWARE_P_IMAGE_2_MODEL = 'prunaai:p-image@2';
+
+export const isPImage2 = (model: string) => model === RUNWARE_P_IMAGE_2_MODEL;
+
 /** The tier a request with no size, or a size this model does not publish, renders. */
 export const RUNWARE_IDEOGRAM_46_DEFAULT_TIER = '2k';
 
@@ -394,6 +461,10 @@ export function runwareDimensionTable(
   if (modelId && isRunwareNanoBanana3(modelId)) {
     return RUNWARE_NANO_BANANA_3_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_NANO_BANANA_3_DEFAULT_TIER]
       ?? RUNWARE_NANO_BANANA_3_DIMENSIONS[RUNWARE_NANO_BANANA_3_DEFAULT_TIER];
+  }
+  if (modelId && isPImage2(modelId)) {
+    return RUNWARE_P_IMAGE_2_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_P_IMAGE_2_DEFAULT_TIER]
+      ?? RUNWARE_P_IMAGE_2_DIMENSIONS[RUNWARE_P_IMAGE_2_DEFAULT_TIER];
   }
   if (modelId && isIdeogram46(modelId)) {
     return RUNWARE_IDEOGRAM_46_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_IDEOGRAM_46_DEFAULT_TIER]

@@ -445,7 +445,9 @@ describe('Atlas Giveback on Nano Banana 3 (50%) and GPT Image 2.6 (35%), read 20
     expect(modelPromotionAt(edit.id, Date.parse('2026-12-31T15:59:00Z'))).toBeUndefined();
     // Today, the day it was added, the sale is on.
     expect(modelPromotionAt(text.id, Date.parse('2026-12-15T12:00:00Z'))).toBe(ATLAS_NANO_BANANA_3_GIVEBACK_PROMOTION);
-    expect(nextPromotionBoundary(Date.parse('2026-12-24T00:00:00Z'))).toBe(endsAt);
+    // P-Image-2's launch sale closes first (2026-12-30T17:00Z), then this one.
+    expect(nextPromotionBoundary(Date.parse('2026-12-24T00:00:00Z'))).toBe(Date.parse('2026-12-30T17:00:00Z'));
+    expect(nextPromotionBoundary(Date.parse('2026-12-30T17:00:00Z'))).toBe(endsAt);
   });
 
   it('puts no window on routes the catalog does not list', () => {

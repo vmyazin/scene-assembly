@@ -140,6 +140,17 @@
   are not exposed (no edit duration, no generic optional setting). Default
   Runware video stays LTX-2.5 Fast.
 
+- **PixVerse V7, P-Image-2, tagged `{image, tag}` references, or a model whose
+  sizes depend on the run** → first read
+  `docs/claude/specs/2026-12-17-pixverse-v7-p-image-2.md`. V7 sends an exact
+  pair for text or audio-only references and `resolution` otherwise, never
+  both, and a first frame never rides with references (`applyPixverseV7Task`).
+  P-Image-2's mode, image use, background and size rules all live in
+  `pImage2SettingsError`, checked by the workspace, the Worker and the adapter;
+  `imageSizesForQuality` takes the run so only valid sizes are offered. Sale
+  50% to 2026-12-30T17:00:00Z in `P_IMAGE_2_PROMOTION`. Runware defaults are
+  unchanged.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

@@ -14,7 +14,7 @@ import type { CloudJobRequest, CloudProvider } from './contracts';
 import { SINGLE_IMAGE_MODELS, SINGLE_IMAGE_MODEL_LABELS } from './models';
 import { FAL_IMAGE_MODELS, FAL_VIDEO_MODELS } from '../fal/catalog';
 import { KIE_MODELS } from '../kie/catalog';
-import { findModel, modeDuration, PROVIDER_MODELS, resolveVideoInput } from '../providers/catalog';
+import { findModel, imageSizesForQuality, modeDuration, PROVIDER_MODELS, resolveVideoInput } from '../providers/catalog';
 import { withModelSale } from '../providers/model-promotions';
 import { isSeedanceDraftSize } from '../providers/seedance-draft';
 import type { EditReferenceSpec, ProviderId, ProviderModel } from '../providers/types';
@@ -167,17 +167,35 @@ function sizeNamesAspect(model: ProviderModel): boolean {
   return Boolean(model.sizes?.some(size => size.label.includes('·')));
 }
 
-function aggregatorImageFields(provider: ProviderId, model: ProviderModel): ModelField[] {
+function aggregatorImageFields(provider: ProviderId, model: ProviderModel, mode?: InputMode): ModelField[] {
   // An explicit empty list means the model does not take a ratio. Undefined
   // keeps the generic choices older image entries rely on.
   const fields: ModelField[] = model.aspectRatios?.length === 0 ? [] : [aspectRatioField(provider, model)];
   if (provider === 'piapi') fields.push(select('resolution', 'Resolution', ['1K', '2K', '4K'], { default: '1K' }));
-  else if ((provider === 'atlas' || provider === 'runware' || provider === 'comet') && model.sizes?.length) fields.push(select('resolution', 'Resolution', model.sizes.map(size => size.label), { default: model.sizes[0].label }));
+  else if ((provider === 'atlas' || provider === 'runware' || provider === 'comet') && model.sizes?.length) {
+    // The sizes this mode can send at the default settings. Only P-Image-2's
+    // differ by mode (a text pair stops at 2K; an image run starts at 1K and
+    // reaches the 2.5K upscale); every other model lists its own sizes.
+    const sizes = imageSizesForQuality(model, model.qualities?.default, {
+      references: mode === 'text' || mode === undefined ? 0 : 1,
+      referenceUse: model.referenceUses?.default,
+      background: model.backgrounds?.[0]?.value,
+    }) ?? model.sizes;
+    fields.push(select('resolution', 'Resolution', sizes.map(size => size.label), { default: sizes[0].label }));
+  }
   if (model.backgrounds?.length) {
     fields.push(select('background', 'Background', model.backgrounds.map(option => option.value), { default: model.backgrounds[0].value }));
   }
   if (model.qualities) {
     fields.push(select('quality', 'Quality', model.qualities.options.map(option => option.value), { default: model.qualities.default }));
+  }
+  // What the images are for (P-Image-2): references, a precise edit of one
+  // image, or a style to borrow. Image mode only; a text run has no image.
+  if (model.referenceUses && mode && mode !== 'text') {
+    fields.push(select('referenceUse', model.referenceUses.label ?? 'Use images as', model.referenceUses.options.map(option => option.value), {
+      default: model.referenceUses.default,
+      ...(model.referenceUses.note ? { description: model.referenceUses.note } : {}),
+    }));
   }
   return fields;
 }
@@ -297,7 +315,7 @@ function aggregatorModes(provider: ProviderId, model: ProviderModel): ModeDescri
     const clips = clipDescriptor(model, mode);
     modes.push({
       mode, sourceVideo: false, references,
-      fields: model.kind === 'image' ? aggregatorImageFields(provider, model) : aggregatorVideoFields(provider, model, mode),
+      fields: model.kind === 'image' ? aggregatorImageFields(provider, model, mode) : aggregatorVideoFields(provider, model, mode),
       ...(clips ? { clips } : {}),
     });
   }

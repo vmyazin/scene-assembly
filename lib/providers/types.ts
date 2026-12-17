@@ -419,6 +419,21 @@ export interface ProviderModel {
    */
   backgrounds?: readonly { label: string; value: 'auto' | 'opaque' | 'transparent' }[];
   /**
+   * What an attached image is for, where an image model gives one image more
+   * than one role (P-Image-2: references, a precise edit of one image, or a
+   * style to borrow). Image mode only; text mode has no image to assign. The
+   * control value travels as `referenceUse` (studio config, agent `values`,
+   * `ImageRequest`), and the adapter turns it into the vendor's own inputs and
+   * settings. `default` is the role a request that names none gets. Absent
+   * means every attached image is a reference.
+   */
+  referenceUses?: {
+    default: string;
+    label?: string;
+    note?: string;
+    options: readonly { label: string; value: string }[];
+  };
+  /**
    * Rendering qualities the endpoint publishes, cheapest first, sent as
    * `settings.quality` (or `settings[field]`). Image models and, since
    * FLUX 3.1 Video, Runware video models: the video workspace draws the same
@@ -494,6 +509,15 @@ export interface ImageRequest {
   imageInput?: 'seed' | 'reference';
   /** Rendering quality, for a model whose catalog entry lists `qualities`. */
   quality?: string;
+  /** A value from the model's `referenceUses` (P-Image-2). Absent is that list's default. */
+  referenceUse?: string;
+  /**
+   * Inpainting mask, white where the image changes (P-Image-2
+   * `inputs.maskImage`, beside one reference in a precise edit). The adapter
+   * checks it; no studio surface sends one yet, because no image workspace
+   * here has a mask editor.
+   */
+  maskImage?: string;
   /**
    * Standard omits provider moderation keys. Relaxed asks the adapter to add
    * the one documented key for this model. References force Standard.
