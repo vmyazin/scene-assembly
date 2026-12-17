@@ -1965,7 +1965,8 @@ describe('Ideogram 4.6 on Runware', () => {
 
     const rack = screen.getByRole('listbox', { name: 'Model' });
     const rows = within(rack).getAllByRole('option').map((row) => row.textContent);
-    expect(rows).toHaveLength(8);
+    // Eight earlier image models plus P-Image-2.
+    expect(rows).toHaveLength(9);
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6 Precise Edit' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' })).toHaveAttribute('aria-selected', 'true');
@@ -2046,5 +2047,77 @@ describe('Ideogram 4.6 on Runware', () => {
 
     expect(screen.queryByRole('button', { name: /^Quality/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Size/ })).toBeNull();
+  });
+});
+
+describe('P-Image-2 on Runware', () => {
+  const DURING = Date.parse('2026-12-20T12:00:00Z');
+  const AFTER = Date.parse('2026-12-30T17:00:00Z');
+  const imageEditing = FEATURES.find((feature) => feature.id === 'image-editing')!;
+  const CHIP: Record<string, RegExp> = { Mode: /^Mode/, Resolution: /^Size/, Background: /^Background/, 'Use images as': /^Use images as/ };
+  const group = (name: string) => {
+    openChip(CHIP[name]);
+    return screen.getByRole('radiogroup', { name });
+  };
+  const radios = (name: string) => within(group(name)).getAllByRole('radio').map((radio) => radio.textContent);
+  const pick = (name: string, option: string) => fireEvent.click(within(group(name)).getByRole('radio', { name: option }));
+  const reference = (width: number, height: number) => ({
+    id: `ref-${width}`, file: new File(['x'], 'source.png', { type: 'image/png' }), previewUrl: 'blob:source', width, height,
+  });
+
+  beforeEach(() => {
+    useDraftStore.getState().reset();
+    useAppStore.setState({ engine: 'runware', runwareApiKey: 'rw_test_key', runwareImageModel: 'prunaai:p-image@2' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(DURING);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('opens on Quality at 1K for half price while the sale runs, and list after', () => {
+    const during = renderInterface(textToImage);
+    expect(screen.getByRole('button', { name: /^Mode/ })).toHaveTextContent('Quality');
+    expect(screen.getByRole('button', { name: /^Size/ })).toHaveTextContent('1K');
+    expect(screen.getByText('Est. ≈ $0.004 / image · P-Image-2')).toBeInTheDocument();
+    expect(radios('Mode')).toEqual(['Cost', 'Speed', 'Quality', 'Max']);
+    pick('Mode', 'Cost');
+    expect(screen.getByText('Est. ≈ $0.0015 / image · P-Image-2')).toBeInTheDocument();
+    during.unmount();
+
+    useDraftStore.getState().reset();
+    vi.setSystemTime(AFTER);
+    renderInterface(textToImage);
+    expect(screen.getByText('Est. ≈ $0.008 / image · P-Image-2')).toBeInTheDocument();
+  });
+
+  it('offers the text sizes from 0.5K to 2K and no image-use control without images', () => {
+    renderInterface(textToImage);
+    expect(radios('Resolution')).toEqual(['1K', '0.5K', '0.75K', '1.5K', '2K']);
+    expect(screen.queryByRole('button', { name: /^Use images as/ })).toBeNull();
+  });
+
+  it('offers references, a precise edit or a style for attached images, with the reference sizes', () => {
+    renderInterface(imageEditing);
+    expect(screen.getByRole('button', { name: /^Use images as/ })).toHaveTextContent('References');
+    expect(radios('Use images as')).toEqual(['References', 'Precise edit', 'Style']);
+    expect(radios('Resolution')).toEqual(['1K', '1.5K', '2K', '2.5K']);
+    pick('Use images as', 'Style');
+    expect(radios('Resolution')).toEqual(['1K', '1.5K', '2K']);
+  });
+
+  it('hides the size for a precise edit and prices it from the image', () => {
+    useDraftStore.setState({ references: [reference(1600, 1200)] });
+    renderInterface(imageEditing);
+    pick('Use images as', 'Precise edit');
+    expect(screen.queryByRole('button', { name: /^Size/ })).toBeNull();
+    expect(screen.getByText('Est. ≈ $0.007 / image · P-Image-2')).toBeInTheDocument();
+  });
+
+  it('refuses Max with a transparent background before anything is sent', async () => {
+    renderInterface(textToImage);
+    pick('Mode', 'Max');
+    pick('Background', 'Transparent');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'a glass bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
+    expect(await screen.findByText('A transparent background runs in Cost, Speed or Quality mode, not Max.')).toBeInTheDocument();
   });
 });

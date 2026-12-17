@@ -23,6 +23,7 @@ import {
   HEYGEN_VIDEO_MODEL,
   HEYGEN_VIDEO_PROMOTION,
   MODEL_PROMOTIONS,
+  P_IMAGE_2_PROMOTION,
   nextPromotionBoundary,
   withModelSale,
 } from '@/lib/providers/model-promotions';
@@ -183,13 +184,16 @@ describe('a screen left open across the end of a sale', () => {
     expect(nextPromotionBoundary(ATLAS_END)).toBe(HEYGEN_END);
     // FLUX 3.1 Image's launch sale opens Dec 3 and closes Dec 17 16:00 UTC;
     // Atlas's Giveback opens Dec 8 and closes Dec 31 15:59 UTC; FLUX 3.1
-    // Video's opens Dec 9 and closes Dec 23 16:00 UTC.
+    // Video's opens Dec 9 and closes Dec 23 16:00 UTC; P-Image-2's opens
+    // Dec 16 and closes Dec 30 17:00 UTC.
     expect(nextPromotionBoundary(HEYGEN_END)).toBe(FLUX_31_IMAGE_PROMOTION.startsAt);
     expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.startsAt)).toBe(ATLAS_GIVEBACK_START);
     expect(nextPromotionBoundary(ATLAS_GIVEBACK_START)).toBe(FLUX_31_VIDEO_PROMOTION.startsAt);
-    expect(nextPromotionBoundary(FLUX_31_VIDEO_PROMOTION.startsAt)).toBe(FLUX_31_IMAGE_PROMOTION.endsAt);
+    expect(nextPromotionBoundary(FLUX_31_VIDEO_PROMOTION.startsAt)).toBe(P_IMAGE_2_PROMOTION.startsAt);
+    expect(nextPromotionBoundary(P_IMAGE_2_PROMOTION.startsAt)).toBe(FLUX_31_IMAGE_PROMOTION.endsAt);
     expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.endsAt)).toBe(FLUX_31_VIDEO_PROMOTION.endsAt);
-    expect(nextPromotionBoundary(FLUX_31_VIDEO_PROMOTION.endsAt)).toBe(ATLAS_GIVEBACK_END);
+    expect(nextPromotionBoundary(FLUX_31_VIDEO_PROMOTION.endsAt)).toBe(P_IMAGE_2_PROMOTION.endsAt);
+    expect(nextPromotionBoundary(P_IMAGE_2_PROMOTION.endsAt)).toBe(ATLAS_GIVEBACK_END);
     expect(nextPromotionBoundary(ATLAS_GIVEBACK_END)).toBeUndefined();
     expect(nextPromotionBoundary(KLING_4_FLASH_PROMOTION.startsAt - 1)).toBe(KLING_4_FLASH_PROMOTION.startsAt);
     expect(nextPromotionBoundary(Date.parse('2026-11-10T12:00:00Z'))).toBe(KLING_4_FLASH_PROMOTION.endsAt);

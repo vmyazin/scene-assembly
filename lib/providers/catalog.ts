@@ -1,10 +1,19 @@
 // lib/providers/catalog.ts
 import { P_VIDEO_EDIT_MODEL } from './p-video-edit-promo';
-import { RUNWARE_FLUX_31_VIDEO_DIMENSIONS, RUNWARE_FLUX_31_VIDEO_MODEL, RUNWARE_LTX_23_PRO_DIMENSIONS, RUNWARE_LTX_23_PRO_MODEL } from './output-size';
+import {
+  RUNWARE_FLUX_31_VIDEO_DIMENSIONS,
+  RUNWARE_FLUX_31_VIDEO_MODEL,
+  RUNWARE_LTX_23_PRO_DIMENSIONS,
+  RUNWARE_LTX_23_PRO_MODEL,
+  RUNWARE_PIXVERSE_V7_DIMENSIONS,
+  RUNWARE_PIXVERSE_V7_MODEL,
+} from './output-size';
+import { P_IMAGE_2_MAX_REFERENCES, P_IMAGE_2_MODEL as RUNWARE_P_IMAGE_2_ID, pImage2RunKind, pImage2SizeLabels } from './p-image-2';
 import {
   ATLAS_HAPPYWAN_REFERENCE_CLIPS,
   FLUX_31_VIDEO_REFERENCE_CLIPS,
   LTX_23_PRO_AUDIO_CLIPS,
+  PIXVERSE_V7_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_FLASH_REFERENCE_CLIPS,
   ATLAS_SEEDANCE_25_REFERENCE_CLIPS,
   SEEDANCE_20_REFERENCE_CLIPS,
@@ -353,6 +362,92 @@ function ltx23Pro(): ProviderModel[] {
   ];
 }
 
+export const PIXVERSE_V7_MODEL = RUNWARE_PIXVERSE_V7_MODEL;
+
+/** Runware's list prices per second of output, by resolution tier. Audio does not change them. */
+export const PIXVERSE_V7_LIST_USD: Record<'480p' | '720p' | '1080p' | '2K', number> = {
+  '480p': 0.035, '720p': 0.07, '1080p': 0.14, '2K': 0.26,
+};
+
+/** The size control's order per tier: the two common frames first, the extremes last. */
+const PIXVERSE_V7_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'] as const;
+
+/**
+ * PixVerse V7 on Runware, read 2026-12-17 from
+ * https://runware.ai/docs/models/pixverse-v7 (page, `.md`, `schema.json`:
+ * `x-pricing`, `x-constraints`, `x-modes`). Released 2026-12-14, status
+ * live. One AIR; the inputs pick the task.
+ *
+ * LIST prices per second of output (`x-pricing.rates`, no sale on the page):
+ * 480p $0.035 · 720p $0.07 · 1080p $0.14 · 2K $0.26. Audio does not change
+ * the rate: the page's own examples bill text-to-video 720p with audio at
+ * $0.35 (5 s), reference-to-video 840 × 1120 with audio at $0.35 and a first
+ * frame at 1080p at $0.70 — 5 s × the tier rate each time. So there is no
+ * `audioUsdByResolution`, and `duration` (always a whole 3–60) is the billed
+ * length. The page does not say whether reference-video seconds are billed on
+ * top; the estimate prices the output length only, and the cost Runware
+ * returns on the task is what the ledger files.
+ *
+ * fal also sells PixVerse V7 (`pixverse/v7/text-to-video`, `image-to-video`,
+ * `reference-to-video`), checked 2026-12-17: $0.03552 / $0.07104 / $0.14208 /
+ * $0.2664 per second, and its reference route bills reference-video seconds
+ * too. Every tier is dearer than Runware, so no fal route is added.
+ *
+ * Sent (lib/providers/runware.ts, `applyPixverseV7Task`): text, and a run
+ * whose only reference is audio, send the size's exact pair from
+ * `RUNWARE_PIXVERSE_V7_DIMENSIONS` (the schema requires one then); a first
+ * frame, reference images or a reference video send `resolution` (`480p`,
+ * `720p`, `1080p`, `2K`) and the input sets the shape (`tierWithInputs:
+ * 'media'`); never both. `settings.audio` is the audio switch, the only
+ * setting the schema has. References are objects with a `tag` the prompt
+ * cites: `{image, tag: "@Image1"}`, `{video, tag: "@Video1"}`, `{audio, tag:
+ * "@Audio1"}` (`promptSyntax: 'at-image-index'`), each tag followed by a
+ * space in the prompt, as the page asks. `frameImages` is one first frame
+ * and is never sent beside any reference list.
+ *
+ * Not offered: a last frame and extend (the page takes the first frame only;
+ * PixVerse V6 on Kie stays the first-and-last-frame model), `numberResults`
+ * above 1, `outputFormat` other than MP4, `safety`. The positive prompt may be
+ * left out beside a first frame on the vendor's side; this app always asks for
+ * one, as it does for every video model.
+ */
+function pixverseV7(): ProviderModel[] {
+  const tiers: Array<keyof typeof RUNWARE_PIXVERSE_V7_DIMENSIONS> = ['720p', '480p', '1080p', '2K'];
+  const sizes: ProviderSize[] = tiers.flatMap((tier) => PIXVERSE_V7_RATIOS.map((ratio) => {
+    const [width, height] = RUNWARE_PIXVERSE_V7_DIMENSIONS[tier][ratio];
+    return { label: `${tier} · ${ratio}`, width, height };
+  }));
+  return [
+    {
+      id: PIXVERSE_V7_MODEL,
+      label: 'PixVerse V7',
+      fileCode: 'pixverse-v7',
+      kind: 'video',
+      modes: ['text', 'image', 'reference'],
+      price: '$0.035 / s @ 480p · $0.07 720p · $0.14 1080p · $0.26 2K',
+      rate: { per: 'second', usdByResolution: { ...PIXVERSE_V7_LIST_USD } },
+      maxInputImages: 30,
+      maxPromptLength: 20_000,
+      videoInputs: {
+        // "This model only supports the first frame."
+        image: { field: 'frameImages', maxImages: 1 },
+        // `inputs.referenceImages` items are `{image, tag}`, the image a
+        // "UUID, URL, Data URI, or Base64", so a mediaStorage UUID can stand
+        // in for the bytes. Read 2026-12-17 from the schema above. Not
+        // `combinesWithFrames`: the schema forbids `frameImages` beside any
+        // reference list.
+        reference: { field: 'referenceImages', maxImages: 30, clientMaxImages: 5, promptSyntax: 'at-image-index', mediaIds: true },
+      },
+      referenceClips: PIXVERSE_V7_REFERENCE_CLIPS,
+      tierWithInputs: 'media',
+      duration: { type: 'range', min: 3, max: 60, default: 5 },
+      sizes,
+      supportsAudio: true,
+      note: 'One continuous shot of 3–60 seconds at up to 2K, with optional native audio at no extra cost. Text, a first frame, or references: up to 30 images, 5 videos and 5 audio clips, cited in the prompt as @Image1, @Video1 and @Audio1. Timestamps in the prompt can time actions, cuts and dialogue. With a first frame or a reference image or video the output keeps the input’s shape and only the resolution is sent. A first and last frame stays on PixVerse V6.',
+    },
+  ];
+}
+
 export const IDEOGRAM_46_MODEL = 'ideogram:4.6@0';
 export const IDEOGRAM_46_PRECISE_EDIT_MODEL = 'ideogram:4.6@precise-edit';
 
@@ -472,11 +567,157 @@ export function resolveImageQuality(model: Pick<ProviderModel, 'qualities'> | un
  * The size tiers a quality can render. Ideogram 4.6 caps very low at 4.19 MP,
  * so 4K leaves the list while it is selected rather than being refused later.
  */
-export function imageSizesForQuality(model: Pick<ProviderModel, 'qualities' | 'sizes'> | undefined, quality: string | undefined): ProviderSize[] | undefined {
+export function imageSizesForQuality(
+  model: Pick<ProviderModel, 'qualities' | 'sizes'> & { id?: string } | undefined,
+  quality: string | undefined,
+  /**
+   * The run the sizes are for, where a model's sizes depend on it. P-Image-2
+   * sends a pixel pair from text (0.5K–2K), a preset with references
+   * (1K–2.5K) and no size at all for a precise edit, and a transparent
+   * background stops at 2K. Absent is a text run with the model's own sizes.
+   */
+  run?: { references?: number; referenceUse?: unknown; background?: unknown },
+): ProviderSize[] | undefined {
   const sizes = model?.sizes;
   if (!sizes?.length) return undefined;
   const allowed = model?.qualities?.options.find((option) => option.value === quality)?.sizes;
-  return allowed ? sizes.filter((size) => allowed.includes(size.label)) : sizes;
+  const byQuality = allowed ? sizes.filter((size) => allowed.includes(size.label)) : sizes;
+  if (model?.id !== RUNWARE_P_IMAGE_2_ID) return byQuality;
+  const kind = pImage2RunKind({ references: run?.references ?? 0, referenceUse: run?.referenceUse });
+  // A precise edit sends no size; the list stays the reference one so the
+  // workspace still has a value to hold, and the request leaves it off.
+  const labels = pImage2SizeLabels({ kind: kind === 'precise' ? 'reference' : kind, background: run?.background });
+  return byQuality.filter((size) => labels.includes(size.label));
+}
+
+export const P_IMAGE_2_MODEL = RUNWARE_P_IMAGE_2_ID;
+
+type PImage2Mode = 'quality' | 'speed' | 'cost' | 'max';
+type PImage2Tier = '0.5k' | '0.75k' | '1k' | '1.5k' | '2k' | '2.5k';
+
+/** Runware's list prices per image, keyed by `settings.mode` then output tier. */
+export const P_IMAGE_2_LIST_USD: Record<PImage2Mode, Record<PImage2Tier, number>> = {
+  quality: { '0.5k': 0.005, '0.75k': 0.0065, '1k': 0.008, '1.5k': 0.014, '2k': 0.025, '2.5k': 0.035 },
+  speed: { '0.5k': 0.003, '0.75k': 0.0045, '1k': 0.006, '1.5k': 0.009, '2k': 0.015, '2.5k': 0.025 },
+  cost: { '0.5k': 0.001, '0.75k': 0.0015, '1k': 0.003, '1.5k': 0.006, '2k': 0.012, '2.5k': 0.022 },
+  max: { '0.5k': 0.035, '0.75k': 0.035, '1k': 0.035, '1.5k': 0.04, '2k': 0.05, '2.5k': 0.06 },
+};
+
+/**
+ * A precise edit takes the reference's own size ("scaled down above about
+ * 4.4 megapixels"), so its tier comes from that image's pixels. Image runs
+ * start at 1K, and 4.4 MP is inside 2K. The bounds are the decimal reading of
+ * "1.2 MP" and "2.4 MP", the lower of the two readings, so an image near a
+ * boundary is priced at the dearer tier, never under the charge. An image not
+ * yet measured prices at 2K, the dearest a precise edit can be.
+ */
+export const P_IMAGE_2_PRECISE_PIXEL_TIERS = [
+  { key: '1k', maxPixels: 1_200_000 },
+  { key: '1.5k', maxPixels: 2_400_000 },
+  { key: '2k' },
+] as const;
+
+/**
+ * P-Image-2 (Pruna) on Runware, read 2026-12-17 from
+ * https://runware.ai/docs/models/prunaai-p-image-2 (page, `.md`,
+ * `schema.json`). AIR `prunaai:p-image@2`, `taskType: imageInference`,
+ * released 2026-12-16, status live.
+ *
+ * LIST prices per image by `settings.mode` and output tier (the tier is the
+ * output's megapixels: 0.5K up to 0.3 MP and 0.75K 0.3–0.6 MP, both "text to
+ * image" only; 1K 0.6–1.2; 1.5K 1.2–2.4; 2K 2.4–6; 2.5K above 6):
+ *
+ *            0.5K    0.75K    1K      1.5K    2K      2.5K
+ *   quality  $0.005  $0.0065  $0.008  $0.014  $0.025  $0.035
+ *   speed    $0.003  $0.0045  $0.006  $0.009  $0.015  $0.025
+ *   cost     $0.001  $0.0015  $0.003  $0.006  $0.012  $0.022
+ *   max      $0.035  $0.035   $0.035  $0.04   $0.05   $0.06
+ *
+ * The page sells every rate at half until 2026-12-30T17:00:00Z
+ * (`x-pricing.sale`); that lives in `model-promotions.ts`
+ * (`P_IMAGE_2_PROMOTION`), never here. The page's examples agree with the
+ * sale column: 1024 × 1024 transparent $0.004, an inpaint $0.004, text
+ * 1536 × 1024 $0.007, a 1.5K reference run $0.007, a 1024 × 1280 style
+ * transfer $0.007.
+ *
+ * Sent (lib/providers/runware.ts): `settings.mode` always, through
+ * `qualities.field`, so the estimate and the charge name one tier; never
+ * `promptUpsampling` (the vendor default stays, and `cost` mode refuses the
+ * key), `creativity`, `seed`, `safetyFilter` or `copyrightFilter`. Text
+ * sends a pair from `RUNWARE_P_IMAGE_2_DIMENSIONS` so the Shape chip decides
+ * the ratio; references send `resolution` and match the first image; a
+ * precise edit sends `settings.precision: "high"` and no size; a style image
+ * sends `inputs.styleImage` with a pair (`referenceUses`, see
+ * `lib/providers/p-image-2.ts` for every rule). Transparent backgrounds send
+ * `outputFormat: "PNG"`.
+ *
+ * Prompt: at most 3,000 characters with `E / 3000 + N / 1000 <= 1`. The cap
+ * here is the 3,000; the weighted rule is checked exactly before sending
+ * (`pImage2PromptError`), so an English prompt is not held to 1,000.
+ *
+ * Not offered: `inputs.maskImage` (the adapter accepts and checks one, but no
+ * workspace here has a mask editor), `numberResults` above 1, `seed`,
+ * `settings.creativity` and the filters (vendor defaults apply).
+ */
+function pImage2(): ProviderModel[] {
+  const list = P_IMAGE_2_LIST_USD;
+  return [
+    {
+      id: P_IMAGE_2_MODEL,
+      label: 'P-Image-2',
+      fileCode: 'p-image-2',
+      kind: 'image',
+      modes: ['text', 'image'],
+      // Every tier in the same order per mode: 1K, 0.5K, 0.75K, 1.5K, 2K, 2.5K.
+      price: '$0.008 / image @ quality 1K · $0.005 0.5K · $0.0065 0.75K · $0.014 1.5K · $0.025 2K · $0.035 2.5K · cost $0.003 · $0.001 · $0.0015 · $0.006 · $0.012 · $0.022 · speed $0.006 · $0.003 · $0.0045 · $0.009 · $0.015 · $0.025 · max $0.035 · $0.035 · $0.035 · $0.04 · $0.05 · $0.06',
+      rate: {
+        per: 'image',
+        usdByResolution: { ...list.quality },
+        usdByQuality: { cost: { ...list.cost }, speed: { ...list.speed }, quality: { ...list.quality }, max: { ...list.max } },
+        pixelTiers: P_IMAGE_2_PRECISE_PIXEL_TIERS,
+      },
+      // 1K first: the first size is the default and the fallback, and the
+      // vendor's default `resolution`. The rest ascend.
+      sizes: [
+        { label: '1K', preset: '1k' },
+        { label: '0.5K', preset: '0.5k' },
+        { label: '0.75K', preset: '0.75k' },
+        { label: '1.5K', preset: '1.5k' },
+        { label: '2K', preset: '2k' },
+        { label: '2.5K', preset: '2.5k' },
+      ],
+      qualities: {
+        default: 'quality',
+        field: 'mode',
+        label: 'Mode',
+        options: [
+          { label: 'Cost', value: 'cost' },
+          { label: 'Speed', value: 'speed' },
+          { label: 'Quality', value: 'quality' },
+          { label: 'Max', value: 'max' },
+        ],
+        note: 'Quality is the vendor default. Cost is cheapest and may wait when the service is busy; Speed is fastest; Max reviews and regenerates each image, 20–40 s slower. The price follows the mode and the size.',
+      },
+      backgrounds: [
+        { label: 'Auto', value: 'auto' },
+        { label: 'Transparent', value: 'transparent' },
+      ],
+      referenceUses: {
+        default: 'reference',
+        label: 'Use images as',
+        options: [
+          { label: 'References', value: 'reference' },
+          { label: 'Precise edit', value: 'precise' },
+          { label: 'Style', value: 'style' },
+        ],
+        note: 'References: up to 10 images, cited as image 1, image 2. Precise edit: one image, changed only where the prompt says, at its own size (Quality mode). Style: one image whose look the result borrows.',
+      },
+      maxInputImages: P_IMAGE_2_MAX_REFERENCES,
+      imageInput: 'reference',
+      maxPromptLength: 3000,
+      note: 'Pruna AI. Text-to-image, an edit from up to 10 reference images, a precise edit of one image, or a style borrowed from one image; transparent cut-outs as PNG. Four modes: Cost, Speed, Quality and Max. List price at 1K is $0.003 Cost, $0.006 Speed, $0.008 Quality and $0.035 Max; 0.5K and 0.75K are text-to-image only.',
+    },
+  ];
 }
 
 /**
@@ -586,6 +827,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
   // After the existing image models so nobody's first-run list is reordered.
   ...flux31Image(),
   ...runwareNanoBanana3(),
+  // Newest image model, after the others so nobody's first-run list moves.
+  ...pImage2(),
   {
     id: 'alibaba:wan@3.0',
     label: 'Wan 3.0',
@@ -884,6 +1127,9 @@ const RUNWARE_MODELS: ProviderModel[] = [
       { label: '1080p · 9:16', width: 1080, height: 1920 },
     ],
   },
+  // Beside V5 Fast, its predecessor here. Not first among the video models,
+  // so nobody's first-run list moves.
+  ...pixverseV7(),
   {
     id: 'alibaba:wan@2.6-flash',
     label: 'Wan 2.6 Flash',

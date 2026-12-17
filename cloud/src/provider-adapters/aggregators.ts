@@ -5,6 +5,7 @@ import { editHasControl, editPromptImageTokenError, editPromptLengthError, editS
 import { isSeedance25, isSeedanceDraftSize, isSeedanceFinalizeValues, seedanceFinalizeValuesError } from '../../../lib/providers/seedance-draft';
 import { piapiCreateImage, piapiCreateVideo, piapiPollTask } from '../../../lib/providers/piapi';
 import { findModel, resolveDuration, resolveImageQuality, resolveSize, resolveVideoInput } from '../../../lib/providers/catalog';
+import { P_IMAGE_2_MODEL, pImage2PromptError, pImage2RunKind, pImage2SettingsError } from '../../../lib/providers/p-image-2';
 import { atlasCreateImage, atlasCreateVideo, atlasPollVideo } from '../../../lib/providers/atlas';
 import { runwareCreateImage, runwareCreateVideo, runwarePollImage, runwarePollVideo, runwareStoreMedia, runwareDeleteMedia } from '../../../lib/providers/runware';
 import { cometGenerateImage, cometCreateVideo, cometPollVideo, cometPollRunway } from '../../../lib/providers/comet';
@@ -148,6 +149,24 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
   const qualitySizes = model.qualities?.options.find(option => option.value === resolveImageQuality(model, quality))?.sizes;
   if (qualitySizes && resolution !== undefined && !qualitySizes.includes(String(resolution))) return invalid(`${model.label} renders ${String(quality).replace('_', ' ')} quality at ${qualitySizes.join(' or ')} only. Pick that size or a higher quality.`);
   if (r.values.background !== undefined && !model.backgrounds?.some(option => option.value === r.values.background)) return invalid('Choose a background this model publishes.');
+  // What the images are for (P-Image-2). Image mode only: a text run has none.
+  const referenceUse = r.values.referenceUse;
+  if (referenceUse !== undefined && (r.inputMode === 'text' || !model.referenceUses?.options.some(option => option.value === referenceUse))) {
+    return invalid(model.referenceUses && r.inputMode !== 'text'
+      ? `"${String(referenceUse)}" is not a way ${model.label} uses an image. Pick ${model.referenceUses.options.map(option => option.value).join(', ')}.`
+      : `${model.label} takes referenceUse only with images.`);
+  }
+  // P-Image-2 refuses some mode, background, size and image-use combinations
+  // and weighs non-ASCII prompt characters; refused before a job is reserved.
+  if (r.modelId === P_IMAGE_2_MODEL && r.mediaType === 'image') {
+    const promptError = pImage2PromptError(r.prompt);
+    if (promptError) return invalid(promptError);
+    const comboError = pImage2SettingsError({
+      references: count, referenceUse, quality: resolveImageQuality(model, quality), background: r.values.background,
+      ...(typeof resolution === 'string' && pImage2RunKind({ references: count, referenceUse }) !== 'precise' ? { size: resolution } : {}),
+    });
+    if (comboError) return invalid(comboError);
+  }
   if (aspectRatio !== undefined && !['1:1','16:9','9:16','4:3','3:4','3:2','2:3','21:9'].includes(String(aspectRatio))) return invalid(`"${String(aspectRatio)}" is not an aspect ratio ${model.label} accepts.`);
   if (size !== undefined && (typeof size !== 'string' || !model.sizes?.some(s => s.label === size))) return invalid(`"${String(size)}" is not an output size ${model.label} publishes. Pick one from the list.`);
   if (r.values.draft === true && (!model.draftPreview || typeof size !== 'string' || !isSeedanceDraftSize(size))) return invalid('A Seedance draft is 480p only. Pick a 480p size, or turn Draft off.');
@@ -158,6 +177,7 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
     : r.provider === 'atlas' ? ['aspectRatio','size','durationSeconds','resolution', ...(model.backgrounds?.length ? ['background'] : [])]
       : ['aspectRatio','size','durationSeconds', ...(tieredImage && model.sizes?.length ? ['resolution'] : []), ...(runwareImage && model.backgrounds?.length ? ['background'] : [])];
   if (model.qualities) accepted.push('quality');
+  if (model.referenceUses) accepted.push('referenceUse');
   if (model.draftPreview) accepted.push('draft');
   if (relaxable) accepted.push('moderation');
   if (model.supportsAudio && !accepted.includes('audio')) accepted.push('audio');
@@ -205,6 +225,7 @@ export const aggregatorAdapter: GenerationAdapter = {
         ...(provider === 'piapi' || provider === 'atlas' || provider === 'runware' ? {resolution: r.values.resolution as string | undefined} : {}),
         ...(typeof r.values.quality === 'string' ? { quality: r.values.quality } : {}),
         ...((provider === 'atlas' || provider === 'runware') && (background === 'auto' || background === 'opaque' || background === 'transparent') ? { background } : {}),
+        ...(model.referenceUses && typeof r.values.referenceUse === 'string' ? { referenceUse: r.values.referenceUse } : {}),
       });
       return {handle: {id: result.taskId}};
     }

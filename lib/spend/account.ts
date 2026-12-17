@@ -8,7 +8,7 @@ import type { CloudJobRequest } from '../account/contracts';
 import type { EngineId } from '../engines/registry';
 import { resolveFalVariant } from '../fal/catalog';
 import { falDurationSeconds } from '../fal/pricing';
-import { findModel, generatedEditSeconds } from '../providers/catalog';
+import { findModel, generatedEditSeconds, resolveImageQuality } from '../providers/catalog';
 import { withModelSale } from '../providers/model-promotions';
 import { seedanceCatalogFigure } from '../providers/seedance-draft';
 import type { ProviderId } from '../providers/types';
@@ -190,13 +190,20 @@ export function catalogRateFigure(request: CloudJobRequest & { provider: Provide
   // list none and keep their unpriced `metered` entry. Runware's tiered image
   // models (list price only; see above) read their tier the same way.
   const tieredComet = (request.provider === 'comet' || request.provider === 'runware') && Boolean(model?.sizes?.length);
-  const imageResolution = request.mediaType === 'image' && (request.provider === 'piapi' || request.provider === 'atlas' || tieredComet)
+  // P-Image-2's precise edit returns the image at its own size: it names no
+  // tier, so the rate's pixel tiers price it (the dearest, 2K, unmeasured).
+  const sizeFollowsImage = request.mediaType === 'image' && request.inputMode !== 'text' && request.values.referenceUse === 'precise';
+  const imageResolution = request.mediaType === 'image' && (request.provider === 'piapi' || request.provider === 'atlas' || tieredComet) && !sizeFollowsImage
     ? (typeof request.values.resolution === 'string'
       ? request.values.resolution
       : request.provider === 'piapi' ? '1K' : model?.sizes?.[0]?.label)
     : undefined;
+  // The quality (or mode) the request will send, the default when none is
+  // named, so a Cost-mode P-Image-2 or a Fast FLUX run reads its own table.
+  const quality = resolveImageQuality(model, request.values.quality);
   const resolved = resolveCatalogRate(withModelSale(model, pricedAt), duration, outputs, {
     audio: request.values.audio === true,
+    ...(quality ? { quality } : {}),
     size: imageResolution ?? (typeof request.values.size === 'string' ? request.values.size : undefined),
     inputImages: request.referenceIds.length,
     inputMode: request.inputMode,

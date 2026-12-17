@@ -39,7 +39,8 @@ import AutoExpandingPrompt from '@/components/AutoExpandingPrompt';
 import PromptPanel from '@/components/PromptPanel';
 import SavedPromptsButton from '@/components/SavedPromptsButton';
 import { useAppStore } from '@/store/useAppStore';
-import { DEFAULT_MODELS, imageSizesForQuality, modelsFor, resolveImageQuality, resolveModel } from '@/lib/providers/catalog';
+import { DEFAULT_MODELS, P_IMAGE_2_MODEL, imageSizesForQuality, modelsFor, resolveImageQuality, resolveModel } from '@/lib/providers/catalog';
+import { pImage2SettingsError } from '@/lib/providers/p-image-2';
 import { hideRetiredModels } from '@/lib/models/retired';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
@@ -377,7 +378,6 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
   // 2K at most) takes that size off the list while it is selected.
   const qualities = activeProviderCatalogModel?.qualities;
   const selectedQuality = resolveImageQuality(activeProviderCatalogModel, config.quality);
-  const providerImageSizes = imageSizesForQuality(activeProviderCatalogModel, selectedQuality);
   // fal Nano Banana 3 lists `background` as a catalog field rather than on a
   // provider entry; the chip and the request read the same options either way.
   const falBackgroundField = activeEngineId === 'fal'
@@ -393,6 +393,21 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
   const offersAspectRatio = activeProviderCatalogModel?.aspectRatios?.length !== 0;
   const selectedBackground = backgrounds?.find((option) => option.value === config.background)?.value
     ?? backgrounds?.[0]?.value;
+  // What an attached image is for, where the model gives it more than one
+  // role (P-Image-2: references, a precise edit, a style). Image modes only.
+  const referenceUses = feature.requiresImage ? activeProviderCatalogModel?.referenceUses : undefined;
+  const selectedReferenceUse = referenceUses
+    ? (referenceUses.options.some((option) => option.value === config.referenceUse) ? config.referenceUse! : referenceUses.default)
+    : undefined;
+  // A precise edit returns the image at its own size, so it names none.
+  const sizeFollowsImage = selectedReferenceUse === 'precise';
+  // P-Image-2's sizes depend on the run: a text pair stops at 2K, references
+  // reach 2.5K, a transparent background stops at 2K.
+  const providerImageSizes = imageSizesForQuality(activeProviderCatalogModel, selectedQuality, {
+    references: feature.requiresImage ? Math.max(1, references.length) : 0,
+    referenceUse: selectedReferenceUse,
+    background: selectedBackground,
+  });
   // What the download filename is tagged with. Cloudflare and Pollinations still
   // name themselves from the engine registry; Gemini, fal and the aggregators
   // each answer with the model that actually ran.
@@ -657,7 +672,12 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
           prompt: finalPrompt,
           ...relaxed.attach(),
           images: images.map((image) => image.dataUrl.split(',')[1]), // strip data: prefix
-          config: { ...config, ...(selectedBackground ? { background: selectedBackground } : {}), ...(selectedQuality ? { quality: selectedQuality } : {}) },
+          config: {
+            ...config,
+            ...(selectedBackground ? { background: selectedBackground } : {}),
+            ...(selectedQuality ? { quality: selectedQuality } : {}),
+            ...(selectedReferenceUse ? { referenceUse: selectedReferenceUse } : {}),
+          },
           featureId: feature.id,
           apiKey: activeProvider ? providerKeys[activeProvider] : apiKey,
           model: activeProviderModel ?? (isGemini ? activeGeminiModel.id : undefined),
@@ -889,18 +909,21 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
   );
   const firstReference = feature.requiresImage ? references[0] : undefined;
   const sourcePixels = firstReference?.width && firstReference.height ? firstReference.width * firstReference.height : undefined;
+  // A size that follows the image (P-Image-2's precise edit) is not named, so
+  // the rate's pixel tiers price it from the first image.
+  const namesSize = Boolean(providerImageSizes) && !sizeFollowsImage;
   const tieredProviderEstimate = activeProviderCatalogModel?.rate?.usdByResolution
     ? resolveCatalogRate(activeProviderCatalogModel, undefined, 1, {
         inputMode: cloudInputMode,
         inputImages: images.length,
-        ...(providerImageSizes ? { size: selectedImageSize } : {}),
+        ...(namesSize ? { size: selectedImageSize } : {}),
         ...(selectedQuality ? { quality: selectedQuality } : {}),
         ...(sourcePixels ? { outputPixels: sourcePixels } : {}),
       })
     : undefined;
   // Precise Edit bills by the first image's size. Until that image is measured
   // the figure is the dearest tier, so it reads as a ceiling, not an estimate.
-  const estimateIsCeiling = Boolean(activeProviderCatalogModel?.rate?.pixelTiers) && !sourcePixels;
+  const estimateIsCeiling = Boolean(activeProviderCatalogModel?.rate?.pixelTiers) && !namesSize && !sourcePixels;
   const costLine =
     activeEngine.id === 'pollinations'
       ? cloudWorkspace.cloud ? 'Provider usage rates apply · Pollinations (FLUX)' : 'Free · Pollinations (FLUX)'
@@ -957,6 +980,21 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
       setError('Please upload at least one image');
       return;
     }
+    // P-Image-2 refuses some combinations of mode, background, size and image
+    // use outright. Said here, before a job is reserved or a key is spent.
+    if (activeProviderCatalogModel?.id === P_IMAGE_2_MODEL) {
+      const comboError = pImage2SettingsError({
+        references: feature.requiresImage ? references.length : 0,
+        referenceUse: selectedReferenceUse,
+        quality: selectedQuality,
+        background: selectedBackground,
+        ...(namesSize ? { size: selectedImageSize } : {}),
+      });
+      if (comboError) {
+        setError(comboError);
+        return;
+      }
+    }
     if (cloudWorkspace.cloud) {
       if (!cloudWorkspace.connected) {
         setError(`Save your ${activeEngine.label} connection in your account first.`);
@@ -971,7 +1009,7 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
         const values: Record<string,string|number|boolean> = activeEngine.id === 'fal'
           ? falImageValues(activeFalImageModel, config, falThinkingLevel, relaxed.attach())
           : activeProvider || activeEngine.id === 'pollinations'
-            ? {...(offersAspectRatio ? {aspectRatio:config.aspectRatio ?? DEFAULT_ASPECT_RATIO} : {}), ...(activeProvider === 'piapi' || providerImageSizes ? {resolution:selectedImageSize} : {}), ...(selectedBackground ? {background:selectedBackground} : {}), ...(selectedQuality ? {quality:selectedQuality} : {}), ...relaxed.attach()}
+            ? {...(offersAspectRatio ? {aspectRatio:config.aspectRatio ?? DEFAULT_ASPECT_RATIO} : {}), ...((activeProvider === 'piapi' || providerImageSizes) && !sizeFollowsImage ? {resolution:selectedImageSize} : {}), ...(selectedBackground ? {background:selectedBackground} : {}), ...(selectedQuality ? {quality:selectedQuality} : {}), ...(selectedReferenceUse ? {referenceUse:selectedReferenceUse} : {}), ...relaxed.attach()}
             : activeEngine.id === 'cloudflare' ? {}
               : {aspectRatio:config.aspectRatio ?? DEFAULT_ASPECT_RATIO,imageSize:selectedImageSize,useGoogleSearch:Boolean(config.useGoogleSearch) && activeGeminiModel.supportsGoogleSearch};
         await cloudWorkspace.submit({modelId:cloudModelId,mediaType:'image',inputMode:cloudInputMode,prompt:cloudPrompt,values},feature.requiresImage ? references.map(reference => reference.file) : [],prompt);
@@ -1495,7 +1533,18 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
               />
             )}
 
-            {(activeEngine.supportsImageSize || providerImageSizes) && (
+            {referenceUses && selectedReferenceUse && (
+              <ChoiceChip
+                label={referenceUses.label ?? 'Use images as'}
+                panelLabel={referenceUses.label ?? 'Use images as'}
+                options={referenceUses.options.map((option) => ({ label: option.label, value: option.value }))}
+                value={selectedReferenceUse}
+                onChange={(value) => applyConfig({ ...config, referenceUse: String(value) })}
+                {...(referenceUses.note ? { note: referenceUses.note } : {})}
+              />
+            )}
+
+            {(activeEngine.supportsImageSize || providerImageSizes) && !sizeFollowsImage && (
               <ChoiceChip
                 label="Size"
                 panelLabel="Resolution"

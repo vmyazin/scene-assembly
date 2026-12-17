@@ -8,8 +8,24 @@ import {
   type ProviderTask,
   type VideoRequest,
 } from './types';
-import { RUNWARE_IMAGE_DIMENSIONS, RUNWARE_LTX_23_PRO_DIMENSIONS, isFlux31Image, isFlux31Video, isLtx23Pro, ratioDimensions, runwareDimensionTable, type Dimensions } from './output-size';
+import {
+  RUNWARE_IMAGE_DIMENSIONS,
+  RUNWARE_LTX_23_PRO_DIMENSIONS,
+  RUNWARE_PIXVERSE_V7_DIMENSIONS,
+  RUNWARE_P_IMAGE_2_DIMENSIONS,
+  RUNWARE_P_IMAGE_2_DEFAULT_TIER,
+  isFlux31Image,
+  isFlux31Video,
+  isLtx23Pro,
+  isPImage2,
+  isPixverseV7,
+  ratioDimensions,
+  runwareDimensionTable,
+  type Dimensions,
+} from './output-size';
 import { findModel, imageSizesForQuality, resolveImageQuality } from './catalog';
+import { pImage2DimensionsError, pImage2PromptError, pImage2ReferenceUse, pImage2RunKind, pImage2SettingsError } from './p-image-2';
+import { clipToken } from './reference-clips';
 import { sizeTier } from './types';
 import {
   SEEDANCE_25_MODEL,
@@ -127,6 +143,108 @@ function applyLtx23ProTask(task: Record<string, unknown>, request: VideoRequest)
   task.fps = 24;
 }
 
+/** PixVerse V7's `resolution` enum, spelled as the schema spells it (`2K`, not `2k`). */
+const PIXVERSE_V7_RESOLUTIONS = ['480p', '720p', '1080p', '2K'] as const;
+const PIXVERSE_V7_PAIRS = new Set(Object.values(RUNWARE_PIXVERSE_V7_DIMENSIONS).flatMap((ratios) => Object.values(ratios).map(([w, h]) => `${w}x${h}`)));
+const PIXVERSE_V7_LIMITS = { referenceImages: 30, referenceVideos: 5, referenceAudios: 5, minSeconds: 3, maxSeconds: 60, maxPrompt: 20_000 } as const;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * The page asks that each reference be mentioned "by its `tag`, followed by a
+ * space". A tag the user ended with punctuation (`@Image1.` or `@Image1's`)
+ * gets that space; a longer tag (`@Image12`) is matched before its prefix, and
+ * a tag followed by a digit is a different tag, so it is left alone.
+ */
+export function pixverseV7Prompt(prompt: string, tags: readonly string[]): string {
+  if (!tags.length) return prompt;
+  const alternatives = [...tags].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|');
+  return prompt.replace(new RegExp(`(${alternatives})(?![\\s\\d])`, 'g'), '$1 ');
+}
+
+/**
+ * PixVerse V7 beyond the generic task, from its `schema.json` read
+ * 2026-12-17. Each reference becomes `{image|video|audio, tag}` with the
+ * `@Image1` / `@Video1` / `@Audio1` tag the prompt cites. Then the schema's
+ * `allOf`, so nothing invalid is sent:
+ *
+ * - `frameImages` (one, the first frame) never beside any reference list;
+ * - `resolution` only with a frame, a reference image or a reference video,
+ *   spelled `480p`/`720p`/`1080p`/`2K`, and never beside `width`/`height`;
+ * - `width`/`height` one of the 32 published pairs, required without a frame,
+ *   reference image or reference video, forbidden with a frame;
+ * - `positivePrompt` 1–20,000 characters, optional only beside a frame;
+ * - `duration` a whole 3–60;
+ * - `settings` holds `audio` and nothing else.
+ */
+function applyPixverseV7Task(task: Record<string, unknown>, request: VideoRequest): void {
+  const fail = (message: string): never => { throw new ProviderError(message, 400, 'runware'); };
+  if (request.sourceVideo !== undefined || request.inputMode === 'edit') fail('PixVerse V7 has no video edit or extend here.');
+  if (request.draft !== undefined || request.draftId !== undefined) fail('PixVerse V7 has no draft preview.');
+  const inputs = { ...(task.inputs as Record<string, unknown> | undefined) };
+  const list = (key: string) => (Array.isArray(inputs[key]) ? inputs[key] as string[] : []);
+  const frames = list('frameImages');
+  const images = list('referenceImages');
+  const videos = list('referenceVideos');
+  const audios = list('referenceAudios');
+  if (frames.length > 0 && (images.length > 0 || videos.length > 0 || audios.length > 0)) {
+    fail('PixVerse V7 cannot take a first frame and references in one request.');
+  }
+  if (frames.length > 1) fail('PixVerse V7 takes one first frame, not a first and last frame.');
+  if (images.length > PIXVERSE_V7_LIMITS.referenceImages) fail(`PixVerse V7 takes up to ${PIXVERSE_V7_LIMITS.referenceImages} reference images.`);
+  if (videos.length > PIXVERSE_V7_LIMITS.referenceVideos) fail(`PixVerse V7 takes up to ${PIXVERSE_V7_LIMITS.referenceVideos} reference videos.`);
+  if (audios.length > PIXVERSE_V7_LIMITS.referenceAudios) fail(`PixVerse V7 takes up to ${PIXVERSE_V7_LIMITS.referenceAudios} reference audio clips.`);
+
+  const tags: string[] = [];
+  const tagged = <K extends 'image' | 'video' | 'audio'>(items: string[], key: K, token: 'Image' | 'Video' | 'Audio') =>
+    items.map((item, index) => {
+      const tag = clipToken('at-image-index', token, index);
+      tags.push(tag);
+      return { [key]: item, tag } as Record<K | 'tag', string>;
+    });
+  if (images.length) inputs.referenceImages = tagged(images, 'image', 'Image');
+  if (videos.length) inputs.referenceVideos = tagged(videos, 'video', 'Video');
+  if (audios.length) inputs.referenceAudios = tagged(audios, 'audio', 'Audio');
+  if (Object.keys(inputs).length > 0) task.inputs = inputs;
+  else delete task.inputs;
+
+  const prompt = request.prompt.trim();
+  if (!prompt) {
+    if (frames.length === 0) fail('PixVerse V7 needs a prompt unless a first frame is attached.');
+    delete task.positivePrompt;
+  } else {
+    if (prompt.length > PIXVERSE_V7_LIMITS.maxPrompt) fail('PixVerse V7 prompts can be up to 20,000 characters.');
+    task.positivePrompt = pixverseV7Prompt(prompt, tags);
+  }
+
+  const shaped = frames.length > 0 || images.length > 0 || videos.length > 0;
+  const hasPair = task.width !== undefined || task.height !== undefined;
+  if (task.resolution !== undefined) {
+    if (hasPair) fail('PixVerse V7 takes a resolution or a width and height, not both.');
+    if (!shaped) fail('PixVerse V7 takes a resolution only with a first frame, a reference image or a reference video.');
+    const tier = PIXVERSE_V7_RESOLUTIONS.find((value) => value.toLowerCase() === String(task.resolution).toLowerCase());
+    if (!tier) fail('PixVerse V7 renders 480p, 720p, 1080p or 2K.');
+    task.resolution = tier;
+  } else if (hasPair) {
+    if (frames.length > 0) fail('PixVerse V7 takes its shape from the first frame. Send a resolution, not a width and height.');
+    if (!PIXVERSE_V7_PAIRS.has(`${String(task.width)}x${String(task.height)}`)) fail('PixVerse V7 takes only the width and height pairs its page lists.');
+  } else if (!shaped) {
+    fail('PixVerse V7 needs a width and height without a first frame, a reference image or a reference video.');
+  }
+
+  if (task.duration !== undefined) {
+    const seconds = task.duration;
+    if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < PIXVERSE_V7_LIMITS.minSeconds || seconds > PIXVERSE_V7_LIMITS.maxSeconds) {
+      fail('PixVerse V7 renders a whole 3 to 60 seconds.');
+    }
+  }
+  // `settings` has one key; a quality or draft key would be refused outright.
+  if (typeof request.audio === 'boolean') task.settings = { audio: request.audio };
+  else delete task.settings;
+}
+
 const CAPACITY_CODES = new Set(['noAvailableServer', 'modelUnavailable', 'modelNotReady', 'modelDisabled']);
 
 function isRunwareCapacityFailure(status: number, error?: { code?: string; message?: string }): boolean {
@@ -223,7 +341,80 @@ function taskUUID(): string {
   return crypto.randomUUID();
 }
 
+/**
+ * P-Image-2's task (lib/providers/p-image-2.ts has every rule and where it was
+ * read). Text sends a pixel pair; references send the `resolution` preset; a
+ * precise edit sends `settings.precision: "high"` and no size; a style image
+ * goes alone as `inputs.styleImage` with a pair. `settings.mode` is always
+ * written. Nothing the schema would refuse is sent: each combination is
+ * checked first and refused here with the reason.
+ */
+function pImage2Task(request: ImageRequest, uuid: string): Record<string, unknown> {
+  const fail = (message: string): never => { throw new ProviderError(message, 400, 'runware'); };
+  const model = findModel('runware', request.model);
+  const references = request.images ?? [];
+  if (request.referenceUse !== undefined && pImage2ReferenceUse(request.referenceUse) !== request.referenceUse) {
+    fail(`"${String(request.referenceUse)}" is not a way P-Image-2 uses an image.`);
+  }
+  const referenceUse = pImage2ReferenceUse(request.referenceUse);
+  const kind = pImage2RunKind({ references: references.length, referenceUse });
+  const mode = resolveImageQuality(model, request.quality) ?? 'quality';
+  const background = model?.backgrounds?.some((option) => option.value === request.background) ? request.background : undefined;
+  const sizes = imageSizesForQuality(model, mode, { references: references.length, referenceUse, background }) ?? [];
+  const requested = request.resolution === undefined
+    ? undefined
+    : model?.sizes?.find((size) => size.label === request.resolution || size.preset === request.resolution);
+  if (request.resolution !== undefined && !requested) fail(`P-Image-2 does not render ${request.resolution}.`);
+  const size = kind === 'precise' ? undefined : (requested ?? sizes[0]);
+  const promptError = pImage2PromptError(request.prompt);
+  if (promptError) fail(promptError);
+  const settingsError = pImage2SettingsError({
+    references: references.length, referenceUse, quality: mode, background, size: size?.label, mask: request.maskImage !== undefined,
+  });
+  if (settingsError) fail(settingsError);
+
+  const task: Record<string, unknown> = {
+    taskType: 'imageInference',
+    taskUUID: uuid,
+    model: request.model,
+    positivePrompt: request.prompt,
+    numberResults: 1,
+    includeCost: true,
+  };
+  const settings: Record<string, unknown> = { mode };
+  const pair = () => {
+    const [width, height] = ratioDimensions(
+      RUNWARE_P_IMAGE_2_DIMENSIONS[size?.preset ?? RUNWARE_P_IMAGE_2_DEFAULT_TIER] ?? RUNWARE_P_IMAGE_2_DIMENSIONS[RUNWARE_P_IMAGE_2_DEFAULT_TIER],
+      request.aspectRatio,
+    );
+    const dimensionError = pImage2DimensionsError(width, height);
+    if (dimensionError) fail(dimensionError);
+    task.width = width;
+    task.height = height;
+  };
+  if (kind === 'text') pair();
+  else if (kind === 'reference') {
+    task.inputs = { referenceImages: references };
+    // The schema's enum is the label (`1K`, `2.5K`); the shape follows image 1.
+    task.resolution = size!.label;
+  } else if (kind === 'precise') {
+    task.inputs = { referenceImages: [references[0]], ...(request.maskImage !== undefined ? { maskImage: request.maskImage } : {}) };
+    settings.precision = 'high';
+  } else {
+    task.inputs = { styleImage: references[0] };
+    pair();
+  }
+  if (background === 'transparent') {
+    // Transparency needs an alpha channel: PNG or WEBP, never the JPG default.
+    settings.background = 'transparent';
+    task.outputFormat = 'PNG';
+  }
+  task.settings = settings;
+  return task;
+}
+
 function imageTask(request: ImageRequest, uuid: string): Record<string, unknown> {
+  if (isPImage2(request.model)) return pImage2Task(request, uuid);
   const model = findModel('runware', request.model);
   // Four is what the older checkpoints document. A model that publishes more
   // (Ideogram 4.6 takes five) is read from the catalog.
@@ -464,6 +655,9 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     if (isFlux31Video(request.model)) {
       throw new ProviderError('FLUX 3.1 Video cannot take a first frame and references in one request.', 400, 'runware');
     }
+    if (isPixverseV7(request.model)) {
+      throw new ProviderError('PixVerse V7 cannot take a first frame and references in one request.', 400, 'runware');
+    }
     inputs.frameImages = [request.firstFrame];
   }
   // UUID or URL only. Data URIs are rejected by Seedance for these two fields,
@@ -491,6 +685,7 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     task.settings = { ...(task.settings as Record<string, unknown> | undefined), draft: true };
   }
   if (isLtx23Pro(request.model)) applyLtx23ProTask(task, request);
+  if (isPixverseV7(request.model)) applyPixverseV7Task(task, request);
 
   await runwareFetch(request.apiKey, [task]);
   // The submit acknowledgment carries no separate job id: the taskUUID we
