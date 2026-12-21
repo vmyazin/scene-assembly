@@ -44,9 +44,10 @@ describe('Nano Banana 3 in the Runware catalog', () => {
     expect(modelFileCode('runware', NB3)).toBe('nano-banana-3');
   });
 
-  it('comes after the older image models, only P-Image-2 (newer) behind it, and does not move the default', () => {
-    expect(modelsFor('runware', 'image').at(-2)?.id).toBe(NB3);
-    expect(modelsFor('runware', 'image').at(-1)?.id).toBe('prunaai:p-image@2');
+  it('comes after the older image models, only P-Image-2 and Muse Image 2 (newer) behind it, and does not move the default', () => {
+    expect(modelsFor('runware', 'image').at(-3)?.id).toBe(NB3);
+    expect(modelsFor('runware', 'image').at(-2)?.id).toBe('prunaai:p-image@2');
+    expect(modelsFor('runware', 'image').at(-1)?.id).toBe('meta:muse@image-2');
     expect(DEFAULT_MODELS.runware.image).toBe('runware:z-image@turbo');
   });
 

@@ -89,9 +89,10 @@ describe('P-Image-2 in the catalog', () => {
     expect(model.sizes?.map((size) => size.label)).toEqual(['1K', '0.5K', '0.75K', '1.5K', '2K', '2.5K']);
   });
 
-  it('is the newest Runware image model, and the Runware image default does not move', () => {
+  it('comes after the older Runware image models, only Muse Image 2 (newer) behind it, and the default does not move', () => {
     const images = modelsFor('runware', 'image').map((entry) => entry.id);
-    expect(images[images.length - 1]).toBe(MODEL);
+    expect(images.at(-2)).toBe(MODEL);
+    expect(images.at(-1)).toBe('meta:muse@image-2');
     expect(DEFAULT_MODELS.runware.image).toBe('runware:z-image@turbo');
   });
 

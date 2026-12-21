@@ -484,6 +484,56 @@ const H3_MAX_TURBO_FIELDS: FalFieldDefinition[] = [
   },
 ];
 
+/**
+ * TBC Mischief 2, read 2026-12-21 from
+ * https://fal.ai/models/tbc/mischief/mischief-2/image-to-video/llms.txt and
+ * its queue OpenAPI. One endpoint, `tbc/mischief/mischief-2/image-to-video`:
+ * leave `image_url` out for text-to-video, send it for a first frame, add
+ * `end_image_url` for a last frame (which "needs image_url sent with it").
+ * There is no separate text-to-video endpoint. Clips render at 768p (1344 ×
+ * 768 or 768 × 1344) and 24 fps. `duration` is the integer enum 5, 10 or 15
+ * (default 5); `aspect_ratio` 16:9 or 9:16 (default 16:9); `audio` default on;
+ * `prompt_processing` `enhanced` (the vendor default) or `original`;
+ * `image_transform` `center_crop` (default) or `resize`, which only means
+ * something beside an image. `prompt` is 1–2,000 characters and optional on
+ * the vendor's side, where it then falls back to its own example script; this
+ * app always sends the user's. `seed` is not offered (vendor random).
+ * $0.02 per second flat, with or without audio (spend/rates.ts).
+ */
+const MISCHIEF_2_FIELDS: FalFieldDefinition[] = [
+  selectField('duration', 'Duration', 5, [5, 10, 15]),
+  selectField('aspect_ratio', 'Aspect ratio', '16:9', ['16:9', '9:16']),
+  booleanField('audio', 'Generate audio', true),
+  {
+    ...selectField('prompt_processing', 'Prompt processing', 'enhanced', ['enhanced', 'original']),
+    description: 'Enhanced rewrites the prompt into a scene script first (5-second clips with a first frame only). Original renders it as typed.',
+  },
+];
+
+const MISCHIEF_IMAGE_TRANSFORM: FalFieldDefinition = {
+  ...selectField('image_transform', 'Image fit', 'center_crop', ['center_crop', 'resize']),
+  description: 'How the image is fitted to the clip: center crop keeps its proportions, resize stretches it.',
+};
+
+/**
+ * TBC Mischief 1, read 2026-12-21 from
+ * https://fal.ai/models/tbc/mischief/mischief-1/image-to-video/llms.txt and
+ * its queue OpenAPI. Image-to-video only: `prompt` (1–2,000 characters) and
+ * `image_url` are both required. `duration` is the integer enum 3 or 5
+ * (default 5) at 16 fps; `resolution` 480p (832 × 480) or 720p (1280 × 720,
+ * default), landscape only. No audio, no `aspect_ratio`. $0.005 per second at
+ * 480p and $0.01 at 720p (spend/rates.ts).
+ */
+const MISCHIEF_1_FIELDS: FalFieldDefinition[] = [
+  selectField('duration', 'Duration', 5, [3, 5]),
+  selectField('resolution', 'Resolution', '720p', ['480p', '720p']),
+  MISCHIEF_IMAGE_TRANSFORM,
+  {
+    ...selectField('prompt_processing', 'Prompt processing', 'enhanced', ['enhanced', 'original']),
+    description: 'Enhanced rewrites the prompt against the image first. Original renders it as typed.',
+  },
+];
+
 const wanFields = (includeAspectRatio: boolean): FalFieldDefinition[] => [
   numberField('duration', 'Duration', 5, 2, 15),
   selectField('resolution', 'Resolution', '720p', ['720p', '1080p']),
@@ -514,6 +564,8 @@ const FAL_FILE_CODES: Record<string, string> = {
   'hailuo-2-3-pro': 'hailuo-2_3-pro',
   'wan-2-7': 'wan-2_7',
   'h3-max-turbo': 'h3-max-turbo',
+  'mischief-2': 'mischief-2',
+  'mischief-1': 'mischief-1',
   'kling-o1-edit': 'kling-o1-edit',
   'kling-o3-standard-edit': 'kling-o3-standard-edit',
   'kling-o3-pro-edit': 'kling-o3-pro-edit',
@@ -783,6 +835,37 @@ export const FAL_VIDEO_MODELS: FalModelDefinition[] = withFileCodes([
       { lastFrameKey: 'end_image_url' }
     ),
     50_000
+  ),
+  // TBC Mischief 2: one endpoint for text, a first frame, and a first and
+  // last frame (see MISCHIEF_2_FIELDS). Image fit only travels beside an image.
+  withPromptLimit(
+    withFrames(
+      videoModel(
+        'mischief-2',
+        'TBC Mischief 2',
+        'TBC',
+        'Text or image to a 768p clip with sound, with an optional closing frame: 5, 10 or 15 seconds, landscape or portrait, at 24 fps. $0.02 per second with or without audio.',
+        'tbc/mischief/mischief-2/image-to-video',
+        'tbc/mischief/mischief-2/image-to-video',
+        MISCHIEF_2_FIELDS,
+        [...MISCHIEF_2_FIELDS, MISCHIEF_IMAGE_TRANSFORM]
+      ),
+      { lastFrameKey: 'end_image_url' }
+    ),
+    2000
+  ),
+  // TBC Mischief 1: image-to-video only (see MISCHIEF_1_FIELDS), so it has no
+  // text variant and appears only where an image is attached.
+  withPromptLimit(
+    {
+      id: 'mischief-1',
+      label: 'TBC Mischief 1',
+      provider: 'TBC',
+      description: 'Image to a silent 3- or 5-second landscape clip at 480p or 720p, 16 fps. $0.005 per second at 480p, $0.01 at 720p.',
+      mediaType: 'video',
+      variants: [imageVariant('mischief-1', 'tbc/mischief/mischief-1/image-to-video', 'image_url', MISCHIEF_1_FIELDS)],
+    },
+    2000
   ),
   // Read 2026-10-13 from
   // https://fal.ai/models/fal-ai/kling-video/o1/video-to-video/edit/llms.txt

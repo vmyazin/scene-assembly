@@ -48,6 +48,12 @@ const VIDEO_ENDPOINTS = [
     'minimax/h3-max-turbo/image-to-video',
     'minimax/h3-max-turbo/image-to-video',
   ],
+  // One endpoint: text-to-video leaves image_url out.
+  [
+    'mischief-2',
+    'tbc/mischief/mischief-2/image-to-video',
+    'tbc/mischief/mischief-2/image-to-video',
+  ],
 ] as const;
 
 describe('fal model catalog', () => {
@@ -73,6 +79,8 @@ describe('fal model catalog', () => {
       'hailuo-2-3-pro',
       'wan-2-7',
       'h3-max-turbo',
+      'mischief-2',
+      'mischief-1',
       'kling-o1-edit',
       'kling-o3-standard-edit',
       'kling-o3-pro-edit',
@@ -94,6 +102,8 @@ describe('fal model catalog', () => {
       'MiniMax Hailuo 2.3 Pro',
       'Wan 2.7',
       'MiniMax H3 Max Turbo',
+      'TBC Mischief 2',
+      'TBC Mischief 1',
       'Kling O1 Edit',
       'Kling O3 Standard Edit',
       'Kling O3 Pro Edit',
@@ -135,10 +145,11 @@ describe('fal model catalog', () => {
   });
 
   it('defines text and image variants for every curated video endpoint', () => {
-    // 22 text/image variants (eleven models), plus a frames variant on the nine
-    // models fal documents as accepting a closing frame. Eight edit-only models
-    // sit beside those 31.
-    expect(FAL_VIDEO_MODELS.flatMap((model) => model.variants)).toHaveLength(39);
+    // 24 text/image variants (twelve models), plus a frames variant on the ten
+    // models fal documents as accepting a closing frame. Mischief 1 is
+    // image-to-video only (one variant), and eight edit-only models sit
+    // beside those 35.
+    expect(FAL_VIDEO_MODELS.flatMap((model) => model.variants)).toHaveLength(43);
 
     for (const [modelId, textEndpoint, imageEndpoint] of VIDEO_ENDPOINTS) {
       expect(resolveFalVariant(modelId, 'video', 'text').endpointId).toBe(textEndpoint);
@@ -247,8 +258,10 @@ describe('fal model catalog', () => {
       'kling-3-pro',
       'wan-2-7',
       'h3-max-turbo',
+      'mischief-2',
     ]);
-    // Hailuo 2.3 takes an opening frame only.
+    // Hailuo 2.3 and Mischief 1 take an opening frame only.
+    expect(() => resolveFalVariant('mischief-1', 'video', 'frames')).toThrow();
     expect(() => resolveFalVariant('hailuo-2-3-pro', 'video', 'frames')).toThrow();
   });
 
@@ -294,7 +307,11 @@ describe('fal model catalog', () => {
   });
 
   it('exposes every image-to-video choice', () => {
+    // Mischief 1 is image-to-video only, so it is here and not in text mode.
     expect(modelsForFalMode('video', 'image').map((model) => model.id)).toEqual(
+      [...VIDEO_ENDPOINTS.map(([modelId]) => modelId), 'mischief-1']
+    );
+    expect(modelsForFalMode('video', 'text').map((model) => model.id)).toEqual(
       VIDEO_ENDPOINTS.map(([modelId]) => modelId)
     );
   });

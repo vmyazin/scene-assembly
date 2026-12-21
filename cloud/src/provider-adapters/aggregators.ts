@@ -305,7 +305,12 @@ export const aggregatorAdapter: GenerationAdapter = {
         const encoded = typeof r.values.frameAnchors === 'string' ? r.values.frameAnchors : undefined;
         const pins = edit ? framePinsFor(encoded, r.referenceIds.length, edit) : [];
         if (typeof pins === 'string') throw new AccountError(pins, 400, 'invalid_settings');
-        const resolution = edit?.outputResolution ?? (edit?.transport ? undefined : (typeof r.values.size === 'string' ? r.values.size : undefined));
+        // The size's preset is the wire value, as the studio route sends it.
+        // Every older Runware edit names its sizes by their preset; Seedance
+        // 2.6 labels its top tier `4K` and the schema spells it `4k`.
+        const sizeName = typeof r.values.size === 'string' ? r.values.size : undefined;
+        const sizePreset = sizeName === undefined ? undefined : (edit?.sizes.find(entry => entry.label === sizeName)?.preset ?? sizeName);
+        const resolution = edit?.outputResolution ?? (edit?.transport ? undefined : sizePreset);
         const result = await runwareCreateVideo({
           ...common, sourceVideo, inputMode: 'edit',
           ...(edit?.transport ? { editTransport: edit.transport } : {}),

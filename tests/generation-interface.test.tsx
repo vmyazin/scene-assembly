@@ -1965,8 +1965,8 @@ describe('Ideogram 4.6 on Runware', () => {
 
     const rack = screen.getByRole('listbox', { name: 'Model' });
     const rows = within(rack).getAllByRole('option').map((row) => row.textContent);
-    // Eight earlier image models plus P-Image-2.
-    expect(rows).toHaveLength(9);
+    // Eight earlier image models plus P-Image-2 and Muse Image 2.
+    expect(rows).toHaveLength(10);
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6 Precise Edit' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' })).toHaveAttribute('aria-selected', 'true');

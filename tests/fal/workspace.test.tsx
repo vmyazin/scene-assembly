@@ -46,6 +46,8 @@ const labels = [
   'MiniMax Hailuo 2.3 Pro',
   'Wan 2.7',
   'MiniMax H3 Max Turbo',
+  // TBC Mischief 1 is image-to-video only, so the text rack does not list it.
+  'TBC Mischief 2',
 ];
 
 /** The model names down the rack, in order — the accessible name of each option is its label. */
