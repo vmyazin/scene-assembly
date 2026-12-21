@@ -1,6 +1,6 @@
 // cloud/src/purge.ts
 /**
- * Automatic purging of the oldest library files when the 1 GB quota needs room
+ * Automatic purging of backed-up library files when the 1 GB quota needs room
  * (docs/claude/specs/2026-12-16-library-auto-purge.md).
  *
  * Every trigger asks for room first and falls back to what it did before when the room
@@ -48,17 +48,21 @@ export interface PurgeNeed {
 }
 
 /**
- * What may be purged, as one SQL condition over `account_assets a`. Used both to pick
- * candidates and, again, inside the deletion batch, so a row that stopped qualifying
- * between the two (deleted, promoted, rated, claimed by a backup pass, picked up by a
- * resumed job) is left alone.
+ * Use the same joins to select candidates and insert the audit row, so a disconnect
+ * or a change to the copy before deletion protects the asset. As in /account/storage,
+ * any backup status counts as connected: a pause or error leaves prior copies intact.
+ * A resync may discover a missing copy, so wait for verification to finish.
  *
  * Binds, in order: owner, age floor, now (backup lease), recent-job floor, protected job
  * id, protected asset ids (JSON), allow rated Good/Great (0 or 1).
  */
-const ELIGIBLE = `a.user_id=? AND a.deleted=0 AND a.created_at<=?
+const ELIGIBLE_ASSETS = `FROM account_assets a
+  JOIN account_backups b ON b.user_id=a.user_id
+  JOIN account_backup_items i ON i.user_id=a.user_id AND i.asset_id=a.id AND i.connection_id=b.connection_id
+  WHERE a.user_id=? AND a.deleted=0 AND a.created_at<=?
+  AND i.state='copied' AND i.drive_file_id IS NOT NULL AND i.verify_needed=0
+  AND (i.claimed_until IS NULL OR i.claimed_until<=?)
   AND NOT EXISTS (SELECT 1 FROM account_asset_retention r WHERE r.asset_id=a.id)
-  AND NOT EXISTS (SELECT 1 FROM account_backup_items i WHERE i.user_id=a.user_id AND i.asset_id=a.id AND i.claimed_until>?)
   AND (a.job_id IS NULL OR NOT EXISTS (SELECT 1 FROM account_jobs j WHERE j.id=a.job_id AND (j.state NOT IN ('saved','failed','cancelled') OR j.updated_at>?)))
   AND (a.job_id IS NULL OR a.job_id!=?)
   AND a.id NOT IN (SELECT value FROM json_each(?))
@@ -70,10 +74,14 @@ function eligibleBinds(owner: string, options: PurgeOptions, now: number, allowR
 
 export interface PurgeCandidate { id: string; bytes: number; rated: boolean }
 
-/** Oldest first, with rated Good/Great files only after every other candidate. */
+/**
+ * Videos first, then all non-videos. Within each group take unrated/Down before
+ * Good/Great, oldest first in each tier. Even a Great video goes before an image.
+ */
 export async function purgeCandidates(env: Env, owner: string, options: PurgeOptions, now = options.now ?? Date.now()): Promise<PurgeCandidate[]> {
-  const rows = await env.DB.prepare(`SELECT a.id, a.bytes, CASE WHEN a.rating IN ('good','great') THEN 1 ELSE 0 END AS rated FROM account_assets a
-    WHERE ${ELIGIBLE} ORDER BY rated ASC, a.created_at ASC, a.id ASC LIMIT ${PURGE_CANDIDATE_LIMIT}`)
+  const rows = await env.DB.prepare(`SELECT a.id, a.bytes, CASE WHEN a.rating IN ('good','great') THEN 1 ELSE 0 END AS rated
+    ${ELIGIBLE_ASSETS}
+    ORDER BY (a.kind='video') DESC, rated ASC, a.created_at ASC, a.id ASC LIMIT ${PURGE_CANDIDATE_LIMIT}`)
     .bind(...eligibleBinds(owner, options, now, true)).all<{ id: string; bytes: number; rated: number }>();
   return rows.results.map(row => ({ id: row.id, bytes: row.bytes, rated: row.rated === 1 }));
 }
@@ -92,18 +100,17 @@ export async function purgeAssets(env: Env, owner: string, candidates: readonly 
       const purgeId = crypto.randomUUID();
       ids.push(purgeId);
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO account_library_purges (id,user_id,asset_id,kind,bytes,asset_created_at,reason,trigger_job_id,drive_file_id,purged_at)
-        SELECT ?,a.user_id,a.id,a.kind,a.bytes,a.created_at,?,?,
-          (SELECT i.drive_file_id FROM account_backup_items i WHERE i.user_id=a.user_id AND i.asset_id=a.id AND i.state='copied' AND i.drive_file_id IS NOT NULL),?
-        FROM account_assets a WHERE a.id=? AND ${ELIGIBLE}`)
-        .bind(purgeId, options.reason, options.triggerJobId ?? null, now, candidate.id, ...eligibleBinds(owner, options, now, candidate.rated)));
+        SELECT ?,a.user_id,a.id,a.kind,a.bytes,a.created_at,?,?,i.drive_file_id,?
+        ${ELIGIBLE_ASSETS} AND a.id=?`)
+        .bind(purgeId, options.reason, options.triggerJobId ?? null, now, ...eligibleBinds(owner, options, now, candidate.rated), candidate.id));
       statements.push(...assetDeletionStatements(env.DB, candidate.id, owner, now, { sql: 'EXISTS (SELECT 1 FROM account_library_purges WHERE id=?)', binds: [purgeId] }));
     }
     await env.DB.batch(statements);
   }
   if (!ids.length) return [];
   const rows = await env.DB.prepare(`SELECT p.asset_id, p.kind, p.bytes, p.reason, p.purged_at, p.asset_created_at, p.drive_file_id, a.object_key
-    FROM account_library_purges p JOIN account_assets a ON a.id=p.asset_id WHERE p.id IN (SELECT value FROM json_each(?))
-    ORDER BY p.asset_created_at, p.asset_id`)
+    FROM json_each(?) picked JOIN account_library_purges p ON p.id=picked.value JOIN account_assets a ON a.id=p.asset_id
+    ORDER BY picked.key`)
     .bind(JSON.stringify(ids)).all<PurgeRow & { object_key: string }>();
   // The objects are already queued in account_object_deletions; this only makes the
   // common case immediate. A failure here is retried by the scheduled cleanupObjects.
@@ -125,7 +132,7 @@ async function shortfall(env: Env, owner: string, need: PurgeNeed) {
 }
 
 /**
- * Purges just enough of the oldest files for `need` to fit. Purges nothing when even
+ * Purges just enough eligible files for `need` to fit. Purges nothing when even
  * every candidate would not be enough. Throws only on a database error; triggers call
  * `tryFreeLibrarySpace`.
  */

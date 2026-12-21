@@ -1,15 +1,11 @@
 // lib/account/auto-purge.ts
 import type { AccountStorage } from './use-library';
 
-/**
- * The one sentence both cloud storage meters show about automatic purging
- * (cloud/src/purge.ts). `backupConnected` comes from the storage route; a Worker that
- * predates it leaves it undefined, so the sentence then states the rule instead of
- * claiming either way.
- */
+/** Both storage meters state the rule without assuming a connection on older Workers. */
 export function autoPurgeNote(storage: Pick<AccountStorage, 'backupConnected'>): string {
-  const rule = 'When the 1 GB fills up, the oldest files are removed automatically.';
-  if (storage.backupConnected === true) return `${rule} Copies already in your Google Drive backup stay there.`;
-  if (storage.backupConnected === false) return `${rule} Connect Google Drive backup to keep copies.`;
-  return `${rule} They are kept in Google Drive if backup is connected.`;
+  if (storage.backupConnected === false) return 'Auto-purge is off. Connect Google Drive backup to enable it.';
+  if (storage.backupConnected === true) {
+    return 'When the 1 GB fills up, we automatically remove older backed-up videos from Cloudflare first, then images. Copies stay in Google Drive.';
+  }
+  return 'Auto-purge requires Google Drive backup. Only backed-up files are removed from Cloudflare, videos first, then images.';
 }

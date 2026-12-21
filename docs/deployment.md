@@ -359,9 +359,11 @@ reference, 24 MB inline response, 1 GB job-output/import, concurrency, and rate
 limits are application safety bounds rather than verified model entitlements.
 New intake is blocked while that account has a retained temporary overflow, and
 the global 100-job bound counts retained temporary results after their active
-job slots are released. Replays of already accepted jobs remain available;
-permanent assets are never evicted. Record measured payloads and provider and
-platform limits in the deployment plan before enabling each adapter.
+job slots are released. Replays of already accepted jobs remain available.
+[Library auto-purge](claude/specs/2026-12-16-library-auto-purge.md) can remove
+older files copied to the connected Google Drive, videos before images.
+Record measured payloads and provider and platform limits in the deployment
+plan before enabling each adapter.
 
 [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
 retains 7 days on Workers Free and 30 days on Workers Paid. It restores D1 only;

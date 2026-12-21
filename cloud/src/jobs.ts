@@ -184,9 +184,8 @@ export async function acceptJob(env: Env, owner: string, token: string, request:
   await insert();
   let row = await accepted();
   if (!row) {
-    // Only a refusal that is about library room is worth a purge, and only once: the
-    // oldest files go (cloud/src/purge.ts) and the same insert runs again. When the
-    // purge cannot make the whole room it removes nothing and the refusal stands.
+    // Only retry a storage refusal, and only once. The purge needs enough eligible
+    // backed-up files to cover the entire shortfall (purge.ts).
     const refusal = await intakeRefusal(env, owner, now, references, inputIds.length, reservation);
     if (refusal.storage) {
       const freed = await tryFreeLibrarySpace(env, owner, { bytes: reservation }, { reason: 'job_intake', triggerJobId: id, now });

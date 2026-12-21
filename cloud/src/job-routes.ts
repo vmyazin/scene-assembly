@@ -22,8 +22,8 @@ export async function jobRoutes(request:Request,env:Env):Promise<Response|null>{
   try{
     if(path==='/api/account/storage'&&request.method==='GET'){
       const storage=await env.DB.prepare('SELECT limit_bytes AS limitBytes, used_bytes AS usedBytes, reserved_bytes AS reservedBytes, active_jobs AS activeJobs FROM account_storage WHERE user_id = ?').bind(account.id).first();
-      // For the library's auto-purge line: whether removed files have a Google Drive copy to
-      // be kept in. One primary-key read, so the library needs no second request for it.
+      // As in purge.ts, any status counts as connected because existing Drive copies
+      // still qualify while new backups are paused.
       const backup=await env.DB.prepare('SELECT 1 AS connected FROM account_backups WHERE user_id = ?').bind(account.id).first();
       return json({storage:{...(storage||{limitBytes:1_000_000_000,usedBytes:0,reservedBytes:0,activeJobs:0}),backupConnected:Boolean(backup)}});
     }

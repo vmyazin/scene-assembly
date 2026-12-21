@@ -102,7 +102,7 @@ export async function captureResult(env:Env,job:JobRow,result:ProviderResult) {
     const existing=await env.DB.prepare('SELECT a.bytes,a.deleted,r.expires_at FROM account_assets a LEFT JOIN account_asset_retention r ON r.asset_id=a.id WHERE a.id=?').bind(id).first<{bytes:number;deleted:number;expires_at:number|null}>();
     if(existing){
       totalBytes+=existing.bytes;
-      // A resumed save of a temporary result: make its room from the oldest files first.
+      // A resumed save can reclaim space from eligible backed-up files before promotion.
       if(!existing.deleted&&existing.expires_at){await freeRoomForResult(env,job.id,existing.bytes);await promoteTemporaryAsset(env,job,id,existing.bytes);}
       continue; // Includes tombstones: never resurrect a deleted asset.
     }
@@ -134,7 +134,7 @@ export async function captureResult(env:Env,job:JobRow,result:ProviderResult) {
     if(object.size<=0)throw new AccountError('The stored result is empty.',502,'result_empty');
     totalBytes+=object.size;
     if(totalBytes>MAX_JOB_OUTPUT_BYTES)throw new AccountError('This job exceeds the supported total output size.',502,'result_size');
-    // A result that would not fit takes its room from the oldest library files first
+    // A result that would not fit can reclaim space from eligible backed-up files
     // (cloud/src/purge.ts), so it lands in the library instead of temporary overflow.
     // Never this job's own outputs; when the room cannot be made, nothing is purged and
     // the batch below keeps it temporary exactly as before.
