@@ -175,8 +175,9 @@ job and inline responses are capped at 24 MB. The service allows three active
 jobs per account and 100 globally. New intake is blocked while the owner has a
 live temporary overflow; the global 100-job bound also counts terminal jobs that
 still hold temporary results, independently of released active-job slots.
-Replaying an already accepted job remains possible, and permanent assets are
-never evicted. These values bound the implementation; the 64/256 MB reservations
+Replaying an already accepted job remains possible. [Library auto-purge](../claude/specs/2026-12-16-library-auto-purge.md)
+can remove older permanent files copied to the connected Google Drive, videos
+before images. These values bound the implementation. The 64/256 MB reservations
 and provider-specific limits must be measured before launch.
 
 If a completed result does not fit the permanent quota, it remains privately

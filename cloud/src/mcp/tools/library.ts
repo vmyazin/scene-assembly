@@ -63,7 +63,7 @@ export function describeMatches(match: readonly AgentMatchView[] | undefined): s
 export const listAssetsTool = defineTool({
   name: 'list_assets',
   title: 'List library files',
-  description: 'The account\'s saved images and videos, newest first, 50 at a time; pass nextCursor back as cursor for the next page. Each asset carries the request that made it (prompt, provider, model) and, when an agent started it, which one. A result made with characters has match: one entry per character with a 0 to 100 score, drifted, and status scored, pending or unavailable. When the 1 GB library fills up, the oldest files are removed automatically (rated Good or Great last, never files under a day old); recentlyPurged lists those removed in the last week.',
+  description: 'The account\'s saved images and videos, newest first, 50 at a time; pass nextCursor back as cursor for the next page. Each asset carries the request that made it (prompt, provider, model) and, when an agent started it, which one. A result made with characters has match: one entry per character with a 0 to 100 score, drifted, and status scored, pending or unavailable. When the 1 GB library fills up, only files at least a day old and copied to the connected Google Drive qualify for automatic removal. Videos go before images, Good or Great last within each group. Drive copies stay intact. recentlyPurged lists files removed in the last week.',
   kind: 'read',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({ kind: z.enum(['image', 'video']).optional(), temporaryOnly: z.boolean().optional(), cursor: z.string().max(200).optional() }),

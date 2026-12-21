@@ -154,8 +154,7 @@ export async function beginImport(env:Env,owner:string,value:unknown) {
   const accepted = () => env.DB.prepare('SELECT * FROM account_imports WHERE user_id=? AND client_id=?').bind(owner,intent.clientImportId).first<ImportRow>();
   await insert();
   existing=await accepted();
-  // Refused for room alone: the oldest library files make it (cloud/src/purge.ts) and the
-  // same insert runs once more. Nothing is purged when the room cannot be made.
+  // Retry once if eligible backed-up files can cover the entire shortfall (purge.ts).
   if(!existing&&await refusedForRoomOnly(env,owner,intent.bytes)){
     const freed=await tryFreeLibrarySpace(env,owner,{bytes:intent.bytes},{reason:'import',now});
     if(freed.purged.length){await insert();existing=await accepted();}

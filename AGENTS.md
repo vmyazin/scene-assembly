@@ -354,10 +354,12 @@
 
 - **Cloud library, imports, or spend** → first read `docs/codex/account-development.md`. Reuse `CloudAssetGrid` / `useAccountLibrary` for cloud files, `prepareReferences` for reference insertion, and `SpendReport` with the canonical spend resolvers for either ledger. Import controls read browser stores only after explicit selection; account requests must retain owner/epoch guards because a session can change during a file transfer. Two rules the cloud grid pays for when they are broken: **size gates go after `prepareReferences`, never before** — a cloud result is a full-resolution provider PNG and the conversion is what decides the payload, so gating on `asset.bytes` rejected every background-mode image the pipeline could have handled; and **it reports outcomes the way `GalleryGrid` does, in a toast**, because both grids sit behind the two tabs of one picker and an inline alert above a scrolled list is invisible at the moment it is written, which reads as a button that does nothing.
 - **Google Drive backup for the cloud library** → first read `docs/claude/specs/2026-12-11-google-drive-backup-design.md`. Capture paths (`cloud/src/assets.ts`, `imports.ts`, `youtube/library.ts`) stay untouched: `runBackupPass` in `cloud/src/backup/runner.ts` discovers live unbacked-up assets lazily in the 5-minute cron ahead of `cleanupRetainedAssets` (soonest-expiring temporary assets first, then permanent oldest-first), uses `claimed_until` leases so overlapping ticks never duplicate Drive files, and streams R2 bytes in 8 MiB ranged chunks into persisted resumable Drive sessions. Drive tokens live in `account_backups` with a dedicated vault AAD (`encryptBackupToken` in `cloud/src/vault.ts`), never in `account_connections`, and `deleteAccount` revokes them best-effort before `DELETE FROM account_users` cascades them away. Naming uses Worker-safe `lib/model-file-code.ts` + `lib/account/backup-name.ts` (never browser `@/` imports). Cached Drive folder IDs check `trashed === true` (not only 404), and "Back up everything again" verifies existing IDs (`verify_needed`) instead of blindly duplicating intact files. Local dev uses `DEV_FAKE_BACKUP=1` in `cloud/.dev.vars`.
-- **Library auto-purge (oldest files removed when the 1 GB fills up)** → first read
-  `docs/claude/specs/2026-12-16-library-auto-purge.md`. Every trigger goes through
-  `tryFreeLibrarySpace` in `cloud/src/purge.ts` and then retries its own conditional write
-  once, because a purge must never fail a request that would have succeeded without it.
+- **Library auto-purge (backed-up videos first)** → first read
+  `docs/claude/specs/2026-12-16-library-auto-purge.md`. Require a completed copy on the
+  current Drive connection at selection and deletion, because disconnect or resync can
+  invalidate a candidate. Good/Great go last within each kind group. Triggers use
+  `tryFreeLibrarySpace` or `freeRoomForResult` in `cloud/src/purge.ts` because a failed
+  purge must leave the original quota check and fallback in control.
   Deletion reuses `assetDeletionStatements` (`cloud/src/asset-deletion.ts`, the exact SQL
   `deleteAsset` runs) gated on the audit row the same batch inserts after re-checking
   eligibility, so a lost race changes nothing. Nothing is purged unless the candidates cover

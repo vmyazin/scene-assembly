@@ -11,8 +11,7 @@ export async function reserveLibraryRoom(env: Env, owner: string, bytes: number)
   const reserve = async () => (await env.DB.prepare('UPDATE account_storage SET reserved_bytes=reserved_bytes+? WHERE user_id=? AND used_bytes+reserved_bytes+?<=limit_bytes')
     .bind(bytes, owner, bytes).run()).meta.changes > 0;
   if (await reserve()) return true;
-  // Full: the oldest library files make the room (cloud/src/purge.ts), or, when they
-  // cannot, nothing is purged and the clip stays a temporary input as before.
+  // If eligible backed-up files cannot cover the shortfall, the clip stays temporary.
   const freed = await tryFreeLibrarySpace(env, owner, { bytes }, { reason: 'youtube_clip' });
   return freed.purged.length > 0 && reserve();
 }

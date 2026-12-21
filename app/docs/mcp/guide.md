@@ -118,7 +118,9 @@ Each step is one tool call. The arguments are examples.
 
 ### Library storage
 
-The cloud library holds 1 GB. When a job, a result, an import or a saved YouTube clip needs more room than is left, Scene Assembly removes the oldest library files automatically, just enough to make it. Files rated Good or Great go only after every other file, and a file saved in the last 24 hours, a result of a job still in progress, or a character's images are never removed. If removing every eligible file would still not make the room, nothing is removed and the request is refused or saved temporarily as before. A removed file that was already copied to the person's Google Drive backup stays there.
+The cloud library holds 1 GB. Automatic removal is off unless Google Drive backup is connected. When a job, result, import or saved YouTube clip needs space, Scene Assembly can remove files from Cloudflare only if it has recorded a completed copy on the current Drive. Copies stay in Drive.
+
+Eligible videos go before images. Within each group, unrated and Down files go before Good and Great files, oldest first in each tier. Scene Assembly skips files under 24 hours old, temporary results, character views, active or recently finished job outputs, and files being backed up or awaiting verification. If the eligible files cannot cover the shortfall, nothing is removed. The request may be refused or the result kept temporarily.
 
 `generate` and `get_job` list the files removed for that job in `purged` (`assetId`, `kind`, `bytes`, `reason`, `purgedAt`, `createdAt`, `keptInDrive`), and `list_assets` lists those removed in the last seven days in `recentlyPurged`. A removed file's `assetId` no longer works anywhere.
 
@@ -329,7 +331,7 @@ An HTTP 401 from the server is not a refusal. It means the connection was discon
 | `rate_limited` | Yes | This agent is calling too often. Wait `retryAfterSeconds`, then retry. |
 | `active_jobs` | No | The account already has 10 jobs running. Wait for one to finish (`list_jobs` with `state: "active"`), or cancel one. |
 | `service_capacity` | Yes | Background generation is busy for everyone. Try again shortly. |
-| `capacity` | No | Either the account's storage has no room for this job's output even after removing the oldest eligible files, or the job could not be started for another reason. Read the message: if it says the storage is full, the remaining files are too new or in use to remove automatically; delete files from the library or ask the person to. If it says to try again shortly, wait and retry once. |
+| `capacity` | No | If storage is full, Google Drive backup may be disconnected or too few backed-up files may qualify for automatic removal. Ask the person to free space or wait for backup to finish. If the message says to try again shortly, wait and retry once. |
 | `reserved_capacity` | No | Jobs in progress are holding the rest of the account's storage. Wait for them to finish. |
 | `temporary_results` | No | The account has results saved only temporarily because its storage was full. Download and delete them (`list_assets` with `temporaryOnly: true`), or wait for them to expire, before starting another job. |
 
