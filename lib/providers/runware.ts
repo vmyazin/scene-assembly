@@ -17,8 +17,11 @@ import {
   isFlux31Image,
   isFlux31Video,
   isLtx23Pro,
+  isMuseImage2,
   isPImage2,
   isPixverseV7,
+  isSeedance26,
+  museImage2DimensionsError,
   ratioDimensions,
   runwareDimensionTable,
   type Dimensions,
@@ -26,6 +29,7 @@ import {
 import { findModel, imageSizesForQuality, resolveImageQuality } from './catalog';
 import { pImage2DimensionsError, pImage2PromptError, pImage2ReferenceUse, pImage2RunKind, pImage2SettingsError } from './p-image-2';
 import { clipToken } from './reference-clips';
+import { SEEDANCE_26_FLASH_MODEL, SEEDANCE_26_LIMITS, SEEDANCE_26_MODEL, seedance26Resolution, seedance26TaskError } from './seedance-2-6';
 import { sizeTier } from './types';
 import {
   SEEDANCE_25_MODEL,
@@ -82,10 +86,15 @@ const VEO_LITE_DIMENSIONS: Record<string, '720p' | '1080p'> = {
 /** https://runware.ai/docs/models/bytedance-seedance-2-5-flash — 2.5 without draft, 480p and 720p only. */
 export const RUNWARE_SEEDANCE_25_FLASH_MODEL = 'bytedance:seedance@2.5-flash';
 
-/** Edit resolutions per Seedance model. Flash publishes no 1080p. */
+/**
+ * Edit resolutions per Seedance model, as the wire spells them. 2.5 Flash
+ * publishes no 1080p; 2.6 and 2.6 Flash publish no 480p, and only 2.6 has 4K.
+ */
 const SEEDANCE_EDIT_RESOLUTIONS: Record<string, readonly string[]> = {
   [SEEDANCE_25_MODEL]: ['480p', '720p', '1080p'],
   [RUNWARE_SEEDANCE_25_FLASH_MODEL]: ['480p', '720p'],
+  [SEEDANCE_26_MODEL]: SEEDANCE_26_LIMITS[SEEDANCE_26_MODEL].tiers.map(seedance26Resolution),
+  [SEEDANCE_26_FLASH_MODEL]: SEEDANCE_26_LIMITS[SEEDANCE_26_FLASH_MODEL].tiers.map(seedance26Resolution),
 };
 
 /**
@@ -243,6 +252,21 @@ function applyPixverseV7Task(task: Record<string, unknown>, request: VideoReques
   // `settings` has one key; a quality or draft key would be refused outright.
   if (typeof request.audio === 'boolean') task.settings = { audio: request.audio };
   else delete task.settings;
+}
+
+/**
+ * Seedance 2.6 / 2.6 Flash beyond the generic task (rules and sources in
+ * `lib/providers/seedance-2-6.ts`). The audio switch is `settings.audio`, the
+ * only setting a generation writes (no quality, no draft); then the finished
+ * body is held to the schema's `allOf`, so nothing it refuses is sent. A
+ * draft, a finalize and a first frame beside references were already refused
+ * above, before the task was built.
+ */
+function applySeedance26Task(task: Record<string, unknown>, request: VideoRequest): void {
+  if (typeof request.audio === 'boolean') task.settings = { audio: request.audio };
+  else delete task.settings;
+  const error = seedance26TaskError(task);
+  if (error) throw new ProviderError(error, 400, 'runware');
 }
 
 const CAPACITY_CODES = new Set(['noAvailableServer', 'modelUnavailable', 'modelNotReady', 'modelDisabled']);
@@ -448,6 +472,13 @@ function imageTask(request: ImageRequest, uuid: string): Record<string, unknown>
     includeCost: true,
   };
 
+  // Muse Image 2 rounds each side up to 16 and then bounds the area and the
+  // ratio; every pair in its table passes, and a stray one is refused here.
+  if (isMuseImage2(request.model) && typeof task.width === 'number' && typeof task.height === 'number') {
+    const dimensionError = museImage2DimensionsError(task.width, task.height);
+    if (dimensionError) throw new ProviderError(dimensionError, 400, 'runware');
+  }
+
   if (references.length > 0) {
     // Two different input shapes, per model: the editing models (FLUX.2,
     // FLUX 3 Image Klein, Qwen-Image-Edit-Plus, Ideogram 4.6) require
@@ -591,12 +622,19 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     if ((request.draft !== undefined && typeof request.draft !== 'boolean') || !editResolutions || !request.sourceVideo || !editResolutions.includes(request.resolution ?? '')) throw new ProviderError('Invalid video edit settings.', 400, 'runware');
     if (draft && request.model !== SEEDANCE_25_MODEL) throw new ProviderError('Draft preview is only available for Seedance 2.5.', 400, 'runware');
     if (draft && request.resolution !== '480p') throw new ProviderError('A Seedance draft edit is 480p only.', 400, 'runware');
-    await runwareFetch(request.apiKey, [{
+    const editTask: Record<string, unknown> = {
       taskType: 'videoInference', taskUUID: uuid, model: request.model,
       positivePrompt: request.prompt, inputs: {video: request.sourceVideo, ...(request.images?.length ? {referenceImages: request.images} : {})},
       settings: {operation: 'edit', ...(draft ? {draft: true} : {})}, duration: 'auto', resolution: request.resolution,
       deliveryMethod: 'async', includeCost: true, outputFormat: 'MP4',
-    }]);
+    };
+    // Seedance 2.6 / 2.6 Flash: the same body, held to their schema (prompt
+    // 2–50,000, reference-image cap, resolution enum) before it is sent.
+    if (isSeedance26(request.model)) {
+      const error = seedance26TaskError(editTask);
+      if (error) throw new ProviderError(error, 400, 'runware');
+    }
+    await runwareFetch(request.apiKey, [editTask]);
     return {taskId: uuid};
   }
   // Video models publish a table of exact sizes and reject anything outside it,
@@ -658,6 +696,9 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     if (isPixverseV7(request.model)) {
       throw new ProviderError('PixVerse V7 cannot take a first frame and references in one request.', 400, 'runware');
     }
+    if (isSeedance26(request.model)) {
+      throw new ProviderError(`${SEEDANCE_26_LIMITS[request.model].label} cannot take a first frame and references in one request.`, 400, 'runware');
+    }
     inputs.frameImages = [request.firstFrame];
   }
   // UUID or URL only. Data URIs are rejected by Seedance for these two fields,
@@ -686,6 +727,7 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
   }
   if (isLtx23Pro(request.model)) applyLtx23ProTask(task, request);
   if (isPixverseV7(request.model)) applyPixverseV7Task(task, request);
+  if (isSeedance26(request.model)) applySeedance26Task(task, request);
 
   await runwareFetch(request.apiKey, [task]);
   // The submit acknowledgment carries no separate job id: the taskUUID we

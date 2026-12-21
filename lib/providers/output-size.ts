@@ -435,6 +435,65 @@ export const RUNWARE_P_IMAGE_2_MODEL = 'prunaai:p-image@2';
 
 export const isPImage2 = (model: string) => model === RUNWARE_P_IMAGE_2_MODEL;
 
+/**
+ * Seedance 2.6 and 2.6 Flash on Runware take `width`/`height` only as one of
+ * the exact pairs their `schema.json` lists (the `oneOf` under "if width or
+ * height", read 2026-12-21), six ratios per tier, and refuse `resolution`
+ * beside them. Copied verbatim; the 720p and 1080p rows are Seedance 2.5's.
+ * Flash lists 720p and 1080p; 2.6 adds 4K. Keys are the tier labels the
+ * catalog sizes and rates use; the wire spells the top tier `4k`.
+ *
+ * A frame image or a source video forbids the pair, so those runs send the
+ * tier (`tierWithInputs: 'frames'`) and the input sets the shape.
+ */
+export const RUNWARE_SEEDANCE_26_DIMENSIONS: Record<'720p' | '1080p' | '4K', Record<'16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '21:9', Dimensions>> = {
+  '720p': { '16:9': [1280, 720], '9:16': [720, 1280], '1:1': [960, 960], '4:3': [1112, 834], '3:4': [834, 1112], '21:9': [1470, 630] },
+  '1080p': { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1440, 1440], '4:3': [1664, 1248], '3:4': [1248, 1664], '21:9': [2206, 946] },
+  '4K': { '16:9': [3840, 2160], '9:16': [2160, 3840], '1:1': [2880, 2880], '4:3': [3326, 2494], '3:4': [2494, 3326], '21:9': [4398, 1886] },
+};
+
+/** https://runware.ai/docs/models/bytedance-seedance-2-6 — the AIR the API takes. */
+export const RUNWARE_SEEDANCE_26_MODEL = 'bytedance:seedance@2.6';
+/** https://runware.ai/docs/models/bytedance-seedance-2-6-flash — the AIR the API takes. */
+export const RUNWARE_SEEDANCE_26_FLASH_MODEL = 'bytedance:seedance@2.6-flash';
+
+export const isSeedance26 = (model: string) => model === RUNWARE_SEEDANCE_26_MODEL || model === RUNWARE_SEEDANCE_26_FLASH_MODEL;
+
+/**
+ * Muse Image 2 (Meta) on Runware takes any `width`/`height` from 241 to 4288,
+ * and after each side is rounded up to a multiple of 16 the area must be
+ * 262,144–4,608,000 pixels and the ratio 1:4–4:1 (schema `x-constraints`,
+ * read 2026-12-21). One price at every size ($0.01 per image), so the table
+ * offers a 1K and a 2K tier. Every pair is already on the 16-pixel grid, so
+ * the rounding moves nothing; `museImage2DimensionsError` checks each one.
+ */
+export const RUNWARE_MUSE_IMAGE_2_DIMENSIONS: Record<string, Record<string, Dimensions>> = {
+  '1k': { '1:1': [1024, 1024], '16:9': [1376, 768], '9:16': [768, 1376], '4:3': [1184, 896], '3:4': [896, 1184], '3:2': [1248, 832], '2:3': [832, 1248], '21:9': [1568, 672] },
+  '2k': { '1:1': [2048, 2048], '16:9': [2720, 1536], '9:16': [1536, 2720], '4:3': [2336, 1760], '3:4': [1760, 2336], '3:2': [2496, 1664], '2:3': [1664, 2496], '21:9': [3136, 1344] },
+};
+
+/** The tier a Muse Image 2 request with no size renders. */
+export const RUNWARE_MUSE_IMAGE_2_DEFAULT_TIER = '1k';
+
+/** https://runware.ai/docs/models/meta-muse-image-2 — the AIR the API takes. */
+export const RUNWARE_MUSE_IMAGE_2_MODEL = 'meta:muse@image-2';
+
+export const isMuseImage2 = (model: string) => model === RUNWARE_MUSE_IMAGE_2_MODEL;
+
+/** Muse Image 2's size rules, from the schema above. Null when the pair is accepted. */
+export function museImage2DimensionsError(width: number, height: number): string | null {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 241 || height < 241 || width > 4288 || height > 4288) {
+    return 'Muse Image 2 takes a width and height from 241 to 4288 pixels.';
+  }
+  const w = Math.ceil(width / 16) * 16;
+  const h = Math.ceil(height / 16) * 16;
+  const area = w * h;
+  if (area < 262_144 || area > 4_608_000) return 'Muse Image 2 renders between 262,144 and 4,608,000 pixels.';
+  const ratio = w / h;
+  if (ratio < 0.25 || ratio > 4) return 'Muse Image 2 renders shapes between 1:4 and 4:1.';
+  return null;
+}
+
 /** The tier a request with no size, or a size this model does not publish, renders. */
 export const RUNWARE_IDEOGRAM_46_DEFAULT_TIER = '2k';
 
@@ -465,6 +524,10 @@ export function runwareDimensionTable(
   if (modelId && isPImage2(modelId)) {
     return RUNWARE_P_IMAGE_2_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_P_IMAGE_2_DEFAULT_TIER]
       ?? RUNWARE_P_IMAGE_2_DIMENSIONS[RUNWARE_P_IMAGE_2_DEFAULT_TIER];
+  }
+  if (modelId && isMuseImage2(modelId)) {
+    return RUNWARE_MUSE_IMAGE_2_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_MUSE_IMAGE_2_DEFAULT_TIER]
+      ?? RUNWARE_MUSE_IMAGE_2_DIMENSIONS[RUNWARE_MUSE_IMAGE_2_DEFAULT_TIER];
   }
   if (modelId && isIdeogram46(modelId)) {
     return RUNWARE_IDEOGRAM_46_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_IDEOGRAM_46_DEFAULT_TIER]

@@ -441,6 +441,17 @@ export const FAL_RATES: Record<string, FalRate> = {
   // fal bills output seconds, and the clip can run up to about 0.7 s longer
   // than requested; falPublishedCost adds that overrun for this endpoint.
   'minimax/h3-max-turbo/image-to-video': seedanceRate({ '480P': 0.025, '768P': 0.04, '1080P': 0.08 }),
+
+  // https://fal.ai/models/tbc/mischief/mischief-2/image-to-video/llms.txt — read 2026-12-21.
+  // "At 768p, your request will cost $0.02 per second, with or without audio."
+  // One endpoint covers text, image and frames; the only resolution is 768p,
+  // so the run names none and reads the `*` entry. Billing follows the
+  // requested seconds (5, 10 or 15). No sale.
+  'tbc/mischief/mischief-2/image-to-video': seedanceRate({ '*': 0.02 }),
+  // https://fal.ai/models/tbc/mischief/mischief-1/image-to-video/llms.txt — read 2026-12-21.
+  // $0.005 per second at 480p, $0.01 at 720p; billed on the requested 3 or 5
+  // seconds, not the slightly longer rendered clip. No audio. No sale.
+  'tbc/mischief/mischief-1/image-to-video': seedanceRate({ '480p': 0.005, '720p': 0.01 }),
 };
 
 /**

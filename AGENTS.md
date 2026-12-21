@@ -151,6 +151,18 @@
   50% to 2026-12-30T17:00:00Z in `P_IMAGE_2_PROMOTION`. Runware defaults are
   unchanged.
 
+- **Seedance 2.6 / 2.6 Flash, Muse Image 2, TBC Mischief 2 / 1 on fal** →
+  first read `docs/claude/specs/2026-12-21-seedance-2-6-mischief-muse.md`.
+  Seedance 2.6's schema rules live in `seedance26TaskError`
+  (`lib/providers/seedance-2-6.ts`), and the adapter checks every finished
+  body against them, because a frame beside any reference or a pair beside a
+  frame is refused outright. Frames send the tier (`4k` on the wire). There
+  is no 480p, no draft and no extend. Reference runs are estimated at the
+  Text/Image rate even though one vendor example suggests Video-to-Video. A
+  Worker edit sends the size's preset. Muse's `thinkingLevel` rides
+  `qualities`. Mischief 2's text runs use its image-to-video endpoint with no
+  `image_url`; Mischief 1 is image-only. No sale windows; no default moved.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

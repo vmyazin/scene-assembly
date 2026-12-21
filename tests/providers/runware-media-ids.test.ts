@@ -35,6 +35,8 @@ describe('media ids in the catalog', () => {
       'runware/bfl:flux@3.1-video/reference',
       'runware/bytedance:seedance@2.5-flash/reference',
       'runware/bytedance:seedance@2.5/reference',
+      'runware/bytedance:seedance@2.6-flash/reference',
+      'runware/bytedance:seedance@2.6/reference',
       'runware/heygen:video@1.0/reference',
       'runware/klingai:kling-video@4.0-flash/reference',
       'runware/pixverse:pixverse@7/reference',

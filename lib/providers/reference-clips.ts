@@ -95,6 +95,46 @@ export const SEEDANCE_25_FLASH_REFERENCE_CLIPS: ReferenceClipsCapability = {
   audio: { ...SEEDANCE_25_AUDIO, max: 5 },
 };
 
+/**
+ * Runware Seedance 2.6 Flash, read 2026-12-21 from the model's `schema.json`
+ * (`inputs`, `x-constraints`, `x-modes`). Up to 5 reference videos and 5 audio
+ * clips; each clip 1.8–30 s and 30 s together per list; videos 300–6000 px a
+ * side, ratio 0.4–2.5, 23.8–60 fps, at most 200 MB (the app stops at 100 MB);
+ * audio at most 15 MiB (the app stops at 15 MB). Every combination is an
+ * `x-modes` entry, so audio may be the only reference. Flash publishes no
+ * pixel-area bound; 2.6 does (below). Text and reference modes, as 2.5: frame
+ * images refuse every reference list, and edit takes a source video instead.
+ */
+const SEEDANCE_26_VIDEO: ReferenceClipLimit = {
+  max: 5, minSeconds: 1.8, maxSeconds: 30, maxTotalSeconds: 30, maxBytes: REFERENCE_VIDEO_MAX_BYTES,
+  accept: REFERENCE_VIDEO_MIMES, formatsLabel: 'MP4 or MOV', token: 'Video',
+  minEdge: 300, maxEdge: 6000, minRatio: 0.4, maxRatio: 2.5, minFps: 23.8, maxFps: 60,
+};
+
+const SEEDANCE_26_AUDIO: ReferenceClipLimit = {
+  max: 5, minSeconds: 1.8, maxSeconds: 30, maxTotalSeconds: 30, maxBytes: REFERENCE_AUDIO_MAX_BYTES,
+  accept: REFERENCE_AUDIO_MIMES, formatsLabel: 'MP3 or WAV', token: 'Audio',
+};
+
+export const SEEDANCE_26_FLASH_REFERENCE_CLIPS: ReferenceClipsCapability = {
+  modes: ['text', 'reference'],
+  audioRequiresVisual: false,
+  video: SEEDANCE_26_VIDEO,
+  audio: SEEDANCE_26_AUDIO,
+};
+
+/**
+ * Runware Seedance 2.6, same schema read: twice Flash's counts (10 videos, 10
+ * audio clips) and an `area` bound of 407,696–8,847,360 pixels on each
+ * reference video. Lengths, edges, ratio and frame rate are Flash's.
+ */
+export const SEEDANCE_26_REFERENCE_CLIPS: ReferenceClipsCapability = {
+  modes: ['text', 'reference'],
+  audioRequiresVisual: false,
+  video: { ...SEEDANCE_26_VIDEO, max: 10, minPixels: 407_696, maxPixels: 8_847_360 },
+  audio: { ...SEEDANCE_26_AUDIO, max: 10 },
+};
+
 /** Atlas Seedance 2.5 Flash reference-to-video, with the pixel and frame-rate bounds its page publishes. */
 export const ATLAS_SEEDANCE_25_FLASH_REFERENCE_CLIPS: ReferenceClipsCapability = {
   modes: ['reference'],

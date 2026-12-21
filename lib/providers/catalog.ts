@@ -5,10 +5,22 @@ import {
   RUNWARE_FLUX_31_VIDEO_MODEL,
   RUNWARE_LTX_23_PRO_DIMENSIONS,
   RUNWARE_LTX_23_PRO_MODEL,
+  RUNWARE_MUSE_IMAGE_2_MODEL,
   RUNWARE_PIXVERSE_V7_DIMENSIONS,
   RUNWARE_PIXVERSE_V7_MODEL,
+  RUNWARE_SEEDANCE_26_DIMENSIONS,
 } from './output-size';
 import { P_IMAGE_2_MAX_REFERENCES, P_IMAGE_2_MODEL as RUNWARE_P_IMAGE_2_ID, pImage2RunKind, pImage2SizeLabels } from './p-image-2';
+import {
+  SEEDANCE_26_FLASH_MODEL as RUNWARE_SEEDANCE_26_FLASH_ID,
+  SEEDANCE_26_LIMITS,
+  SEEDANCE_26_LIST_USD,
+  SEEDANCE_26_MODEL as RUNWARE_SEEDANCE_26_ID,
+  SEEDANCE_26_PROMPT,
+  SEEDANCE_26_SECONDS,
+  seedance26Resolution,
+  type Seedance26Tier,
+} from './seedance-2-6';
 import {
   ATLAS_HAPPYWAN_REFERENCE_CLIPS,
   FLUX_31_VIDEO_REFERENCE_CLIPS,
@@ -19,6 +31,8 @@ import {
   SEEDANCE_20_REFERENCE_CLIPS,
   SEEDANCE_25_FLASH_REFERENCE_CLIPS,
   SEEDANCE_25_REFERENCE_CLIPS,
+  SEEDANCE_26_FLASH_REFERENCE_CLIPS,
+  SEEDANCE_26_REFERENCE_CLIPS,
 } from './reference-clips';
 import type {
   MediaKind,
@@ -448,6 +462,181 @@ function pixverseV7(): ProviderModel[] {
   ];
 }
 
+export const SEEDANCE_26_MODEL = RUNWARE_SEEDANCE_26_ID;
+export const SEEDANCE_26_FLASH_MODEL = RUNWARE_SEEDANCE_26_FLASH_ID;
+
+/** The size control's order per tier, as Seedance 2.5's: the two common frames first, 21:9 last. */
+const SEEDANCE_26_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const;
+
+/**
+ * Seedance 2.6 and Seedance 2.6 Flash on Runware, read 2026-12-21 from
+ * https://runware.ai/docs/models/bytedance-seedance-2-6 and
+ * https://runware.ai/docs/models/bytedance-seedance-2-6-flash (`schema.json`:
+ * `x-pricing`, `x-constraints`, `x-modes`, `allOf`). 2.6 was released
+ * 2026-12-18 and is `live`; Flash's schema says `unlisted`, released
+ * 2026-12-22, and is added on the same reading. The rules the adapter checks
+ * live in `lib/providers/seedance-2-6.ts`.
+ *
+ * LIST prices per second (no sale on either page), "Text/Image to Video" and
+ * "Video-to-Video" (an edit of `inputs.video`):
+ *
+ *               720p      1080p     4K
+ *   2.6         $0.25483  $0.62726  $1.0193    edit $0.30492 · $0.75468 · $1.25453
+ *   2.6 Flash   $0.10237  $0.20582  —          edit $0.12197 · $0.24503
+ *
+ * Audio does not move the rate (see `SEEDANCE_26_LIST_USD`), so there is no
+ * `audioUsdByResolution`; `settings.audio` (vendor default on) is the switch.
+ * Reference runs are priced at the Text/Image rate, as Seedance 2.5's are; the
+ * pages do not say whether reference-video seconds bill at Video-to-Video,
+ * and the cost Runware returns on the task is what the ledger files.
+ *
+ * Wired as Seedance 2.5 / 2.5 Flash are: text, first frame, first and last
+ * frame, tagged reference images (`@Image1`) with reference video and audio
+ * clips (`@Video1`, `@Audio1`), and edit (`inputs.video`, `settings.operation:
+ * "edit"`, `duration: "auto"`, priced on the source length). A frame or a
+ * source video forbids `width`/`height`, so those runs send the tier
+ * (`tierWithInputs: 'frames'`). The Seedance 2.5 differences: no 480p, no
+ * draft preview, 1080p on Flash, 4K on 2.6.
+ *
+ * Not offered: extend (`settings.operation: "extend"`; no Runware model here
+ * has an extend surface), `duration: "auto"` outside edit, `bitrateMode`
+ * (vendor default `standard`), `seed`, `numberResults` above 1, `outputFormat`
+ * other than MP4, `safety`, and a first frame beside references (the schema
+ * refuses `frameImages` with any reference list).
+ */
+function seedance26(): ProviderModel[] {
+  const entry = (id: string, fileCode: string, note: string, clips: ProviderModel['referenceClips']): ProviderModel => {
+    const limits = SEEDANCE_26_LIMITS[id];
+    const prices = SEEDANCE_26_LIST_USD[id];
+    const tiers = limits.tiers;
+    const sizes: ProviderSize[] = tiers.flatMap((tier) => SEEDANCE_26_RATIOS.map((ratio) => {
+      const [width, height] = RUNWARE_SEEDANCE_26_DIMENSIONS[tier][ratio];
+      return { label: `${tier} · ${ratio}`, width, height };
+    }));
+    const usd = (table: Partial<Record<Seedance26Tier, number>>, key: (tier: Seedance26Tier) => string) =>
+      Object.fromEntries(tiers.map((tier) => [key(tier), table[tier]!]));
+    // Exact list figures, so the copy and the arithmetic name the same money.
+    const display = (value: number) => `$${value}`;
+    return {
+      id,
+      label: limits.label,
+      fileCode,
+      kind: 'video',
+      modes: ['text', 'image', 'frames', 'reference', 'edit'],
+      // The edit size's preset is the wire value (`4k`), and an edit rate is
+      // keyed by preset (`sizeRateKey`).
+      videoEdit: {
+        minSeconds: SEEDANCE_26_SECONDS.min,
+        maxSeconds: SEEDANCE_26_SECONDS.max,
+        // `x-constraints` on `inputs.video`; 2.6 also bounds the area, Flash does not.
+        sourceBounds: {
+          minEdge: 300, maxEdge: 6000, minRatio: 0.4, maxRatio: 2.5,
+          ...(id === RUNWARE_SEEDANCE_26_ID ? { minPixels: 407_696, maxPixels: 8_847_360 } : {}),
+        },
+        sizes: tiers.map((tier) => ({ label: tier, preset: seedance26Resolution(tier) })),
+        rate: { per: 'second', usdByResolution: usd(prices.edit, seedance26Resolution) },
+        maxImages: 5,
+        minPromptLength: SEEDANCE_26_PROMPT.min,
+        maxPromptLength: SEEDANCE_26_PROMPT.max,
+      },
+      price: tiers.map((tier, index) => `${display(prices.generate[tier]!)}${index === 0 ? ' / s' : ''} @ ${tier}`).join(' · '),
+      rate: { per: 'second', usdByResolution: usd(prices.generate, (tier) => tier) },
+      maxInputImages: limits.referenceImages,
+      minPromptLength: SEEDANCE_26_PROMPT.min,
+      maxPromptLength: SEEDANCE_26_PROMPT.max,
+      videoInputs: {
+        image: { field: 'frameImages', maxImages: 1 },
+        frames: { field: 'frameImages', maxImages: 2 },
+        reference: {
+          field: 'referenceImages',
+          maxImages: limits.referenceImages,
+          clientMaxImages: 5,
+          promptSyntax: 'at-image-index',
+          // `inputs.referenceImages` is "List of reference images (UUID, URL,
+          // Data URI, or Base64)", so a mediaStorage UUID can stand in for the
+          // bytes. Read 2026-12-21 from the schema above. Not
+          // `combinesWithFrames`: the schema refuses `frameImages` beside it.
+          mediaIds: true,
+        },
+      },
+      referenceClips: clips,
+      tierWithInputs: 'frames',
+      duration: { type: 'range', min: SEEDANCE_26_SECONDS.min, max: SEEDANCE_26_SECONDS.max, default: 5 },
+      sizes,
+      supportsAudio: true,
+      note,
+    };
+  };
+  return [
+    entry(
+      RUNWARE_SEEDANCE_26_ID,
+      'seedance-2_6',
+      'Seedance 2.6: up to 30 seconds in one pass at 720p, 1080p or 4K, with optional native audio at no extra cost. Up to 30 reference images, 10 videos and 10 audio clips, cited as @Image1, @Video1 and @Audio1. A first frame, or a first and last frame, keeps that image’s shape; frames cannot ride with references. Edit restyles a 4–30 s clip at the Video-to-Video rate. No draft preview.',
+      SEEDANCE_26_REFERENCE_CLIPS,
+    ),
+    entry(
+      RUNWARE_SEEDANCE_26_FLASH_ID,
+      'seedance-2_6-flash',
+      'The lower-cost Seedance 2.6: up to 30 seconds with optional native audio, at 720p or 1080p. Up to 10 reference images, 5 videos and 5 audio clips, cited as @Image1, @Video1 and @Audio1. A first frame, or a first and last frame, keeps that image’s shape; frames cannot ride with references. Edit restyles a 4–30 s clip. No draft preview.',
+      SEEDANCE_26_FLASH_REFERENCE_CLIPS,
+    ),
+  ];
+}
+
+export const MUSE_IMAGE_2_MODEL = RUNWARE_MUSE_IMAGE_2_MODEL;
+
+/**
+ * Muse Image 2 (Meta) on Runware, read 2026-12-21 from
+ * https://runware.ai/docs/models/meta-muse-image-2 (`schema.json`). AIR
+ * `meta:muse@image-2`, `taskType: imageInference`, released 2026-12-16,
+ * status live. Text-to-image, or an edit from up to 10
+ * `inputs.referenceImages` the prompt cites as `@Image1`, `@Image2`.
+ *
+ * LIST price $0.01 per image at every size and setting (`x-pricing.rates`,
+ * unit `output`; the page's four examples, text and reference, 1024 × 1280
+ * and 1536 × 1024, all bill $0.01). No sale.
+ *
+ * Sent (lib/providers/runware.ts, the generic image task): a `width`/`height`
+ * pair from `RUNWARE_MUSE_IMAGE_2_DIMENSIONS` (1K or 2K, checked against the
+ * schema's 241–4288 edge, 262,144–4,608,000 area and 1:4–4:1 ratio), and
+ * `settings.thinkingLevel` (`high`, the vendor default, or `low`) through
+ * `qualities.field`, always written.
+ *
+ * Not offered: `advancedFeatures.watermark`, `outputFormat` other than the
+ * JPG default, `numberResults` above 1, `safety`, and Muse Video 2.
+ */
+function museImage2(): ProviderModel[] {
+  return [
+    {
+      id: MUSE_IMAGE_2_MODEL,
+      label: 'Muse Image 2',
+      fileCode: 'muse-image-2',
+      kind: 'image',
+      modes: ['text', 'image'],
+      price: '$0.01 / image',
+      rate: { per: 'image', usd: 0.01 },
+      // 1K first: the first size is the default and the fallback.
+      sizes: [
+        { label: '1K', preset: '1k' },
+        { label: '2K', preset: '2k' },
+      ],
+      qualities: {
+        default: 'high',
+        field: 'thinkingLevel',
+        label: 'Thinking',
+        options: [
+          { label: 'Low', value: 'low' },
+          { label: 'High', value: 'high' },
+        ],
+        note: 'How much the model reasons before drawing. High is the vendor default; Low is faster. The price is the same.',
+      },
+      maxInputImages: 10,
+      imageInput: 'reference',
+      note: 'Meta. Text-to-image, or an edit from up to 10 reference images cited as @Image1, @Image2; keeps people and products recognizable and renders clean lettering. $0.01 per image at 1K or 2K.',
+    },
+  ];
+}
+
 export const IDEOGRAM_46_MODEL = 'ideogram:4.6@0';
 export const IDEOGRAM_46_PRECISE_EDIT_MODEL = 'ideogram:4.6@precise-edit';
 
@@ -829,6 +1018,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
   ...runwareNanoBanana3(),
   // Newest image model, after the others so nobody's first-run list moves.
   ...pImage2(),
+  // Newer still (Dec 21 reading), after P-Image-2 so nobody's first-run list moves.
+  ...museImage2(),
   {
     id: 'alibaba:wan@3.0',
     label: 'Wan 3.0',
@@ -1012,6 +1203,9 @@ const RUNWARE_MODELS: ProviderModel[] = [
     ],
     note: 'The lower-cost Seedance 2.5: up to 30 seconds with native audio, at 480p or 720p. Up to 10 reference images, 5 videos and 5 audio clips, cited as @Image1, @Video1 and @Audio1. With a first frame the clip keeps that image’s shape. No draft preview.',
   },
+  // Beside Seedance 2.5 and 2.5 Flash, their predecessors here. Not first
+  // among the video models, so nobody's first-run list moves.
+  ...seedance26(),
   {
     // Read 2026-11-19 from https://runware.ai/docs/models/heygen-video-1-0.
     // These are LIST prices. The page shows "50% OFF until November 30, 2026";
