@@ -34,7 +34,7 @@ describe('the home page heading structure', () => {
 
     const top = screen.getAllByRole('heading', { level: 1 });
     expect(top).toHaveLength(1);
-    expect(top[0]).toHaveTextContent(/pick the right AI engine/i);
+    expect(top[0]).toHaveTextContent(/pick the right AI provider/i);
   });
 
   it('names every engine in the page body, not just in a dropdown', () => {

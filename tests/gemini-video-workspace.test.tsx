@@ -113,7 +113,7 @@ describe('Gemini video workspace image-to-video', () => {
       />
     );
 
-    await userEvent.click(screen.getByRole('radio', { name: /^Gemini$/ }));
+    await userEvent.click(screen.getByRole('radio', { name: /^Google Gemini$/ }));
 
     expect(screen.getByRole('heading', { name: 'Reference image' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'From library' })).toBeInTheDocument();

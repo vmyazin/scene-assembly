@@ -103,7 +103,12 @@ describe('reference video mode routing', () => {
     renderVideo();
     expect(screen.queryByText(/Kie image flow/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Character references/i })).toHaveAttribute('aria-pressed', 'true');
-    expect(useAppStore.getState().videoEngine).toBe('runware');
+    // The fallback is the first compatible provider in VIDEO_PROVIDERS order
+    // (docs/codex/specs/2026-10-26-provider-ranking.md): fal.ai leads but has
+    // no reference mode, so Atlas Cloud, next in the ranking, takes the link.
+    expect(screen.getByRole('radio', { name: 'fal.ai' })).toBeDisabled();
+    expect(useAppStore.getState().videoEngine).toBe('atlas');
+    expect(screen.getByRole('radio', { name: 'Atlas Cloud' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('shows character-view guidance and Image tokens in the Runware workspace', () => {

@@ -30,7 +30,9 @@ vi.mock('@/lib/account/session', () => ({ refreshAccount: refresh }));
 vi.mock('@/lib/account/client', () => ({
   uploadAccountReferences: upload,
   submitAccountJob: submit,
-  accountRequest: vi.fn(),
+  // The model pickers read the owner's ratings (store/useModelVotesStore.ts); a bare
+  // vi.fn() returns undefined, and its .then throws as an unhandled rejection.
+  accountRequest: vi.fn().mockResolvedValue({ accountId: 'owner', votes: [] }),
   accountAssetUrl: vi.fn(),
 }));
 

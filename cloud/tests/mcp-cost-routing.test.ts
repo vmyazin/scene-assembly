@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RouteError } from '../../lib/providers/route-error';
 import { writeOutput } from '../src/assets';
 import { runGeneration, type DurableStep } from '../src/generation-runner';
@@ -27,7 +27,17 @@ interface Routing {
   fallbackOccurred: boolean;
 }
 
+/**
+ * `at` is the moment for both halves of a run. The MCP tools read the harness
+ * clock, but the Workflow side (`runGeneration` → `moveToFallback`, its 24-hour
+ * budget window and any sale it prices) reads `Date.now()`, as it does in
+ * production, where the two are the same clock. Left on the wall clock, a
+ * charge stamped at `SALE` ages out of the window a day after it and a dated
+ * sale ends on its real date, so these tests would judge whatever day the
+ * suite happens to run on instead of the moment they describe.
+ */
 function setup({ providers = ['atlas', 'comet', 'gemini', 'fal'], at = SALE, agent = {} as Record<string, unknown> } = {}) {
+  vi.useFakeTimers({ toFake: ['Date'], now: at });
   const create = vi.fn(async () => ({}));
   const { db, env, objects } = agentEnv({ CLOUD_GENERATION_PROVIDERS: 'atlas,comet,fal,gemini,kie,runware', GENERATION: { create, get: vi.fn() } as never });
   for (const provider of providers) connectProvider(db, provider);
@@ -35,6 +45,8 @@ function setup({ providers = ['atlas', 'comet', 'gemini', 'fal'], at = SALE, age
   const seeded = seedAgent(env, agent);
   return { db, env, objects, create, time, agent: seeded, connect: async () => connectAgent(env, await seeded, time.options) };
 }
+
+afterEach(() => { vi.useRealTimers(); });
 
 const routingOf = (result: { structuredContent?: unknown }) => structured<{ routing: Routing }>(result).routing;
 const charges = (db: DatabaseSync) => db.prepare('SELECT * FROM account_agent_charges').all() as Record<string, unknown>[];

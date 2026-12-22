@@ -25,7 +25,7 @@ function renderHome() {
   render(<Home />);
 }
 
-const aboutSection = () => screen.queryByRole('heading', { level: 1, name: /pick the right AI engine/i });
+const aboutSection = () => screen.queryByRole('heading', { level: 1, name: /pick the right AI provider/i });
 
 /**
  * The about section introduces the product, so it is for people who have not
