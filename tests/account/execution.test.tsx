@@ -16,7 +16,9 @@ import { usePromptLibraryStore } from '@/store/usePromptLibraryStore';
 import { stageSource } from '@/lib/account/staged-sources';
 const {refresh,upload,submit,guestSubmit}=vi.hoisted(()=>({refresh:vi.fn(),upload:vi.fn(),submit:vi.fn(),guestSubmit:vi.fn()}));
 vi.mock('@/lib/account/session',()=>({refreshAccount:refresh}));
-vi.mock('@/lib/account/client',()=>({uploadAccountReferences:upload,submitAccountJob:submit,accountRequest:vi.fn(),accountAssetUrl:vi.fn()}));
+// accountRequest answers the model pickers' ratings read (store/useModelVotesStore.ts) with an
+// owner who has rated nothing; a bare vi.fn() returns undefined, and its .then throws unhandled.
+vi.mock('@/lib/account/client',()=>({uploadAccountReferences:upload,submitAccountJob:submit,accountRequest:vi.fn().mockResolvedValue({accountId:'owner',votes:[]}),accountAssetUrl:vi.fn()}));
 vi.mock('@/lib/kie/browser',()=>({submitKieJob:guestSubmit,uploadKieFiles:vi.fn().mockResolvedValue([]),fetchKieCredits:vi.fn().mockResolvedValue(null)}));
 const session:AccountSession={account:{id:'owner',name:'Owner',email:'owner@example.test'},googleEnabled:true,localSignIn:false,providers:['kie'],connections:[{id:'connection',provider:'kie',hint:'test',revision:1}]};
 const request={modelId:'nano-banana-pro',mediaType:'image' as const,inputMode:'text' as const,prompt:'Product photo',values:{}};

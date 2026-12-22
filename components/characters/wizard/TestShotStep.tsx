@@ -2,6 +2,7 @@
 
 import { Loader2 } from 'lucide-react';
 
+import VideoPlayer from '@/components/video/VideoPlayer';
 import { formatPrice, type TestShotPlan } from '@/lib/characters/paid-runs';
 import { matchBand } from '@/lib/characters/thresholds';
 import type { ResultMatch } from '@/lib/characters/types';
@@ -94,7 +95,7 @@ export default function TestShotStep({
             <figcaption className="text-xs text-[var(--foreground-muted)]">Master image</figcaption>
           </figure>
           <figure className="space-y-1">
-            <video src={state.result.url} controls muted playsInline className="h-40 rounded-lg bg-black" aria-label="Test shot" />
+            <VideoPlayer src={state.result.url} label="Test shot" className="aspect-video h-40 rounded-lg" />
             <figcaption className="text-xs text-[var(--foreground)]">{label ? label.text : `${name}: not scored`}</figcaption>
           </figure>
           {weak && (
