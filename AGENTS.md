@@ -128,7 +128,8 @@
   image or reference video sends `resolution`, because the vendor refuses both
   together. `ReferenceClipsCapability.maxFiles` is one budget across images,
   videos and audio (8 here). No Edit mode yet: it needs the source length in
-  `duration`. Sale ends at the schema's `2026-12-23T16:00:00Z`.
+  `duration`. Sale: 50% to `2026-12-23T16:00:00Z`, then 25% to the schema's
+  `2027-01-06T16:00:00Z` (two windows; the sale-copy cache is keyed by both).
 
 - **LTX-2.3 Pro, an audio-to-video (soundtrack) model, or `audioToVideoRate`**
   → first read `docs/claude/specs/2026-12-14-ltx-2-3-pro.md`. The soundtrack is
