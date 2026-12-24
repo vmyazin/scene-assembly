@@ -528,9 +528,16 @@ describe('withModelSale and the older Kling VIDEO 4.0 Flash sale', () => {
     expect(withModelSale(model, KLING_4_FLASH_PROMOTION.endsAt)).toBe(model);
   });
 
-  it('gives no model two offers', () => {
+  it('gives no model two offers at once', () => {
+    // A model may have phases in a row (FLUX 3.1 Video: 50%, then 25%), but
+    // never two windows open at the same instant: one may end where the next starts.
+    for (const [index, a] of MODEL_PROMOTIONS.entries()) {
+      for (const b of MODEL_PROMOTIONS.slice(index + 1)) {
+        if (!a.modelIds.some((id) => b.modelIds.includes(id))) continue;
+        expect(a.endsAt <= b.startsAt || b.endsAt <= a.startsAt, `${a.note} / ${b.note}`).toBe(true);
+      }
+    }
     const ids = MODEL_PROMOTIONS.flatMap((promotion) => promotion.modelIds);
-    expect(new Set(ids).size).toBe(ids.length);
     expect(ids).not.toContain(KLING_4_FLASH_MODEL);
     for (const promotion of MODEL_PROMOTIONS) expect(promotion.endsAt).toBeGreaterThan(promotion.startsAt);
   });

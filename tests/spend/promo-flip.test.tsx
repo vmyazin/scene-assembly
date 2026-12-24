@@ -19,6 +19,8 @@ import {
   ATLAS_SEEDANCE_25_FLASH_MODELS,
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
   FLUX_31_IMAGE_PROMOTION,
+  FLUX_31_VIDEO_25_PROMOTION,
+  FLUX_31_VIDEO_MODEL_ID,
   FLUX_31_VIDEO_PROMOTION,
   HEYGEN_VIDEO_MODEL,
   HEYGEN_VIDEO_PROMOTION,
@@ -28,7 +30,7 @@ import {
   withModelSale,
 } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
-import { buildAccountSpendEntry } from '@/lib/spend/account';
+import { buildAccountSpendEntry, catalogRateFigure } from '@/lib/spend/account';
 import { captureProviderJob } from '@/lib/spend/capture';
 import { estimateCloudJob } from '@/lib/spend/estimate';
 import { resolveCatalogRate } from '@/lib/spend/resolve';
@@ -57,8 +59,8 @@ describe('the published end instants', () => {
     expect(ATLAS_SEEDANCE_25_FLASH_PROMOTION.endsAt).toBe(ATLAS_END);
     expect(ATLAS_SEEDANCE_25_FLASH_PROMOTION.endsAt).toBe(1_796_054_340_000);
     for (const promotion of MODEL_PROMOTIONS) {
-      // Nothing is open-ended: every window closes before the new year.
-      expect(promotion.endsAt).toBeLessThan(Date.parse('2027-01-01T00:00:00Z'));
+      // Nothing is open-ended: every window closes by FLUX 3.1 Video's 25% end, Jan 6, 2027.
+      expect(promotion.endsAt).toBeLessThanOrEqual(Date.parse('2027-01-06T16:00:00Z'));
       expect(promotion.endsAt).toBeGreaterThan(promotion.startsAt);
     }
   });
@@ -177,6 +179,76 @@ describe('Atlas Seedance 2.5 Flash across the end of its sale', () => {
   });
 });
 
+describe('FLUX 3.1 Video across its 50% and 25% phases, in one process', () => {
+  const PHASE_2 = Date.parse('2026-12-23T16:00:00Z');
+  const LIST = Date.parse('2027-01-06T16:00:00Z');
+  const model = findModel('runware', FLUX_31_VIDEO_MODEL_ID)!;
+  const estimate = () => resolveCatalogRate(withModelSale(model), 10, 1, { quality: 'quality', size: '720p · 16:9', inputMode: 'text' }).costUsd;
+  const listed = () => describeModels(['runware']).find((entry) => entry.modelId === FLUX_31_VIDEO_MODEL_ID)!;
+  const request: CloudJobRequest & { provider: 'runware' } = {
+    provider: 'runware', modelId: FLUX_31_VIDEO_MODEL_ID, mediaType: 'video', inputMode: 'text',
+    prompt: 'A pipe organ bellows rises', values: { size: '720p · 16:9', durationSeconds: 10, quality: 'quality' }, referenceIds: [],
+  };
+
+  it('estimates and labels at 50% until Dec 23 16:00 UTC, 25% until Jan 6 16:00 UTC, then list', () => {
+    vi.setSystemTime(PHASE_2 - 1);
+    expect(estimate()).toBeCloseTo(0.6, 8);
+    expect(priceCell(providerVideoSpecs(withModelSale(model)))).toBe('$0.05/s');
+    expect(listed().note).toMatch(/50% off through Dec 23/);
+    expect(catalogRateFigure(request).costUsd).toBeCloseTo(0.6, 8);
+
+    vi.setSystemTime(PHASE_2);
+    expect(estimate()).toBeCloseTo(0.9, 8);
+    expect(priceCell(providerVideoSpecs(withModelSale(model)))).toBe('$0.075/s');
+    expect(priceCell(providerVideoSpecs(withModelSale(model), 'reference'))).toBe('$0.0825/s');
+    expect(listed().price).toBe(FLUX_31_VIDEO_25_PROMOTION.price);
+    expect(listed().note).toMatch(/25% off through Jan 6/);
+    expect(listed().note).not.toMatch(/50% off/);
+    expect(catalogRateFigure(request).costUsd).toBeCloseTo(0.9, 8);
+
+    vi.setSystemTime(LIST - 1);
+    expect(estimate()).toBeCloseTo(0.9, 8);
+    vi.setSystemTime(LIST);
+    expect(withModelSale(model)).toBe(model);
+    expect(estimate()).toBeCloseTo(1.2, 8);
+    expect(priceCell(providerVideoSpecs(withModelSale(model)))).toBe('$0.10/s');
+    expect(listed().price).toBe(model.price);
+    expect(listed().note ?? '').not.toMatch(/% off/);
+    expect(catalogRateFigure(request).costUsd).toBeCloseTo(1.2, 8);
+  });
+
+  it('prices each job at the phase it was submitted in, whenever it is priced', () => {
+    // Runware's ledgers file the cost Runware reports; the agent router reads
+    // the catalog at the instant it prices (a saved job's submission time).
+    for (const now of [PHASE_2 + 3_600_000, LIST + 3_600_000]) {
+      vi.setSystemTime(now);
+      expect(catalogRateFigure(request, 1, PHASE_2 - 1).costUsd).toBeCloseTo(0.6, 8);
+      expect(catalogRateFigure(request, 1, PHASE_2).costUsd).toBeCloseTo(0.9, 8);
+    }
+    expect(catalogRateFigure(request, 1, LIST - 1).costUsd).toBeCloseTo(0.9, 8);
+    expect(catalogRateFigure(request, 1, LIST).costUsd).toBeCloseTo(1.2, 8);
+  });
+
+  it('redraws an open picker at both instants without a press', () => {
+    vi.setSystemTime(PHASE_2 - 60_000);
+    const { result, unmount } = renderHook(() => {
+      useSaleClock();
+      return priceCell(providerVideoSpecs(withModelSale(model)));
+    });
+    expect(result.current).toBe('$0.05/s');
+    act(() => { vi.advanceTimersByTime(59_999); });
+    expect(result.current).toBe('$0.05/s');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(result.current).toBe('$0.075/s');
+    // P-Image-2 (Dec 30) and Atlas's Giveback (Dec 31) close in between; each re-arms the timer.
+    act(() => { vi.advanceTimersByTime(LIST - PHASE_2 - 1); });
+    expect(result.current).toBe('$0.075/s');
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(result.current).toBe('$0.10/s');
+    unmount();
+  });
+});
+
 describe('a screen left open across the end of a sale', () => {
   it('names the next instant a price changes, then nothing once every window is closed', () => {
     expect(nextPromotionBoundary(Date.parse('2026-11-23T00:00:00Z'))).toBe(ATLAS_END);
@@ -184,17 +256,20 @@ describe('a screen left open across the end of a sale', () => {
     expect(nextPromotionBoundary(ATLAS_END)).toBe(HEYGEN_END);
     // FLUX 3.1 Image's launch sale opens Dec 3 and closes Dec 17 16:00 UTC;
     // Atlas's Giveback opens Dec 8 and closes Dec 31 15:59 UTC; FLUX 3.1
-    // Video's opens Dec 9 and closes Dec 23 16:00 UTC; P-Image-2's opens
-    // Dec 16 and closes Dec 30 17:00 UTC.
+    // Video's opens Dec 9 and closes Dec 23 16:00 UTC, where its 25% phase
+    // opens (one instant, so it is one boundary); P-Image-2's opens Dec 16 and
+    // closes Dec 30 17:00 UTC; FLUX 3.1 Video's 25% phase closes Jan 6 16:00 UTC.
     expect(nextPromotionBoundary(HEYGEN_END)).toBe(FLUX_31_IMAGE_PROMOTION.startsAt);
     expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.startsAt)).toBe(ATLAS_GIVEBACK_START);
     expect(nextPromotionBoundary(ATLAS_GIVEBACK_START)).toBe(FLUX_31_VIDEO_PROMOTION.startsAt);
     expect(nextPromotionBoundary(FLUX_31_VIDEO_PROMOTION.startsAt)).toBe(P_IMAGE_2_PROMOTION.startsAt);
     expect(nextPromotionBoundary(P_IMAGE_2_PROMOTION.startsAt)).toBe(FLUX_31_IMAGE_PROMOTION.endsAt);
     expect(nextPromotionBoundary(FLUX_31_IMAGE_PROMOTION.endsAt)).toBe(FLUX_31_VIDEO_PROMOTION.endsAt);
+    expect(FLUX_31_VIDEO_25_PROMOTION.startsAt).toBe(FLUX_31_VIDEO_PROMOTION.endsAt);
     expect(nextPromotionBoundary(FLUX_31_VIDEO_PROMOTION.endsAt)).toBe(P_IMAGE_2_PROMOTION.endsAt);
     expect(nextPromotionBoundary(P_IMAGE_2_PROMOTION.endsAt)).toBe(ATLAS_GIVEBACK_END);
-    expect(nextPromotionBoundary(ATLAS_GIVEBACK_END)).toBeUndefined();
+    expect(nextPromotionBoundary(ATLAS_GIVEBACK_END)).toBe(FLUX_31_VIDEO_25_PROMOTION.endsAt);
+    expect(nextPromotionBoundary(FLUX_31_VIDEO_25_PROMOTION.endsAt)).toBeUndefined();
     expect(nextPromotionBoundary(KLING_4_FLASH_PROMOTION.startsAt - 1)).toBe(KLING_4_FLASH_PROMOTION.startsAt);
     expect(nextPromotionBoundary(Date.parse('2026-11-10T12:00:00Z'))).toBe(KLING_4_FLASH_PROMOTION.endsAt);
   });

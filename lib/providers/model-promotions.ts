@@ -141,12 +141,8 @@ export const FLUX_31_VIDEO_MODEL_ID = 'bfl:flux@3.1-video';
  * `startsAt` is the day the model launched (2026-12-09, `x-released-at`): the
  * sale ran from launch, and a job saved since then keeps its price.
  *
- * Second phase, checked 2026-12-14: BFL's release notes
- * (https://docs.bfl.ml/release-notes) list 25% off Dec 23 to Jan 6, 2027, but
- * Runware's `schema.json` and model page publish only this 50% window (`sale`
- * has one `endsAt`, and no rate carries a second `saleAmount`). No 25% window
- * is added until Runware publishes its exact instants and amounts; from
- * `endsAt` the estimate is list.
+ * The second phase, 25% off, is `FLUX_31_VIDEO_25_PROMOTION` below. This window
+ * stays as it was: a job saved during it is priced by its submission time.
  */
 export const FLUX_31_VIDEO_PROMOTION: ModelPromotion = {
   modelIds: [FLUX_31_VIDEO_MODEL_ID],
@@ -170,6 +166,51 @@ export const FLUX_31_VIDEO_PROMOTION: ModelPromotion = {
     },
   },
   note: '50% off through Dec 23: Quality $0.06 / s at 720p, $0.11 at 1080p, $0.14 at 2K and $0.205 at 4K, Fast $0.05, $0.10, $0.13 and $0.195; with references Quality $0.065, $0.115, $0.15 and $0.22, Fast $0.055, $0.105, $0.14 and $0.21.',
+};
+
+/**
+ * Read 2026-12-24 from the model's `schema.json`
+ * (https://runware.ai/docs/models/bfl-flux-3-1-video/schema.json):
+ * `info.x-pricing.sale = { title: "25% OFF", description: "25% off all
+ * generations until January 6, 2027", percentOff: 25, endsAt:
+ * "2027-01-06T16:00:00Z" }`, with a `saleAmount` beside every rate. The end
+ * is that `endsAt`, used as published (midnight Jan 7 in UTC+8), so the last
+ * 8 hours of Jan 6 UTC estimate at list, never under it. Rates are the exact
+ * `saleAmount` figures; the page's display strings round some of them (4K
+ * Quality shows "$0.307" for 0.3075).
+ *
+ * Runware publishes only the end instant (`sale.endsAt`), so `startsAt` is not
+ * the first day the offer was read (the module rule): it is inferred from the
+ * end of the 50% window above, 2026-12-23T16:00:00Z, so the two phases meet
+ * with no gap and no overlap. BFL's release notes
+ * (https://docs.bfl.ml/release-notes, FLUX 3.1 Video pricing) support it:
+ * "Launch promotional discounts apply automatically (50% off December 9–23,
+ * 2026; 25% off December 23, 2026–January 6, 2027)."
+ *
+ * Like the 50% window, it carries both rows and both modes.
+ */
+export const FLUX_31_VIDEO_25_PROMOTION: ModelPromotion = {
+  modelIds: [FLUX_31_VIDEO_MODEL_ID],
+  startsAt: Date.parse('2026-12-23T16:00:00Z'),
+  endsAt: Date.parse('2027-01-06T16:00:00Z'),
+  price: '$0.09 / s @ quality 720p · $0.165 1080p · $0.21 2K · $0.3075 4K · fast $0.075 · $0.15 · $0.195 · $0.2925',
+  rate: {
+    per: 'second',
+    usdByResolution: { '720p': 0.09, '1080p': 0.165, '2K': 0.21, '4K': 0.3075 },
+    usdByQuality: {
+      quality: { '720p': 0.09, '1080p': 0.165, '2K': 0.21, '4K': 0.3075 },
+      fast: { '720p': 0.075, '1080p': 0.15, '2K': 0.195, '4K': 0.2925 },
+    },
+  },
+  referenceRate: {
+    per: 'second',
+    usdByResolution: { '720p': 0.0975, '1080p': 0.1725, '2K': 0.225, '4K': 0.33 },
+    usdByQuality: {
+      quality: { '720p': 0.0975, '1080p': 0.1725, '2K': 0.225, '4K': 0.33 },
+      fast: { '720p': 0.0825, '1080p': 0.1575, '2K': 0.21, '4K': 0.315 },
+    },
+  },
+  note: '25% off through Jan 6: Quality $0.09 / s at 720p, $0.165 at 1080p, $0.21 at 2K and $0.3075 at 4K, Fast $0.075, $0.15, $0.195 and $0.2925; with references Quality $0.0975, $0.1725, $0.225 and $0.33, Fast $0.0825, $0.1575, $0.21 and $0.315.',
 };
 
 export const P_IMAGE_2_MODEL_ID = 'prunaai:p-image@2';
@@ -390,6 +431,7 @@ export const MODEL_PROMOTIONS: readonly ModelPromotion[] = [
   ATLAS_SEEDANCE_25_FLASH_PROMOTION,
   FLUX_31_IMAGE_PROMOTION,
   FLUX_31_VIDEO_PROMOTION,
+  FLUX_31_VIDEO_25_PROMOTION,
   P_IMAGE_2_PROMOTION,
   ATLAS_SEEDANCE_25_GIVEBACK_PROMOTION,
   ATLAS_KLING_40_GIVEBACK_PROMOTION,
@@ -423,10 +465,21 @@ export function nextPromotionBoundary(at = Date.now()): number | undefined {
   return instants.length ? Math.min(...instants) : undefined;
 }
 
-const saleCopies = new WeakMap<ProviderModel, ProviderModel>();
+/**
+ * Sale copies by model, then by window. One model can have two windows in a
+ * row (FLUX 3.1 Video's 50% then 25%), and a Worker or a tab loaded during the
+ * first, or a ledger pricing a saved job and then "now", asks for both: a copy
+ * cached by model alone would hand back the first window's rates in the second.
+ */
+const saleCopies = new WeakMap<ProviderModel, WeakMap<ModelPromotion, ProviderModel>>();
 
 function saleCopy(model: ProviderModel, promotion: ModelPromotion): ProviderModel {
-  const cached = saleCopies.get(model);
+  let byPromotion = saleCopies.get(model);
+  if (!byPromotion) {
+    byPromotion = new WeakMap();
+    saleCopies.set(model, byPromotion);
+  }
+  const cached = byPromotion.get(promotion);
   if (cached) return cached;
   const copy: ProviderModel = {
     ...model,
@@ -435,15 +488,16 @@ function saleCopy(model: ProviderModel, promotion: ModelPromotion): ProviderMode
     ...(model.referenceRate && promotion.referenceRate ? { referenceRate: promotion.referenceRate } : {}),
     note: model.note ? `${model.note} ${promotion.note}` : promotion.note,
   };
-  saleCopies.set(model, copy);
+  byPromotion.set(promotion, copy);
   return copy;
 }
 
 /**
  * The model as priced at `at`: a sale copy inside an open window, otherwise
- * the same catalog object. One model has at most one offer, so the copy is
- * cached per model: the workspace keys effects on the selected model's
- * identity, and a fresh object each render would re-run them.
+ * the same catalog object. The copy is cached per model and window, so every
+ * render inside one window gets the same object: the workspace keys effects on
+ * the selected model's identity, and a fresh object each render would re-run
+ * them.
  */
 export function withModelSale<T extends ProviderModel | undefined>(model: T, at = Date.now()): T {
   if (!model) return model;

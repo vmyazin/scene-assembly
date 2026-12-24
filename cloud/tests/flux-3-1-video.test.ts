@@ -101,3 +101,30 @@ describe('FLUX 3.1 Video over MCP', () => {
     expect(ref.fields.find(field => field.key === 'quality')).toMatchObject({ default: 'quality' });
   });
 });
+
+describe('FLUX 3.1 Video’s two sale phases, as a long-lived Worker sees them', () => {
+  type Listed = { models: { modelId: string; price?: string; note?: string }[] };
+  const PHASE_2 = Date.parse('2026-12-23T16:00:00Z');
+  const LIST = Date.parse('2027-01-06T16:00:00Z');
+
+  // Runware's estimate waits for the cost Runware reports, so the listing is the sale surface here.
+  it('lists at 50%, then 25% from Dec 23 16:00 UTC, then list from Jan 6 16:00 UTC, in one process', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(PHASE_2 - 1);
+    const agent = agentEnv({ CLOUD_GENERATION_PROVIDERS: 'runware' });
+    connectProvider(agent.db, 'runware');
+    const client = await connectAgent(agent.env, await seedAgent(agent.env));
+    const listed = async () => structured<Listed>(await client.callTool({ name: 'list_models', arguments: { provider: 'runware', modelId: FLUX } })).models[0];
+
+    expect((await listed()).price).toMatch(/^\$0\.06 \/ s @ quality 720p/);
+    expect((await listed()).note).toMatch(/50% off through Dec 23/);
+    clock.mockReturnValue(PHASE_2);
+    expect((await listed()).price).toMatch(/^\$0\.09 \/ s @ quality 720p/);
+    expect((await listed()).note).toMatch(/25% off through Jan 6/);
+    expect((await listed()).note).not.toMatch(/50% off/);
+    clock.mockReturnValue(LIST - 1);
+    expect((await listed()).note).toMatch(/25% off through Jan 6/);
+    clock.mockReturnValue(LIST);
+    expect((await listed()).price).toMatch(/^\$0\.12 \/ s @ quality 720p/);
+    expect((await listed()).note ?? '').not.toMatch(/% off/);
+  });
+});

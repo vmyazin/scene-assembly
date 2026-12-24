@@ -191,8 +191,9 @@ const FLUX_31_VIDEO_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '9:21
  * and its guides (image-to-video, reference images, editing video). Released
  * 2026-12-09. One AIR; the inputs pick the task.
  *
- * LIST prices per second (the catalog keeps list; the page's "50% OFF until
- * December 23, 2026" lives in `model-promotions.ts`, `FLUX_31_VIDEO_PROMOTION`):
+ * LIST prices per second (the catalog keeps list; the launch sale, 50% to
+ * December 23, 2026 then 25% to January 6, 2027, lives in `model-promotions.ts`,
+ * `FLUX_31_VIDEO_PROMOTION` and `FLUX_31_VIDEO_25_PROMOTION`):
  *
  *                       720p   1080p  2K     4K
  *   Quality T2V & I2V   $0.12  $0.22  $0.28  $0.41

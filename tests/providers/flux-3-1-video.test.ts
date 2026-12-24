@@ -18,6 +18,7 @@ import {
   resolveDuration,
 } from '@/lib/providers/catalog';
 import {
+  FLUX_31_VIDEO_25_PROMOTION,
   FLUX_31_VIDEO_MODEL_ID,
   FLUX_31_VIDEO_PROMOTION,
   MODEL_PROMOTIONS,
@@ -49,6 +50,10 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const SALE_START = Date.parse('2026-12-09T00:00:00Z');
 const SALE_END = Date.parse('2026-12-23T16:00:00Z');
 const DURING = Date.parse('2026-12-10T12:00:00Z');
+/** The second phase, 25% off, opens where the first closes. */
+const SALE_25_START = SALE_END;
+const SALE_25_END = Date.parse('2027-01-06T16:00:00Z');
+const DURING_25 = Date.parse('2026-12-30T12:00:00Z');
 
 /** The page's own sale figures, by row, mode and tier. */
 const SALE_USD = {
@@ -59,6 +64,18 @@ const SALE_USD = {
   reference: {
     quality: { '720p': 0.065, '1080p': 0.115, '2K': 0.15, '4K': 0.22 },
     fast: { '720p': 0.055, '1080p': 0.105, '2K': 0.14, '4K': 0.21 },
+  },
+} as const;
+
+/** The schema's exact `saleAmount` figures for the 25% phase (read 2026-12-24). */
+const SALE_25_USD = {
+  text: {
+    quality: { '720p': 0.09, '1080p': 0.165, '2K': 0.21, '4K': 0.3075 },
+    fast: { '720p': 0.075, '1080p': 0.15, '2K': 0.195, '4K': 0.2925 },
+  },
+  reference: {
+    quality: { '720p': 0.0975, '1080p': 0.1725, '2K': 0.225, '4K': 0.33 },
+    fast: { '720p': 0.0825, '1080p': 0.1575, '2K': 0.21, '4K': 0.315 },
   },
 } as const;
 
@@ -352,7 +369,7 @@ describe('FLUX 3.1 Video pricing: the estimate is the charge', () => {
         for (const tier of TIERS) {
           for (const seconds of [5, 9, 13, 20]) {
             const size = `${tier} · 16:9`;
-            expect(estimate(SALE_END, quality, size, row, seconds), `${row} ${quality} ${tier} ${seconds}`).toBeCloseTo(table[quality][tier] * seconds, 10);
+            expect(estimate(SALE_25_END, quality, size, row, seconds), `${row} ${quality} ${tier} ${seconds}`).toBeCloseTo(table[quality][tier] * seconds, 10);
           }
         }
       }
@@ -373,14 +390,14 @@ describe('FLUX 3.1 Video pricing: the estimate is the charge', () => {
   });
 
   it('matches the page’s example costs (list)', () => {
-    expect(estimate(SALE_END, 'quality', '720p · 16:9', 'text', 9)).toBeCloseTo(1.08, 10);
-    expect(estimate(SALE_END, 'quality', '720p · 16:9', 'image', 5)).toBeCloseTo(0.60, 10);
-    expect(estimate(SALE_END, 'quality', '1080p · 16:9', 'reference', 5)).toBeCloseTo(1.15, 10);
+    expect(estimate(SALE_25_END, 'quality', '720p · 16:9', 'text', 9)).toBeCloseTo(1.08, 10);
+    expect(estimate(SALE_25_END, 'quality', '720p · 16:9', 'image', 5)).toBeCloseTo(0.60, 10);
+    expect(estimate(SALE_25_END, 'quality', '1080p · 16:9', 'reference', 5)).toBeCloseTo(1.15, 10);
   });
 
   it('bills a first frame at the T2V & I2V rate, not the reference one', () => {
-    expect(estimate(SALE_END, 'fast', '2K · 16:9', 'image', 10)).toBeCloseTo(2.6, 10);
-    expect(estimate(SALE_END, 'fast', '2K · 16:9', 'reference', 10)).toBeCloseTo(2.8, 10);
+    expect(estimate(SALE_25_END, 'fast', '2K · 16:9', 'image', 10)).toBeCloseTo(2.6, 10);
+    expect(estimate(SALE_25_END, 'fast', '2K · 16:9', 'reference', 10)).toBeCloseTo(2.8, 10);
   });
 
   it('prices nothing it cannot know: no size, or no duration', () => {
@@ -416,25 +433,31 @@ describe('FLUX 3.1 Video launch sale', () => {
     expect(modelPromotionAt(MODEL, SALE_START - 1)).toBeUndefined();
     expect(modelPromotionAt(MODEL, SALE_START)).toBe(FLUX_31_VIDEO_PROMOTION);
     expect(modelPromotionAt(MODEL, SALE_END - 1)).toBe(FLUX_31_VIDEO_PROMOTION);
-    expect(modelPromotionAt(MODEL, SALE_END)).toBeUndefined();
+    // The 25% phase takes over at the same instant, so there is no list gap.
+    expect(modelPromotionAt(MODEL, SALE_END)).toBe(FLUX_31_VIDEO_25_PROMOTION);
     expect(withModelSale(model, SALE_START - 1)).toBe(model);
-    expect(withModelSale(model, SALE_END)).toBe(model);
     expect(withModelSale(model, SALE_END - 1)).not.toBe(model);
     expect(cost(SALE_END - 1, 'quality', '4K', 'reference')).toBeCloseTo(2.2, 10);
-    expect(cost(SALE_END, 'quality', '4K', 'reference')).toBeCloseTo(4.4, 10);
+    expect(cost(SALE_END, 'quality', '4K', 'reference')).toBeCloseTo(3.3, 10);
     expect(cost(SALE_START - 1, 'fast', '720p', 'text')).toBeCloseTo(1.0, 10);
   });
 
-  it('keeps a job saved during the sale at the sale price after it ends', () => {
+  it('keeps a job saved during the sale at the 50% price after it ends, in the 25% phase and after it', () => {
     const savedAt = DURING;
+    const values = { quality: 'fast', size: '1080p · 16:9', inputMode: 'reference', inputImages: 1 };
     vi.useFakeTimers();
+    for (const now of [SALE_END + 86_400_000, SALE_25_END + 86_400_000]) {
+      vi.setSystemTime(now);
+      const figure = resolveCatalogRate(withModelSale(model, savedAt), 8, 1, { ...values, pricedAt: savedAt });
+      expect(figure.costUsd).toBeCloseTo(0.105 * 8, 10);
+    }
     vi.setSystemTime(SALE_END + 86_400_000);
-    const figure = resolveCatalogRate(withModelSale(model, savedAt), 8, 1, { quality: 'fast', size: '1080p · 16:9', inputMode: 'reference', inputImages: 1, pricedAt: savedAt });
-    expect(figure.costUsd).toBeCloseTo(0.105 * 8, 10);
-    expect(resolveCatalogRate(withModelSale(model), 8, 1, { quality: 'fast', size: '1080p · 16:9', inputMode: 'reference', inputImages: 1 }).costUsd).toBeCloseTo(0.21 * 8, 10);
+    expect(resolveCatalogRate(withModelSale(model), 8, 1, values).costUsd).toBeCloseTo(0.1575 * 8, 10);
+    vi.setSystemTime(SALE_25_END + 86_400_000);
+    expect(resolveCatalogRate(withModelSale(model), 8, 1, values).costUsd).toBeCloseTo(0.21 * 8, 10);
   });
 
-  it('flips the picker row, the button estimate and the agent list with the real clock', () => {
+  it('flips the picker row, the button estimate and the agent list with the real clock: 50%, 25%, list', () => {
     const fromCell = (mode?: string) => {
       const cell = providerVideoSpecs(withModelSale(model), mode)[3];
       return cell.kind === 'text' ? cell.value : undefined;
@@ -449,16 +472,121 @@ describe('FLUX 3.1 Video launch sale', () => {
     expect(listed().price).toMatch(/^\$0\.06 \/ s @ quality 720p/);
     expect(listed().note).toMatch(/50% off through Dec 23/);
     vi.setSystemTime(SALE_END);
+    expect(fromCell()).toBe('$0.075/s');
+    expect(fromCell('reference')).toBe('$0.0825/s');
+    expect(button()).toBeCloseTo(0.45, 10);
+    expect(listed().price).toMatch(/^\$0\.09 \/ s @ quality 720p/);
+    expect(listed().note).toMatch(/25% off through Jan 6/);
+    expect(listed().note).not.toMatch(/50% off/);
+    vi.setSystemTime(SALE_25_END);
     expect(fromCell()).toBe('$0.10/s');
     expect(fromCell('reference')).toBe('$0.11/s');
     expect(button()).toBeCloseTo(0.6, 10);
     expect(listed().price).toBe(model.price);
-    expect(listed().note).not.toMatch(/50% off/);
+    expect(listed().note).not.toMatch(/% off/);
   });
 
   it('is a boundary open tabs redraw at', () => {
     expect(nextPromotionBoundary(Date.parse('2026-12-08T12:00:00Z'))).toBe(SALE_START);
     expect(nextPromotionBoundary(Date.parse('2026-12-20T00:00:00Z'))).toBe(SALE_END);
+    expect(nextPromotionBoundary(Date.parse('2027-01-01T00:00:00Z'))).toBe(SALE_25_END);
+    expect(nextPromotionBoundary(SALE_25_END - 1)).toBe(SALE_25_END);
+  });
+});
+
+describe('FLUX 3.1 Video second phase: 25% off to Jan 6, 2027', () => {
+  const cost = (at: number, quality: 'quality' | 'fast', tier: typeof TIERS[number], inputMode: 'text' | 'image' | 'reference', seconds = 10) =>
+    resolveCatalogRate(withModelSale(model, at), seconds, 1, { quality, size: `${tier} · 16:9`, inputMode, inputImages: 1, pricedAt: at }).costUsd;
+
+  it('starts where the 50% window ends, ends at the schema’s endsAt, and is registered', () => {
+    expect(FLUX_31_VIDEO_25_PROMOTION.modelIds).toEqual([MODEL]);
+    expect(FLUX_31_VIDEO_25_PROMOTION.startsAt).toBe(FLUX_31_VIDEO_PROMOTION.endsAt);
+    expect(new Date(FLUX_31_VIDEO_25_PROMOTION.startsAt).toISOString()).toBe('2026-12-23T16:00:00.000Z');
+    expect(new Date(FLUX_31_VIDEO_25_PROMOTION.endsAt).toISOString()).toBe('2027-01-06T16:00:00.000Z');
+    expect(MODEL_PROMOTIONS).toContain(FLUX_31_VIDEO_25_PROMOTION);
+    expect(MODEL_PROMOTIONS).toContain(FLUX_31_VIDEO_PROMOTION);
+    expect(FLUX_31_VIDEO_25_PROMOTION.rate.usdByQuality).toEqual(SALE_25_USD.text);
+    expect(FLUX_31_VIDEO_25_PROMOTION.referenceRate?.usdByQuality).toEqual(SALE_25_USD.reference);
+    expect(FLUX_31_VIDEO_25_PROMOTION.rate.usdByResolution).toEqual(SALE_25_USD.text.quality);
+    expect(FLUX_31_VIDEO_25_PROMOTION.referenceRate?.usdByResolution).toEqual(SALE_25_USD.reference.quality);
+    expect(FLUX_31_VIDEO_25_PROMOTION.note).toMatch(/^25% off through Jan 6: /);
+  });
+
+  it('is exactly 25% off every list rate (16 rates)', () => {
+    for (const row of ['text', 'reference'] as const) {
+      for (const quality of ['quality', 'fast'] as const) {
+        for (const tier of TIERS) {
+          expect(SALE_25_USD[row][quality][tier], `${row} ${quality} ${tier}`).toBeCloseTo(FLUX_31_VIDEO_LIST_USD[row][quality][tier] * 0.75, 10);
+        }
+      }
+    }
+  });
+
+  it('prices every row, mode and tier at the 25% figures inside the window', () => {
+    for (const quality of ['quality', 'fast'] as const) {
+      for (const tier of TIERS) {
+        expect(cost(DURING_25, quality, tier, 'text')).toBeCloseTo(SALE_25_USD.text[quality][tier] * 10, 10);
+        expect(cost(DURING_25, quality, tier, 'image')).toBeCloseTo(SALE_25_USD.text[quality][tier] * 10, 10);
+        expect(cost(DURING_25, quality, tier, 'reference')).toBeCloseTo(SALE_25_USD.reference[quality][tier] * 10, 10);
+      }
+    }
+  });
+
+  it('hands over from 50% to 25% at Dec 23 16:00 UTC and to list at Jan 6 16:00 UTC, to the millisecond', () => {
+    expect(modelPromotionAt(MODEL, SALE_25_START - 1)).toBe(FLUX_31_VIDEO_PROMOTION);
+    expect(modelPromotionAt(MODEL, SALE_25_START)).toBe(FLUX_31_VIDEO_25_PROMOTION);
+    expect(modelPromotionAt(MODEL, SALE_25_END - 1)).toBe(FLUX_31_VIDEO_25_PROMOTION);
+    expect(modelPromotionAt(MODEL, SALE_25_END)).toBeUndefined();
+    // No instant is in both windows, and none between them is at list.
+    for (const at of [SALE_START, DURING, SALE_25_START - 1, SALE_25_START, DURING_25, SALE_25_END - 1]) {
+      expect(MODEL_PROMOTIONS.filter((promotion) => promotion.modelIds.includes(MODEL) && at >= promotion.startsAt && at < promotion.endsAt)).toHaveLength(1);
+    }
+    expect(cost(SALE_25_START - 1, 'quality', '720p', 'text')).toBeCloseTo(0.6, 10);
+    expect(cost(SALE_25_START, 'quality', '720p', 'text')).toBeCloseTo(0.9, 10);
+    expect(cost(SALE_25_END - 1, 'quality', '720p', 'text')).toBeCloseTo(0.9, 10);
+    expect(cost(SALE_25_END, 'quality', '720p', 'text')).toBeCloseTo(1.2, 10);
+    expect(cost(SALE_25_END - 1, 'fast', '4K', 'reference')).toBeCloseTo(3.15, 10);
+    expect(cost(SALE_25_END, 'fast', '4K', 'reference')).toBeCloseTo(4.2, 10);
+    expect(withModelSale(model, SALE_25_END)).toBe(model);
+  });
+
+  it('keeps a job saved during the 25% phase at the 25% price after it ends', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(SALE_25_END + 86_400_000);
+    expect(cost(DURING_25, 'quality', '2K', 'image', 7)).toBeCloseTo(0.21 * 7, 10);
+    expect(resolveCatalogRate(withModelSale(model), 7, 1, { quality: 'quality', size: '2K · 16:9', inputMode: 'image', inputImages: 1 }).costUsd).toBeCloseTo(0.28 * 7, 10);
+  });
+
+  it('never hands back one window’s cached copy in the other, in either order, for one model object', () => {
+    // A fresh object per order, so neither starts from a copy an earlier test cached.
+    const priced = (copy: typeof model) => ({
+      price: copy.price,
+      fast720: resolveCatalogRate(copy, 1, 1, { quality: 'fast', size: '720p · 16:9', inputMode: 'text' }).costUsd,
+      ref4k: resolveCatalogRate(copy, 1, 1, { quality: 'quality', size: '4K · 16:9', inputMode: 'reference', inputImages: 1 }).costUsd,
+    });
+    const at50 = { price: FLUX_31_VIDEO_PROMOTION.price, fast720: 0.05, ref4k: 0.22 };
+    const at25 = { price: FLUX_31_VIDEO_25_PROMOTION.price, fast720: 0.075, ref4k: 0.33 };
+
+    // 50% first (a tab or Worker loaded during the launch sale, or a saved job), then 25%.
+    const fiftyFirst = { ...model };
+    expect(priced(withModelSale(fiftyFirst, DURING))).toMatchObject(at50);
+    expect(priced(withModelSale(fiftyFirst, DURING_25))).toMatchObject(at25);
+    expect(withModelSale(fiftyFirst, SALE_25_START - 1).note).toMatch(/50% off through Dec 23/);
+    expect(withModelSale(fiftyFirst, SALE_25_START).note).toMatch(/25% off through Jan 6/);
+    expect(withModelSale(fiftyFirst, SALE_25_START).note).not.toMatch(/50% off/);
+    expect(withModelSale(fiftyFirst, SALE_25_END)).toBe(fiftyFirst);
+
+    // 25% first, then 50%.
+    const twentyFiveFirst = { ...model };
+    expect(priced(withModelSale(twentyFiveFirst, DURING_25))).toMatchObject(at25);
+    expect(priced(withModelSale(twentyFiveFirst, DURING))).toMatchObject(at50);
+    expect(priced(withModelSale(twentyFiveFirst, SALE_25_START))).toMatchObject(at25);
+    expect(priced(withModelSale(twentyFiveFirst, SALE_25_START - 1))).toMatchObject(at50);
+
+    // Within one window the copy is one object, so effects keyed on it do not re-run.
+    expect(withModelSale(fiftyFirst, DURING)).toBe(withModelSale(fiftyFirst, SALE_END - 1));
+    expect(withModelSale(fiftyFirst, DURING_25)).toBe(withModelSale(fiftyFirst, SALE_25_START));
+    expect(withModelSale(fiftyFirst, DURING)).not.toBe(withModelSale(fiftyFirst, DURING_25));
   });
 });
 
