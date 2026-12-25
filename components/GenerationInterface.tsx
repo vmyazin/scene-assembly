@@ -39,9 +39,9 @@ import AutoExpandingPrompt from '@/components/AutoExpandingPrompt';
 import PromptPanel from '@/components/PromptPanel';
 import SavedPromptsButton from '@/components/SavedPromptsButton';
 import { useAppStore } from '@/store/useAppStore';
-import { DEFAULT_MODELS, P_IMAGE_2_MODEL, imageSizesForQuality, modelsFor, resolveImageQuality, resolveModel } from '@/lib/providers/catalog';
+import { P_IMAGE_2_MODEL, defaultModel, findModel, imageSizesForQuality, modelsFor, resolveImageQuality, resolveModel, retirementSuccessor } from '@/lib/providers/catalog';
 import { pImage2SettingsError } from '@/lib/providers/p-image-2';
-import { hideRetiredModels } from '@/lib/models/retired';
+import { hideRetiredModels, retirementBadge } from '@/lib/models/retired';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
 import ModelListbox from '@/components/ModelListbox';
@@ -315,9 +315,16 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
     isAggregator && availableEngines.some((engine) => engine.id === storeEngine)
       ? storeEngine
       : null;
+  // Resolved on every render, never at import: `useSaleClock` below redraws at
+  // a dated retirement, so a stored FLUX.1 [schnell] on Atlas becomes Z-Image
+  // Turbo at 2026-12-30T08:00Z in a tab left open across it.
   const activeProviderModel = activeProvider
     ? resolveModel(activeProvider, 'image', providerImageModels[activeProvider])
     : null;
+  /** The stored choice this render handed to its successor, when its vendor removed it. */
+  const retiredProviderModel = activeProvider && retirementSuccessor(activeProvider, providerImageModels[activeProvider])?.id === activeProviderModel
+    ? findModel(activeProvider, providerImageModels[activeProvider])
+    : undefined;
   /**
    * Which Gemini model this press would run. The list is filtered by feature
    * first — search grounding is the one mode a model can be unable to serve —
@@ -980,6 +987,13 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
       setError('Please upload at least one image');
       return;
     }
+    // A stored FLUX.1 [schnell] past its removal runs on Z-Image Turbo, which
+    // takes no image. Refused here, not sent: the reference would be dropped
+    // at the vendor and the image billed anyway.
+    if (retiredProviderModel && activeProviderCatalogModel && !activeProviderCatalogModel.modes.includes('image') && feature.requiresImage && images.length > 0) {
+      setError(`${retiredProviderModel.label} has been retired, and ${activeProviderCatalogModel.label} makes images from text only. Remove the reference image or pick a model that takes one.`);
+      return;
+    }
     // P-Image-2 refuses some combinations of mode, background, size and image
     // use outright. Said here, before a job is reserved or a key is spent.
     if (activeProviderCatalogModel?.id === P_IMAGE_2_MODEL) {
@@ -1272,10 +1286,12 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
                       label: model.label,
                       deprecated: model.deprecated,
                       cells,
+                      // "Retiring Dec 30" until the vendor's removal instant, as on the video picker.
+                      retiring: retirementBadge(model, model.retirement?.replacedBy ? findModel(activeProvider, model.retirement.replacedBy)?.label : undefined),
                       tags: railTags({
                         cells,
                         columns: PROVIDER_IMAGE_COLUMNS,
-                        isDefault: model.id === DEFAULT_MODELS[activeProvider].image,
+                        isDefault: model.id === defaultModel(activeProvider, 'image'),
                         deprecated: model.deprecated,
                       }),
                     };
@@ -1308,6 +1324,11 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
                   replacementLabel={falSuccessor.label}
                   onSwitch={() => { clearSubmissionFeedback(); setFalImageModel(falSuccessor.id); }}
                 />
+              )}
+              {retiredProviderModel && activeProviderCatalogModel && (
+                <p role="note" className="px-0.5 text-xs leading-relaxed text-[var(--foreground-muted)]">
+                  {retiredProviderModel.label} was retired by the vendor on {retiredProviderModel.retirement?.label}, so {activeProviderCatalogModel.label} runs in its place.
+                </p>
               )}
           </ImageRailCard>
         }

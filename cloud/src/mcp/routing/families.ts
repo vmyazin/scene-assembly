@@ -47,8 +47,8 @@ export interface FamilyMatch {
  * The family `modelId` names: a provider's model id (as `list_models` gives it)
  * or a family id (`list_models` `family`). Null when it names neither.
  */
-export function findFamily(modelId: string, mediaType: 'image' | 'video', providers: readonly AgentProvider[]): FamilyMatch | null {
-  const models = describeModels(providers).filter(model => model.mediaType === mediaType);
+export function findFamily(modelId: string, mediaType: 'image' | 'video', providers: readonly AgentProvider[], at = Date.now()): FamilyMatch | null {
+  const models = describeModels(providers, at).filter(model => model.mediaType === mediaType);
   const exact = models.find(model => model.modelId === modelId);
   const family = exact ? familyOf(exact) : familyKey(modelId);
   const routes = models.filter(model => familyOf(model) === family)

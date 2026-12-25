@@ -46,7 +46,9 @@ const agentOf = (env: Env) => seedAgent(env, { allowUnknownCost: true, budgetUsd
 
 const WAN = { provider: 'runware', modelId: 'alibaba:wan@3.0', mediaType: 'video', inputMode: 'reference' } as const;
 const KLING = { provider: 'atlas', modelId: 'kwaivgi/kling-v4.0/reference-to-video', mediaType: 'video', inputMode: 'reference' } as const;
-const FLUX = { provider: 'atlas', modelId: 'black-forest-labs/flux-schnell', mediaType: 'image', inputMode: 'text' } as const;
+// A text-only image model with no reference images. Z-Image Turbo rather than
+// FLUX.1 [schnell], which Atlas removes at 2026-12-30T08:00Z.
+const TEXT_IMAGE = { provider: 'atlas', modelId: 'z-image/turbo', mediaType: 'image', inputMode: 'text' } as const;
 const sharedArgs = { prompt: SHARED_SCENE.prompt, characters: SHARED_SCENE.cast };
 /** What the studio compiles for the same scene: the browser's characters, the browser's call. */
 const browserCompile = (model: { provider: string; modelId: string }, looseReferences = 0) => {
@@ -117,7 +119,7 @@ describe('list_characters and get_character', () => {
       expect.objectContaining({ provider: 'runware', modelId: 'alibaba:wan@3.0', referenceCapacity: 10, viewsSent: 4 }), // vendor ten: views go by cached Runware media id
       expect.objectContaining({ provider: 'atlas', modelId: KLING.modelId, referenceCapacity: 10, viewsSent: 4 }),
     ]));
-    expect(out.models.some(model => model.modelId === FLUX.modelId)).toBe(false);
+    expect(out.models.some(model => model.modelId === TEXT_IMAGE.modelId)).toBe(false);
 
     const byHandle = structured(await client.callTool({ name: 'get_character', arguments: { handle: '@mara' } }));
     expect(byHandle.characterId).toBe('mara');
@@ -147,7 +149,7 @@ describe('another account\'s characters', () => {
     expect(jobRows(db)).toEqual([]);
 
     // A foreign handle in the prompt is just text: nothing is read, nothing is refused.
-    const plain = structured<{ values: unknown; compiled?: unknown }>(await client.callTool({ name: 'estimate_cost', arguments: { ...FLUX, prompt: '@Nadia waves' } }));
+    const plain = structured<{ values: unknown; compiled?: unknown }>(await client.callTool({ name: 'estimate_cost', arguments: { ...TEXT_IMAGE, prompt: '@Nadia waves' } }));
     expect(plain.compiled).toBeUndefined();
   });
 
@@ -245,7 +247,7 @@ describe('estimate_cost and generate compile exactly as the studio does', () => 
     expect(estimate.compiled.prompt).toBe(browser.prompt);
     expect(estimate.compiled.prompt).toContain('@Image1 and @Someone');
 
-    const none = structured<{ compiled?: unknown }>(await client.callTool({ name: 'estimate_cost', arguments: { ...FLUX, prompt: 'A kite, @Image1 style' } }));
+    const none = structured<{ compiled?: unknown }>(await client.callTool({ name: 'estimate_cost', arguments: { ...TEXT_IMAGE, prompt: 'A kite, @Image1 style' } }));
     expect(none.compiled).toBeUndefined();
   });
 });
@@ -255,10 +257,10 @@ describe('scenes a model cannot take', () => {
     const { db, env } = setup();
     const client = await connectAgent(env, await agentOf(env));
     for (const name of ['estimate_cost', 'generate']) {
-      const refused = await client.callTool({ name, arguments: { ...FLUX, ...sharedArgs, idempotencyKey: 'flux-cast' } });
+      const refused = await client.callTool({ name, arguments: { ...TEXT_IMAGE, ...sharedArgs, idempotencyKey: 'text-image-cast' } });
       const body = structured<{ code: string; message: string; field: string; allowed: string[] }>(refused);
       expect(body.code).toBe('invalid_field');
-      expect(body.message).toBe(castDisabledReason(FLUX.provider, FLUX.modelId, ['Mara', 'Tomas']));
+      expect(body.message).toBe(castDisabledReason(TEXT_IMAGE.provider, TEXT_IMAGE.modelId, ['Mara', 'Tomas']));
       expect(body.field).toBe('modelId');
       expect(body.allowed).toContain(KLING.modelId);
     }
@@ -380,7 +382,7 @@ describe('match on results', () => {
     const { db, env } = setup();
     const client = await connectAgent(env, await agentOf(env));
     db.prepare("INSERT INTO account_assets (id,user_id,job_id,object_key,kind,mime_type,bytes,metadata_json,created_at) VALUES ('plain',?,NULL,'k-plain','image','image/png',3,?,1)")
-      .run(OWNER, JSON.stringify({ ...FLUX, prompt: 'a kite', values: {}, referenceIds: [] }));
+      .run(OWNER, JSON.stringify({ ...TEXT_IMAGE, prompt: 'a kite', values: {}, referenceIds: [] }));
     const listed = structured<{ assets: Record<string, unknown>[] }>(await client.callTool({ name: 'list_assets', arguments: {} }));
     expect(listed.assets[0]).not.toHaveProperty('match');
   });

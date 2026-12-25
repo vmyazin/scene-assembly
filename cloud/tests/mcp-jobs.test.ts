@@ -14,8 +14,11 @@ function setup(settings = {}) {
   for (const provider of ['atlas', 'fal', 'runware']) connectProvider(db, provider);
   return { db, env, objects, create, agent: seedAgent(env, settings) };
 }
-const flux = { provider: 'atlas', modelId: 'black-forest-labs/flux-schnell', mediaType: 'image', inputMode: 'text', prompt: 'a red kite' };
-const fluxRequestJson = () => JSON.stringify({ ...flux, values: {}, referenceIds: [] });
+// Z-Image Turbo, not FLUX.1 [schnell]: Atlas removes FLUX.1 [schnell] at
+// 2026-12-30T08:00Z, after which generate refuses it, and these tests are
+// about booking and idempotency, not about a model's date.
+const turbo = { provider: 'atlas', modelId: 'z-image/turbo', mediaType: 'image', inputMode: 'text', prompt: 'a red kite' };
+const turboRequestJson = () => JSON.stringify({ ...turbo, values: {}, referenceIds: [] });
 const seedance = { provider: 'atlas', modelId: 'bytedance/seedance-2.0-fast/text-to-video', mediaType: 'video', inputMode: 'text', prompt: 'x', values: { size: '720p', durationSeconds: 10 } };
 const seedreamEdit = (references: { assetId?: string; uploadId?: string }[]) =>
   ({ provider: 'atlas', modelId: 'bytedance/seedream-v5.0-pro/edit', mediaType: 'image', inputMode: 'image', prompt: 'x', references });
@@ -30,13 +33,13 @@ describe('generate', () => {
   it('books the estimate, starts the job as this agent and dispatches it', async () => {
     const { db, env, create, agent } = setup();
     const client = await connectAgent(env, await agent);
-    const result = await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'kite-1' } });
+    const result = await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'kite-1' } });
     expect(result.isError).toBeFalsy();
     const out = structured<{ job: { id: string; state: string }; estimate: { costUsd: number }; budget: { usedUsd: number } }>(result);
-    expect(out.estimate.costUsd).toBeCloseTo(0.003);
-    expect(out.budget.usedUsd).toBeCloseTo(0.003);
+    expect(out.estimate.costUsd).toBeCloseTo(0.015);
+    expect(out.budget.usedUsd).toBeCloseTo(0.015);
     expect(jobs(db)[0]).toMatchObject({ id: out.job.id, agent_id: (await agent).id, dispatched: 1 });
-    expect(charges(db)[0]).toMatchObject({ job_id: out.job.id, estimate_micros: 3000, released: 0 });
+    expect(charges(db)[0]).toMatchObject({ job_id: out.job.id, estimate_micros: 15000, released: 0 });
     expect(create).toHaveBeenCalledTimes(1);
   });
 
@@ -44,7 +47,7 @@ describe('generate', () => {
     const { env, agent } = setup();
     const client = await connectAgent(env, await agent);
     const started = structured<{ job: { id: string; startedBy: { agentId: string; name: string | null } } }>(
-      await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'kite-named' } }));
+      await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'kite-named' } }));
     expect(started.job.startedBy).toEqual({ agentId: (await agent).id, name: 'Claude Code' });
     const fetched = structured<{ job: { startedBy: { name: string | null } } }>(
       await client.callTool({ name: 'get_job', arguments: { jobId: started.job.id } }));
@@ -54,13 +57,13 @@ describe('generate', () => {
   it('starts one job and books one charge however often the same key is retried', async () => {
     const { db, env, create, agent } = setup();
     const client = await connectAgent(env, await agent);
-    const first = structured<{ job: { id: string } }>(await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'kite-2' } }));
-    const again = structured<{ job: { id: string } }>(await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'kite-2' } }));
+    const first = structured<{ job: { id: string } }>(await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'kite-2' } }));
+    const again = structured<{ job: { id: string } }>(await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'kite-2' } }));
     expect(again.job.id).toBe(first.job.id);
     expect(jobs(db)).toHaveLength(1);
     expect(charges(db)).toHaveLength(1);
     expect(create).toHaveBeenCalledTimes(1);
-    const conflict = await client.callTool({ name: 'generate', arguments: { ...flux, prompt: 'a blue kite', idempotencyKey: 'kite-2' } });
+    const conflict = await client.callTool({ name: 'generate', arguments: { ...turbo, prompt: 'a blue kite', idempotencyKey: 'kite-2' } });
     expect(structured(conflict)).toMatchObject({ code: 'token_conflict' });
     expect(charges(db)[0]).toMatchObject({ released: 0 });
   });
@@ -97,7 +100,7 @@ describe('generate', () => {
   it('drops the charge, booking nothing, when the Worker refuses the job before acceptance', async () => {
     const { db, env, agent } = setup();
     await fillActiveJobs(env);
-    const result = await (await connectAgent(env, await agent)).callTool({ name: 'generate', arguments: flux });
+    const result = await (await connectAgent(env, await agent)).callTool({ name: 'generate', arguments: turbo });
     expect(structured(result)).toMatchObject({ code: 'active_jobs' });
     expect(charges(db)).toHaveLength(0);
   });
@@ -145,7 +148,7 @@ describe('generate', () => {
     const client = await connectAgent(env, await agent);
     const refused = await client.callTool({ name: 'generate', arguments: { ...seedreamEdit([{ assetId: 'not-mine' }]), idempotencyKey: 'retry-fit' } });
     expect(structured(refused)).toMatchObject({ code: 'reference_unavailable' });
-    const retried = await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'retry-fit' } });
+    const retried = await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'retry-fit' } });
     expect(retried.isError).toBeFalsy();
     expect(jobs(db)).toHaveLength(1);
     expect(charges(db)).toHaveLength(1);
@@ -155,10 +158,10 @@ describe('generate', () => {
   it('refuses a retried key whose job was removed, and books no new charge', async () => {
     const { db, env, agent } = setup();
     const client = await connectAgent(env, await agent);
-    const first = structured<{ job: { id: string } }>(await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'removed-key' } }));
+    const first = structured<{ job: { id: string } }>(await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'removed-key' } }));
     db.prepare("UPDATE account_jobs SET deleted = 1, state = 'failed' WHERE id = ?").run(first.job.id);
     const before = charges(db).length;
-    const retried = await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'removed-key' } });
+    const retried = await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'removed-key' } });
     expect(structured(retried)).toMatchObject({ code: 'token_conflict' });
     expect(charges(db)).toHaveLength(before);
   });
@@ -255,14 +258,14 @@ describe('generate', () => {
       // sibling's whole flow (reserve, accept, attach) having already landed.
       if (query.startsWith('INSERT INTO account_agent_charges')) {
         db.prepare(`INSERT INTO account_jobs (id,user_id,request_token,request_digest,provider,request_json,reservation_bytes,created_at,updated_at,agent_id)
-          VALUES ('sibling-job',?,?,'sibling-digest','atlas',?,1,1,1,?)`).run(OWNER, token, fluxRequestJson(), agent.id);
+          VALUES ('sibling-job',?,?,'sibling-digest','atlas',?,1,1,1,?)`).run(OWNER, token, turboRequestJson(), agent.id);
         db.prepare('INSERT INTO account_agent_charges (id,agent_id,job_id,estimate_micros,actual_micros,confidence,released,at) VALUES (?,?,?,?,?,?,0,?)')
-          .run(token, agent.id, 'sibling-job', 3000, null, 'estimated', 1);
+          .run(token, agent.id, 'sibling-job', 15000, null, 'estimated', 1);
       }
       return originalPrepare(query);
     }) as typeof env.DB.prepare);
     const client = await connectAgent(env, agent);
-    const result = await client.callTool({ name: 'generate', arguments: { ...flux, idempotencyKey: 'sibling-ready' } });
+    const result = await client.callTool({ name: 'generate', arguments: { ...turbo, idempotencyKey: 'sibling-ready' } });
     spy.mockRestore();
     expect(structured(result)).toMatchObject({ job: { id: 'sibling-job' } });
     expect(jobs(db)).toHaveLength(1);

@@ -6,6 +6,7 @@ import { handleKey, promptMentions } from '../../../../lib/characters/handle';
 import { shotLabel } from '../../../../lib/characters/chain';
 import { CHAIN_TIERS, type CastMember, type ChainTier } from '../../../../lib/characters/types';
 import { checkReferences, checkValues, findModelDescriptor, providerLabel, type AgentProvider, type ModeDescriptor, type ModelDescriptor } from '../../../../lib/account/model-schema';
+import { retiredModelMessage } from '../../../../lib/providers/catalog';
 import { formatUsd, formatUsdTotal } from '../../../../lib/spend/format';
 import type { SpendFigure } from '../../../../lib/spend/resolve';
 import { jobAssets, type AssetRow } from '../../assets';
@@ -272,7 +273,7 @@ export async function characterModels(ctx: ToolContext) {
   const usable = enabledProviders(ctx.env).filter(provider => connected.includes(provider)) as AgentProvider[];
   return castModels().flatMap(support => {
     if (!usable.includes(support.provider as AgentProvider)) return [];
-    const descriptor = findModelDescriptor(support.provider as AgentProvider, support.modelId, 'video');
+    const descriptor = findModelDescriptor(support.provider as AgentProvider, support.modelId, 'video', ctx.now());
     if (!descriptor?.modes.some(item => item.mode === support.mode)) return [];
     return [{ support, descriptor }];
   });
@@ -296,7 +297,14 @@ export async function prepareRequest(ctx: ToolContext, input: RoutedInput): Prom
   if (!(await connectedProviders(env, agent.user_id)).includes(provider)) {
     throw new ToolError('connection_required', `Ask the person to connect a ${providerLabel(provider)} key on their Scene Assembly account page. Agents cannot add keys.`);
   }
-  const model = findModelDescriptor(provider, input.modelId, input.mediaType);
+  // One clock for every check below, the tool's own, so a call cannot straddle a removal instant.
+  const at = ctx.now();
+  // Past its dated retirement the vendor no longer serves a model (Atlas
+  // FLUX.1 [schnell] from 2026-12-30T08:00Z). Named, with its successor,
+  // rather than the bare "has no model" an unknown id gets.
+  const retired = provider === 'runware' || provider === 'atlas' || provider === 'comet' || provider === 'piapi' ? retiredModelMessage(provider, input.modelId, at) : null;
+  if (retired) throw new ToolError('invalid_field', `${retired} Call list_models.`, { field: 'modelId' });
+  const model = findModelDescriptor(provider, input.modelId, input.mediaType, at);
   if (!model) throw new ToolError('invalid_field', `${providerLabel(provider)} has no ${input.mediaType} model "${input.modelId}". Call list_models.`, { field: 'modelId' });
   const mode = model.modes.find(candidate => candidate.mode === input.inputMode);
   if (!mode) throw new ToolError('invalid_field', `${model.label} does not take ${input.inputMode} input.`, { field: 'inputMode', allowed: model.modes.map(candidate => candidate.mode) });
@@ -341,7 +349,7 @@ export async function prepareRequest(ctx: ToolContext, input: RoutedInput): Prom
     ...(scene?.grouping ? { editReferencePlan: castEditPlan(scene, undefined, looseCount) } : {}),
   };
   // The Worker's authority, unchanged; throws AccountError. It returns the request with a bounded cast.
-  const validated = validateRequest(env, request);
+  const validated = validateRequest(env, request, at);
   if (scene?.cast && validated.cast) request.cast = validated.cast;
   return { request, model, mode, ...(scene ? { scene } : {}), ...(chain && scene?.chain ? { chain } : {}) };
 }

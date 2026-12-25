@@ -265,6 +265,17 @@ function atlasImageFields(
     };
   }
 
+  if (model === 'z-image/turbo') {
+    // Schema read 2026-12-25 (static.atlascloud.ai/model/schema/z-image-turbo.json):
+    // `prompt`, `size` (512–2048 a side), `seed`, `prompt_extend`, and no
+    // `image`, `num_images` or safety field. One request is one image, which
+    // is what the ledger bills. Every pair in the shared table fits the range,
+    // so a ratio carried over from FLUX.1 [schnell] lands on the same pixels.
+    // Images are never sent: the catalog lists text only, and the workspace,
+    // the route and the Worker refuse an image run on it before this point.
+    return { ...base, size: imageSize(model, request.aspectRatio) };
+  }
+
   return {
     ...base,
     size: imageSize(model, request.aspectRatio),

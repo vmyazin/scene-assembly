@@ -191,7 +191,7 @@ export async function planRoute(ctx: ToolContext, args: RequestInput): Promise<R
     let family = familyOf(prepared.model);
     let others: Candidate[] = [];
     try {
-      const match = findFamily(prepared.model.modelId, prepared.model.mediaType, enabled);
+      const match = findFamily(prepared.model.modelId, prepared.model.mediaType, enabled, now);
       if (match) {
         family = match.family;
         const connected = new Set(await connectedProviders(ctx.env, ctx.agent.user_id));
@@ -211,7 +211,7 @@ export async function planRoute(ctx: ToolContext, args: RequestInput): Promise<R
     };
   }
 
-  const match = findFamily(args.modelId, args.mediaType, enabled);
+  const match = findFamily(args.modelId, args.mediaType, enabled, now);
   if (!match) {
     throw new ToolError('invalid_field', `No ${args.mediaType} model or model family "${args.modelId}" on the providers this service runs. Call list_models.`, { field: 'modelId' });
   }

@@ -11,7 +11,8 @@ describe('provider catalog rates', () => {
     const atlas = Object.fromEntries(PROVIDER_MODELS.atlas.map((model) => [model.id, model.rate]));
     expect(atlas).toEqual({
       'black-forest-labs/flux-schnell': { usd: 0.003, per: 'image' },
-      'z-image/turbo': { usd: 0.005, per: 'image' },
+      // Atlas's calculator and llms.txt, 2026-12-25 ($0.005 was stale).
+      'z-image/turbo': { usd: 0.015, per: 'image' },
       'qwen-image-3.0/text-to-image': { usd: 0.04, per: 'image' },
       'qwen-image-3.0/edit': { usd: 0.04, per: 'image' },
       'ltx-2.3-quality/text-to-video': { usd: 0.002, per: 'second' },

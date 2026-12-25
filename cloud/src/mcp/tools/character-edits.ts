@@ -159,7 +159,7 @@ export async function fillModels(ctx: ToolContext, character: CloudCharacter, sl
   const usable = enabledProviders(ctx.env).filter(provider => connected.includes(provider)) as AgentProvider[];
   const views = identityViews(character.views);
   const options: FillModel[] = [];
-  for (const model of describeModels(usable)) {
+  for (const model of describeModels(usable, ctx.now())) {
     if (model.mediaType !== 'image' || model.deprecated) continue;
     const mode = model.modes.find(candidate => candidate.mode === 'image');
     if (!mode || mode.references.max < 2) continue;

@@ -10,6 +10,8 @@ import type { CloudJobRequest } from '../../lib/account/contracts';
 
 let db: DatabaseSync;
 let env: Env;
+/** FLUX.1 [schnell]'s Relaxed rule is judged while Atlas still runs it (removed 2026-12-30T08:00Z). */
+const BEFORE_FLUX_REMOVAL = Date.parse('2026-12-30T07:59:59.999Z');
 
 const base = (patch: Partial<CloudJobRequest>): CloudJobRequest => ({
   provider: 'fal',
@@ -45,7 +47,7 @@ describe('cloud moderation validators', () => {
         provider: 'atlas',
         modelId: 'black-forest-labs/flux-schnell',
         values: { moderation: 'standard' },
-      })).values.moderation
+      }), BEFORE_FLUX_REMOVAL).values.moderation
     ).toBe('standard');
     expect(
       validateRequest(env, base({
@@ -87,14 +89,14 @@ describe('cloud moderation validators', () => {
         provider: 'atlas',
         modelId: 'black-forest-labs/flux-schnell',
         values: { enable_safety_checker: false },
-      }))
+      }), BEFORE_FLUX_REMOVAL)
     ).toThrow(/enable_safety_checker/);
     expect(() =>
       validateRequest(env, base({
         provider: 'atlas',
         modelId: 'black-forest-labs/flux-schnell',
         values: { real_person: true },
-      }))
+      }), BEFORE_FLUX_REMOVAL)
     ).toThrow(/real_person/);
     expect(() =>
       validateRequest(env, base({

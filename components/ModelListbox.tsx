@@ -219,9 +219,16 @@ export default function ModelListbox({ label, accent, columns: allColumns, rows:
                     {row.disabledReason}
                   </span>
                 ) : null}
-                {rail && row.tags?.length ? (
+                {rail && (row.tags?.length || row.retiring) ? (
                   <span className="model-listbox-tags">
-                    {row.tags.map((tag) => (
+                    {/* The rail has no badge slot, so a dated removal leads the tags. The
+                        sentence is already in the row's description; this is the glance. */}
+                    {row.retiring ? (
+                      <span className="model-listbox-tag" data-tone="warn" title={row.retiring.title} aria-hidden="true">
+                        {row.retiring.label}
+                      </span>
+                    ) : null}
+                    {row.tags?.map((tag) => (
                       <span key={tag.label} className="model-listbox-tag" data-tone={tag.tone}>
                         {tag.label}
                       </span>

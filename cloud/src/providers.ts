@@ -9,7 +9,7 @@ import { isLocal, type Env } from './security';
 import { writeOutput, type ProviderResult } from './assets';
 import { resolveFalVariant } from '../../lib/fal/catalog';
 import { resolveKieVariant } from '../../lib/kie/catalog';
-import { findModel, resolveVideoInput } from '../../lib/providers/catalog';
+import { findModel, resolveVideoInput, retiredModelMessage } from '../../lib/providers/catalog';
 import { editPromptMode, parseEditReferencePlan } from '../../lib/providers/edit-references';
 import { referenceClipsFor } from '../../lib/providers/reference-clips';
 import type { ProviderId } from '../../lib/providers/types';
@@ -153,7 +153,14 @@ function chainError(request: CloudJobRequest): string | null {
   return null;
 }
 
-export function validateRequest(env:Env,value:unknown):CloudJobRequest {
+/**
+ * Checks a new job before anything is reserved. Only at acceptance: a job
+ * already submitted is polled and settled from its stored request and never
+ * comes back here, so a FLUX.1 [schnell] job accepted before its removal
+ * instant still finishes and is billed as FLUX.1 [schnell]. `at` is the time
+ * the request is judged for (the MCP tool's clock, or now).
+ */
+export function validateRequest(env:Env,value:unknown,at=Date.now()):CloudJobRequest {
   if(!value||typeof value!=='object')throw new AccountError('Invalid generation request.',400,'invalid_request');
   const r=value as Partial<CloudJobRequest>;
   if(typeof r.prompt!=='string'||(!r.prompt.trim()&&!editPromptMayBeEmpty(r))||r.prompt.length>20000||typeof r.modelId!=='string'||r.modelId.length>256||!['image','video'].includes(r.mediaType||'')||!['text','image','frames','reference','edit'].includes(r.inputMode||'')||!Array.isArray(r.referenceIds)||r.referenceIds.length>referenceIdCap(r)||r.referenceIds.some(id=>typeof id!=='string'||id.length>128)||!r.values||typeof r.values!=='object'||Array.isArray(r.values)||Object.keys(r.values).length>64||Object.values(r.values).some(v=>!['string','boolean','number'].includes(typeof v)||typeof v==='number'&&!Number.isFinite(v)||typeof v==='string'&&v.length>2048))throw new AccountError('Invalid generation settings.',400,'invalid_request');
@@ -201,7 +208,14 @@ export function validateRequest(env:Env,value:unknown):CloudJobRequest {
   }
   adapterFor(env,request.provider);
   if(request.provider==='fal'||request.provider==='kie')validateQueuedRequest(request);
-  if(request.provider==='runware'||request.provider==='atlas'||request.provider==='comet'||request.provider==='piapi')validateAggregatorRequest(request);
+  if(request.provider==='runware'||request.provider==='atlas'||request.provider==='comet'||request.provider==='piapi'){
+    // Past its dated retirement the vendor no longer serves the model, so the
+    // job would be reserved and then fail. A stale tab or an agent gets the
+    // successor's name instead. Not a remap: the person priced the old model.
+    const retired=retiredModelMessage(request.provider,request.modelId,at);
+    if(retired)throw new AccountError(retired,400,'invalid_settings');
+    validateAggregatorRequest(request);
+  }
   if(request.provider==='gemini'||request.provider==='cloudflare'||request.provider==='pollinations')validateSynchronousRequest(request);
   return request;
 }

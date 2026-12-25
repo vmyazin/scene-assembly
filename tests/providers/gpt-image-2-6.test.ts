@@ -14,7 +14,7 @@ import {
 } from '@/lib/kie/catalog';
 import { moderationCapability } from '@/lib/moderation/capabilities';
 import { atlasGenerateImage } from '@/lib/providers/atlas';
-import { DEFAULT_MODELS, findModel, modelsFor, pastProviderModel, resolveModel } from '@/lib/providers/catalog';
+import { DEFAULT_MODELS, defaultModel, findModel, modelsFor, pastProviderModel, resolveModel } from '@/lib/providers/catalog';
 import { cometGenerateImage } from '@/lib/providers/comet';
 import {
   ATLAS_GPT_IMAGE_26_EDIT_GIVEBACK_PROMOTION,
@@ -132,7 +132,9 @@ describe('Comet GPT Image 2.6', () => {
     expect(resolveModel('comet', 'image', 'gpt-image-2')).toBe('gpt-image-2.6-sunburst');
     expect(resolveModel('comet', 'image', 'gpt-image-2.6-flare')).toBe('gpt-image-2.6-flare');
     // The record is Comet's alone: another provider still falls to its default.
-    expect(resolveModel('atlas', 'image', 'gpt-image-2')).toBe(DEFAULT_MODELS.atlas.image);
+    // Atlas's default is time-aware (FLUX.1 [schnell] retires 2026-12-30T08:00Z), so both sides read one instant.
+    const at = Date.now();
+    expect(resolveModel('atlas', 'image', 'gpt-image-2', at)).toBe(defaultModel('atlas', 'image', at));
     expect(resolveModel('comet', 'video', 'gpt-image-2')).toBe(DEFAULT_MODELS.comet.video);
   });
 

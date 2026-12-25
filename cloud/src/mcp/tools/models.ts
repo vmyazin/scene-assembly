@@ -27,7 +27,7 @@ export const listModels = defineTool({
     const connected = await connectedProviders(ctx.env, ctx.agent.user_id);
     const providers = enabledProviders(ctx.env).filter(provider => connected.includes(provider) && (!args.provider || provider === args.provider)) as AgentProvider[];
     const detailed = Boolean(args.provider || args.modelId);
-    const described = describeModels(providers);
+    const described = describeModels(providers, ctx.now());
     // A modelId that is no provider's id may be a family id: every route of that model.
     const byFamily = Boolean(args.modelId) && !described.some(model => model.modelId === args.modelId);
     const filtered = described

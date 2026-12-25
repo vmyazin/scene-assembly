@@ -365,7 +365,7 @@ describe('job intake', () => {
     connectDrive(agentDb);
     recordCopy(agentDb, 'old-kite');
     const client = await connectAgent(agentRuntime, await seedAgent(agentRuntime));
-    const generated = await client.callTool({ name: 'generate', arguments: { provider: 'atlas', modelId: 'black-forest-labs/flux-schnell', mediaType: 'image', inputMode: 'text', prompt: 'a red kite', idempotencyKey: 'purge-kite' } });
+    const generated = await client.callTool({ name: 'generate', arguments: { provider: 'atlas', modelId: 'z-image/turbo', mediaType: 'image', inputMode: 'text', prompt: 'a red kite', idempotencyKey: 'purge-kite' } });
     expect(generated.isError).toBeFalsy();
     const out = structured<{ job: { id: string }; purged: PurgedAsset[] }>(generated);
     expect(out.purged).toEqual([expect.objectContaining({ assetId: 'old-kite', bytes: 80_000_000, reason: 'job_intake', keptInDrive: true })]);

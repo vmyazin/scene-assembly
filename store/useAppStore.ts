@@ -6,7 +6,7 @@ import { DEFAULT_GEMINI_IMAGE_MODEL } from '@/lib/engines/gemini-catalog';
 import { FAL_IMAGE_MODEL } from '@/lib/fal/catalog';
 import { DEFAULT_GEMINI_VIDEO_MODEL, findGeminiVideoModel } from '@/lib/engines/gemini-video-catalog';
 import type { ImageFormatPreference } from '@/lib/image/policy';
-import { DEFAULT_MODELS } from '@/lib/providers/catalog';
+import { defaultModel } from '@/lib/providers/catalog';
 import type { ProviderId } from '@/lib/providers/types';
 import type { ImportableProvider } from '@/lib/account/key-import';
 import { consentStorageKey, type ModerationLevel, type RelaxedConsent } from '@/lib/moderation/level';
@@ -199,17 +199,21 @@ export const useAppStore = create<AppState>()(
       falVideoModel: 'veo-3-1-fast',
       falImageModel: FAL_IMAGE_MODEL.id,
       runwareApiKey: '',
-      runwareImageModel: DEFAULT_MODELS.runware.image,
-      runwareVideoModel: DEFAULT_MODELS.runware.video,
+      // The default when the store is created. A tab can outlive a dated
+      // retirement, so this is only a stored selection like any other: every
+      // reader goes through `resolveModel` at render, which hands a retired
+      // FLUX.1 [schnell] on Atlas to Z-Image Turbo from 2026-12-30T08:00Z.
+      runwareImageModel: defaultModel('runware', 'image'),
+      runwareVideoModel: defaultModel('runware', 'video'),
       atlasApiKey: '',
-      atlasImageModel: DEFAULT_MODELS.atlas.image,
-      atlasVideoModel: DEFAULT_MODELS.atlas.video,
+      atlasImageModel: defaultModel('atlas', 'image'),
+      atlasVideoModel: defaultModel('atlas', 'video'),
       piapiApiKey: '',
-      piapiImageModel: DEFAULT_MODELS.piapi.image,
-      piapiVideoModel: DEFAULT_MODELS.piapi.video,
+      piapiImageModel: defaultModel('piapi', 'image'),
+      piapiVideoModel: defaultModel('piapi', 'video'),
       cometApiKey: '',
-      cometImageModel: DEFAULT_MODELS.comet.image,
-      cometVideoModel: DEFAULT_MODELS.comet.video,
+      cometImageModel: defaultModel('comet', 'image'),
+      cometVideoModel: defaultModel('comet', 'video'),
       accountKeyOptOuts: [],
       relaxedConsents: {},
       preferredLevel: {},
