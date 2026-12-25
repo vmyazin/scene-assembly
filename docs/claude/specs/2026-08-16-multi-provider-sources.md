@@ -141,8 +141,8 @@ Comet's catalog is public too: `GET https://api.cometapi.com/api/models`.
 | Runware | `bytedance:seedance@2.5` | text→video, image→video, first+last frame, reference→video | $0.102/s @480p, $0.23/s @720p, $0.614/s @1080p |
 | Runware | `pixverse:1@5-fast` | text→video, image→video | $0.094 / 5s @360p |
 | Runware | `alibaba:wan@2.6-flash` | image→video | $0.025 / s @720p |
-| Atlas | `black-forest-labs/flux-schnell` | text→image | $0.003 / image |
-| Atlas | `z-image/turbo` | text→image | $0.005 / image |
+| Atlas | `black-forest-labs/flux-schnell` | text→image | $0.003 / image (Atlas removes it 2026-12-30T08:00Z; see `docs/claude/specs/2026-12-25-atlas-flux-schnell-retirement.md`) |
+| Atlas | `z-image/turbo` | text→image (text only: no image field) | $0.015 / image (corrected 2026-12-25; $0.005 was stale) |
 | Atlas | `qwen-image-3.0/text-to-image` | text→image | $0.04 / image |
 | Atlas | `qwen-image-3.0/edit` | image→image | $0.04 / image |
 | Atlas | `ltx-2.3-quality/text-to-video` | text→video | $0.002 / s |

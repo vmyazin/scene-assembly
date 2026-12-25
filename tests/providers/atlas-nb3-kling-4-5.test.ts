@@ -80,7 +80,10 @@ describe('the 2026-12-15 Atlas additions in the catalog', () => {
     }
     expect(resolveModel('atlas', 'image', NB3)).toBe(NB3);
     expect(resolveModel('atlas', 'video', T2V)).toBe(T2V);
-    expect(resolveModel('atlas', 'image')).toBe('black-forest-labs/flux-schnell');
+    // FLUX.1 [schnell] until Atlas removes it at 2026-12-30T08:00Z, then its
+    // successor; neither is one of these additions. Pinned so the date is not this test's.
+    expect(resolveModel('atlas', 'image', undefined, Date.parse('2026-12-30T07:59:59.999Z'))).toBe('black-forest-labs/flux-schnell');
+    expect(resolveModel('atlas', 'image', undefined, Date.parse('2026-12-30T08:00:00Z'))).toBe('z-image/turbo');
     expect(resolveModel('atlas', 'video')).toBe('ltx-2.3-quality/text-to-video');
   });
 

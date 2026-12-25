@@ -84,15 +84,16 @@ describe('list_models', () => {
 });
 
 describe('estimate_cost', () => {
-  const flux = { provider: 'atlas', modelId: 'black-forest-labs/flux-schnell', mediaType: 'image', inputMode: 'text', prompt: 'a red kite' };
+  // Not FLUX.1 [schnell], which Atlas removes at 2026-12-30T08:00Z (estimate_cost refuses it after).
+  const turbo = { provider: 'atlas', modelId: 'z-image/turbo', mediaType: 'image', inputMode: 'text', prompt: 'a red kite' };
 
   it('prices a request against the agent\'s limit', async () => {
     const { db, env } = agentEnv(enabled);
     connectProvider(db, 'atlas');
     const client = await connectAgent(env, await seedAgent(env));
-    const result = await client.callTool({ name: 'estimate_cost', arguments: flux });
+    const result = await client.callTool({ name: 'estimate_cost', arguments: turbo });
     expect(result.isError).toBeFalsy();
-    expect(structured(result)).toMatchObject({ costUsd: expect.closeTo(0.003, 6), confidence: 'estimated', allowed: true, budget: { limitUsd: 5, usedUsd: 0 } });
+    expect(structured(result)).toMatchObject({ costUsd: expect.closeTo(0.015, 6), confidence: 'estimated', allowed: true, budget: { limitUsd: 5, usedUsd: 0 } });
   });
 
   it('writes in the defaults generate will use', async () => {
@@ -132,7 +133,7 @@ describe('estimate_cost', () => {
     const { db, env } = agentEnv(enabled);
     connectProvider(db, 'atlas');
     const client = await connectAgent(env, await seedAgent(env));
-    const result = await client.callTool({ name: 'estimate_cost', arguments: { provider: 'openai', modelId: 'black-forest-labs/flux-schnell', mediaType: 'image', inputMode: 'text', prompt: 'x' } });
+    const result = await client.callTool({ name: 'estimate_cost', arguments: { provider: 'openai', modelId: 'z-image/turbo', mediaType: 'image', inputMode: 'text', prompt: 'x' } });
     expect(result.isError).toBe(true);
     expect(structured(result)).toMatchObject({ code: 'invalid_field', field: 'provider', retryable: false, allowed: expect.arrayContaining(['fal', 'atlas']) });
   });
@@ -141,7 +142,7 @@ describe('estimate_cost', () => {
     const { db, env } = agentEnv(enabled);
     connectProvider(db, 'atlas');
     const client = await connectAgent(env, await seedAgent(env));
-    const result = await client.callTool({ name: 'estimate_cost', arguments: { provider: 'atlas', modelId: 'black-forest-labs/flux-schnell', mediaType: 'image', inputMode: 'text' } });
+    const result = await client.callTool({ name: 'estimate_cost', arguments: { provider: 'atlas', modelId: 'z-image/turbo', mediaType: 'image', inputMode: 'text' } });
     expect(result.isError).toBe(true);
     expect(structured(result)).toMatchObject({ code: 'invalid_field', field: 'prompt', retryable: false });
   });

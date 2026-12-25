@@ -839,7 +839,7 @@ describe('provider catalog rates', () => {
     const atlas = Object.fromEntries(PROVIDER_MODELS.atlas.map((model) => [model.id, model.rate]));
     expect(atlas).toEqual({
       'black-forest-labs/flux-schnell': { usd: 0.003, per: 'image' },
-      'z-image/turbo': { usd: 0.005, per: 'image' },
+      'z-image/turbo': { usd: 0.015, per: 'image' }, // $0.005 when this plan was written; corrected 2026-12-25
       'qwen-image-3.0/text-to-image': { usd: 0.04, per: 'image' },
       'qwen-image-3.0/edit': { usd: 0.04, per: 'image' },
       'ltx-2.3-quality/text-to-video': { usd: 0.002, per: 'second' },
@@ -894,7 +894,7 @@ In `lib/providers/catalog.ts`, inside `ATLAS_MODELS` (starts line 168), add a `r
 | model id | add after `price` |
 | --- | --- |
 | `black-forest-labs/flux-schnell` | `rate: { usd: 0.003, per: 'image' },` |
-| `z-image/turbo` | `rate: { usd: 0.005, per: 'image' },` |
+| `z-image/turbo` | `rate: { usd: 0.015, per: 'image' },` (was $0.005, corrected 2026-12-25) |
 | `qwen-image-3.0/text-to-image` | `rate: { usd: 0.04, per: 'image' },` |
 | `qwen-image-3.0/edit` | `rate: { usd: 0.04, per: 'image' },` |
 | `ltx-2.3-quality/text-to-video` | `rate: { usd: 0.002, per: 'second' },` |

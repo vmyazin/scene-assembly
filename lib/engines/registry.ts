@@ -59,7 +59,8 @@ export const ENGINES: EngineMeta[] = [
   {
     id: 'atlas',
     label: PROVIDER_LABELS.atlas,
-    blurb: 'Image, video, and LLMs on one key — FLUX schnell from $0.003',
+    // No price, and no model with a dated removal: this said "FLUX schnell from $0.003", which Atlas retires on 2026-12-30.
+    blurb: 'Image, video, and LLMs on one key — Z-Image Turbo, Seedream, Nano Banana and more',
     requiresApiKey: true,
     supportsInputImages: true,
     supportsGoogleSearch: false,

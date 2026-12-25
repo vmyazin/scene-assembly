@@ -1,4 +1,5 @@
 // lib/providers/catalog.ts
+import { hasRetired } from '../models/retired';
 import { P_VIDEO_EDIT_MODEL } from './p-video-edit-promo';
 import {
   RUNWARE_FLUX_31_VIDEO_DIMENSIONS,
@@ -3101,16 +3102,31 @@ const ATLAS_MODELS: ProviderModel[] = [
     price: '$0.003 / image',
     rate: { usd: 0.003, per: 'image' },
     maxInputImages: 1,
+    // Atlas's email of 2026-12-25 (03:53 UTC): twelve older models "stop
+    // working on Wednesday, December 30 at 08:00 UTC (12:00 AM PT)", this one
+    // among them, replacement `z-image/turbo` (or FLUX 3 text-to-image, not in
+    // this catalog). The model page and llms.txt do not carry the date. It
+    // stays runnable until then; after it the picker hides it, `defaultModel`
+    // and `resolveModel` hand its default and stored selections to Z-Image
+    // Turbo, and the Worker refuses new jobs for it. The entry itself stays,
+    // because saved jobs, ledger rows and library cards still name it.
+    retirement: { at: Date.parse('2026-12-30T08:00:00Z'), label: 'Dec 30', replacedBy: 'z-image/turbo' },
   },
   {
     id: 'z-image/turbo',
     label: 'Z-Image Turbo',
     fileCode: 'z-image-turbo',
     kind: 'image',
-    modes: ['text', 'image'],
-    price: '$0.005 / image',
-    rate: { usd: 0.005, per: 'image' },
-    maxInputImages: 1,
+    // Text only. Its schema (static.atlascloud.ai/model/schema/z-image-turbo.json
+    // and llms.txt, read 2026-12-25) names `prompt`, `size` (512–2048 a side),
+    // `seed`, `prompt_extend` and the sync/base64 switches: no `image`, no
+    // `num_images` and no safety field. Atlas drops a field the schema does not
+    // name in silence, so an image listed here would be paid for and ignored.
+    modes: ['text'],
+    // $0.015 on Atlas's calculator (origin and billed, discount 100) and in
+    // llms.txt on 2026-12-25. The $0.005 stored before was stale.
+    price: '$0.015 / image',
+    rate: { usd: 0.015, per: 'image' },
   },
   {
     id: 'qwen-image-3.0/text-to-image',
@@ -3688,7 +3704,14 @@ export const PROVIDER_MODELS: Record<ProviderId, ProviderModel[]> = {
   piapi: PIAPI_MODELS,
 };
 
-/** Default per provider and media kind — the cheapest entry that covers both modes. */
+/**
+ * Default per provider and media kind — the cheapest entry that covers both
+ * modes — as chosen before any dated retirement. Read it through
+ * `defaultModel`, which answers for the time it is asked: Atlas's image
+ * default is FLUX.1 [schnell] until its removal at 2026-12-30T08:00:00Z and
+ * Z-Image Turbo from then on. A value read once at import would outlive that
+ * instant in a Worker or a tab left open.
+ */
 export const DEFAULT_MODELS: Record<ProviderId, Record<MediaKind, string>> = {
   runware: { image: 'runware:z-image@turbo', video: 'lightricks:ltx@2.5-fast' },
   atlas: { image: 'black-forest-labs/flux-schnell', video: 'ltx-2.3-quality/text-to-video' },
@@ -3825,9 +3848,51 @@ export function resolveSize(
   return sizes.find((size) => size.label === requestedLabel) ?? sizes[0];
 }
 
-export function resolveModel(provider: ProviderId, kind: MediaKind, requested?: string): string {
-  const current = requested && (pastProviderModel(provider, requested)?.replacedBy ?? requested);
+/**
+ * The model a dated retirement hands a stored selection or a default to, once
+ * its instant has passed. Only a successor in the same catalog, of the same
+ * kind, still current, and taking at least one of the retired model's input
+ * modes qualifies, so the hand-over never crosses a provider or a medium.
+ * Runware Wan 2.6 Flash (image only) names Wan 3.0, which is reference-only
+ * here, so it gets none and keeps the plain "hidden unless selected" rule.
+ * Undefined before the instant, and for every model without a retirement.
+ */
+export function retirementSuccessor(provider: ProviderId, id: string | undefined, at = Date.now()): ProviderModel | undefined {
+  const retired = id ? findModel(provider, id) : undefined;
+  if (!retired?.retirement?.replacedBy || !hasRetired(retired, at)) return undefined;
+  const successor = findModel(provider, retired.retirement.replacedBy);
+  if (!successor || successor.kind !== retired.kind || successor.deprecated || hasRetired(successor, at)) return undefined;
+  return successor.modes.some((mode) => retired.modes.includes(mode)) ? successor : undefined;
+}
+
+/** The default for a provider and kind at `at`, past any dated retirement of the listed one. */
+export function defaultModel(provider: ProviderId, kind: MediaKind, at = Date.now()): string {
+  const listed = DEFAULT_MODELS[provider][kind];
+  return retirementSuccessor(provider, listed, at)?.id ?? listed;
+}
+
+/**
+ * Resolve a requested model to one this provider actually serves for the kind,
+ * at `at`. A model that left the catalog goes to its `PAST_PROVIDER_MODELS`
+ * successor, one past its dated retirement to `retirementSuccessor`, and a
+ * stale or foreign id to the default. Never used to look up a job that has
+ * already been submitted: polling, settling and history read the stored id
+ * through `findModel`, so a FLUX.1 [schnell] job keeps its own model and price.
+ */
+export function resolveModel(provider: ProviderId, kind: MediaKind, requested?: string, at = Date.now()): string {
+  const current = requested && (pastProviderModel(provider, requested)?.replacedBy ?? retirementSuccessor(provider, requested, at)?.id ?? requested);
   const known = current && findModel(provider, current);
   if (known && known.kind === kind) return known.id;
-  return DEFAULT_MODELS[provider][kind];
+  return defaultModel(provider, kind, at);
+}
+
+/**
+ * Why a new run of a model past its dated retirement is refused, or null.
+ * The vendor no longer serves it, so a job would be reserved and then fail.
+ */
+export function retiredModelMessage(provider: ProviderId, id: string, at = Date.now()): string | null {
+  const model = findModel(provider, id);
+  if (!model?.retirement || !hasRetired(model, at)) return null;
+  const successor = model.retirement.replacedBy ? findModel(provider, model.retirement.replacedBy) : undefined;
+  return `${model.label} was retired by the vendor on ${model.retirement.label}.${successor ? ` Use ${successor.label} (${successor.id}) instead.` : ' Pick another model.'}`;
 }

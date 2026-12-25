@@ -100,6 +100,16 @@
   OpenAI image route, and its `thought` image parts are drafts. fal prices
   are derived from token rates, not quoted.
 
+- **Atlas FLUX.1 [schnell]'s removal, Z-Image Turbo, or a default or stored
+  selection that must move at a vendor's removal** → first read
+  `docs/claude/specs/2026-12-25-atlas-flux-schnell-retirement.md`. Read the
+  default through `defaultModel(provider, kind, at)`, never `DEFAULT_MODELS`,
+  because a Worker or tab outlives the instant. `resolveModel` hands a stored
+  choice only to a same-kind successor sharing an input mode (Wan 2.6 Flash is
+  not handed over); history and polling read the stored id through
+  `findModel`, so past jobs keep their model and price. Atlas Z-Image Turbo is
+  text only at $0.015.
+
 - **Atlas HappyWan, or Seedream 5.5's 3K tier** → first read
   `docs/claude/specs/2026-12-09-happywan-seedream-3k.md`. HappyWan has no
   smart duration here: a fixed 2–45 s length is always sent, because smart is

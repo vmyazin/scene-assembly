@@ -16,6 +16,7 @@ import { FAL_IMAGE_MODELS, FAL_VIDEO_MODELS } from '../fal/catalog';
 import { KIE_MODELS } from '../kie/catalog';
 import { findModel, imageSizesForQuality, modeDuration, PROVIDER_MODELS, resolveVideoInput } from '../providers/catalog';
 import { withModelSale } from '../providers/model-promotions';
+import { hasRetired } from '../models/retired';
 import { isSeedanceDraftSize } from '../providers/seedance-draft';
 import type { EditReferenceSpec, ProviderId, ProviderModel } from '../providers/types';
 import { GEMINI_IMAGE_MODELS } from '../engines/gemini-catalog';
@@ -322,8 +323,10 @@ function aggregatorModes(provider: ProviderId, model: ProviderModel): ModeDescri
   return modes;
 }
 
-function aggregatorModels(provider: ProviderId): ModelDescriptor[] {
-  return PROVIDER_MODELS[provider].map(listed => withModelSale(listed)).map(model => ({
+function aggregatorModels(provider: ProviderId, at: number): ModelDescriptor[] {
+  // A model past its dated retirement is gone at the vendor: not listed, not
+  // routed to, not accepted. Before the instant it is listed with `retiresAt`.
+  return PROVIDER_MODELS[provider].filter(listed => !hasRetired(listed, at)).map(listed => withModelSale(listed, at)).map(model => ({
     provider, modelId: model.id, label: model.label, mediaType: model.kind,
     ...(model.price ? { price: model.price } : {}), ...(model.note ? { note: model.note } : {}),
     ...(model.deprecated ? { deprecated: true } : {}),
@@ -358,19 +361,20 @@ function singleImageModel(provider: 'cloudflare' | 'pollinations'): ModelDescrip
   }];
 }
 
-const BUILDERS: Record<AgentProvider, () => ModelDescriptor[]> = {
+const BUILDERS: Record<AgentProvider, (at: number) => ModelDescriptor[]> = {
   fal: falModels, kie: kieModels, gemini: geminiModels,
-  runware: () => aggregatorModels('runware'), atlas: () => aggregatorModels('atlas'),
-  comet: () => aggregatorModels('comet'), piapi: () => aggregatorModels('piapi'),
+  runware: at => aggregatorModels('runware', at), atlas: at => aggregatorModels('atlas', at),
+  comet: at => aggregatorModels('comet', at), piapi: at => aggregatorModels('piapi', at),
   cloudflare: () => singleImageModel('cloudflare'), pollinations: () => singleImageModel('pollinations'),
 };
 
-export function describeModels(providers: readonly AgentProvider[]): ModelDescriptor[] {
-  return providers.flatMap(provider => BUILDERS[provider]()).filter(model => model.modes.length > 0);
+/** Every model the providers can run at `at` (a dated retirement drops out at its instant). */
+export function describeModels(providers: readonly AgentProvider[], at = Date.now()): ModelDescriptor[] {
+  return providers.flatMap(provider => BUILDERS[provider](at)).filter(model => model.modes.length > 0);
 }
 
-export function findModelDescriptor(provider: AgentProvider, modelId: string, mediaType: 'image' | 'video'): ModelDescriptor | undefined {
-  return describeModels([provider]).find(model => model.modelId === modelId && model.mediaType === mediaType);
+export function findModelDescriptor(provider: AgentProvider, modelId: string, mediaType: 'image' | 'video', at = Date.now()): ModelDescriptor | undefined {
+  return describeModels([provider], at).find(model => model.modelId === modelId && model.mediaType === mediaType);
 }
 
 export type ValuesCheck =

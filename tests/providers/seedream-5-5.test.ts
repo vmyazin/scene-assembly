@@ -5,7 +5,7 @@ import type { CloudJobRequest } from '@/lib/account/contracts';
 import { describeModels } from '@/lib/account/model-schema';
 import { providerImageSpecs } from '@/lib/models/listbox-specs';
 import { atlasGenerateImage } from '@/lib/providers/atlas';
-import { DEFAULT_MODELS, findModel, modelsFor, PROVIDER_MODELS, resolveSize, SEEDREAM_55_LIST_USD } from '@/lib/providers/catalog';
+import { DEFAULT_MODELS, defaultModel, findModel, modelsFor, PROVIDER_MODELS, resolveSize, SEEDREAM_55_LIST_USD } from '@/lib/providers/catalog';
 import { ATLAS_SEEDREAM_55_EDIT_GIVEBACK_PROMOTION, ATLAS_SEEDREAM_55_GIVEBACK_PROMOTION, withModelSale } from '@/lib/providers/model-promotions';
 import { ATLAS_SEEDREAM_55_DIMENSIONS, imageDimensions } from '@/lib/providers/output-size';
 import { buildAccountSpendEntry } from '@/lib/spend/account';
@@ -412,6 +412,9 @@ describe('a saved Seedream 5.0 Pro selection', () => {
   });
 
   it('does not make 5.5 anyone’s model without a choice', () => {
-    expect(useAppStore.getInitialState().atlasImageModel).toBe('black-forest-labs/flux-schnell');
+    // The store's default is whatever Atlas's default was when it was created:
+    // FLUX.1 [schnell] before 2026-12-30T08:00Z, Z-Image Turbo after. Never Seedream.
+    expect(useAppStore.getInitialState().atlasImageModel).toBe(defaultModel('atlas', 'image'));
+    expect(useAppStore.getInitialState().atlasImageModel).not.toMatch(/seedream/);
   });
 });

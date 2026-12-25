@@ -8,7 +8,7 @@ import { resolveKieVariant, validateKieInput } from '@/lib/kie/catalog';
 import { editPromptMode, materializeEditReferences, parseEditReferencePlan } from '@/lib/providers/edit-references';
 import type { KieInputMode, KieProtocol } from '@/lib/kie/types';
 import { fetchAsBase64, getAdapter, isProviderId } from '@/lib/providers';
-import { findModel, resolveModel } from '@/lib/providers/catalog';
+import { findModel, resolveModel, retirementSuccessor } from '@/lib/providers/catalog';
 import { ProviderError, type ProviderId } from '@/lib/providers/types';
 import { floorRejection, honoredModeration } from '@/lib/moderation/guard';
 
@@ -134,8 +134,21 @@ async function handleProviderRequest(provider: ProviderId, body: Record<string, 
 
     const blocked = floorRejection(prompt);
     if (blocked) return blocked;
-    const model = resolveModel(provider, 'image', typeof body.model === 'string' ? body.model : undefined);
+    const requestedModel = typeof body.model === 'string' ? body.model : undefined;
+    // One clock for the remap and the check below, so they cannot straddle a removal instant.
+    const at = Date.now();
+    const model = resolveModel(provider, 'image', requestedModel, at);
     const catalogModel = findModel(provider, model);
+    // A choice past its dated retirement runs on the successor (FLUX.1 [schnell]
+    // → Z-Image Turbo on Atlas). Z-Image Turbo takes no image, so a reference
+    // from the old choice is refused here rather than dropped and billed.
+    const handedOver = retirementSuccessor(provider, requestedModel, at);
+    if (handedOver && images.length > 0 && !handedOver.modes.includes('image')) {
+      return NextResponse.json(
+        { success: false, error: `${findModel(provider, requestedModel!)?.label ?? requestedModel} has been retired, and ${handedOver.label} makes images from text only. Remove the reference image or pick a model that takes one.` },
+        { status: 400 }
+      );
+    }
     const imagesForLevel = images;
     const moderation = await honoredModeration({
       requested: body.moderation,

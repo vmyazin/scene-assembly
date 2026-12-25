@@ -68,12 +68,15 @@ describe('Wan 2.6 Flash retirement', () => {
     expect(retirementBadge(model, 'Wan 3.0')).toBeNull();
   });
 
-  it('is told to agents as an ISO instant with the replacement', () => {
-    const descriptor = describeModels(['runware']).find((entry) => entry.modelId === WAN_26_FLASH)!;
+  it('is told to agents as an ISO instant with the replacement, and dropped at the instant', () => {
+    const before = REMOVED_AT - 1;
+    const descriptor = describeModels(['runware'], before).find((entry) => entry.modelId === WAN_26_FLASH)!;
     expect(descriptor.retiresAt).toBe('2027-02-28T16:00:00.000Z');
     expect(descriptor.replacedBy).toBe(WAN_30);
     expect(descriptor.deprecated).toBeUndefined();
-    expect(describeModels(['runware']).find((entry) => entry.modelId === WAN_30)!.retiresAt).toBeUndefined();
+    expect(describeModels(['runware'], before).find((entry) => entry.modelId === WAN_30)!.retiresAt).toBeUndefined();
+    // Runware no longer serves it, so agents are not offered it.
+    expect(describeModels(['runware'], REMOVED_AT).some((entry) => entry.modelId === WAN_26_FLASH)).toBe(false);
   });
 });
 
