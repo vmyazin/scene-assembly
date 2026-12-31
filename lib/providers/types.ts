@@ -156,6 +156,13 @@ export interface ReferenceClipsCapability {
    * (LTX-2.3 Pro: 10 s at 2K and 4K). Absent means audio is a reference.
    */
   drivingAudio?: { maxSecondsByTier?: Record<string, number> };
+  /**
+   * Each audio clip is the voice of the reference image in the same position
+   * (Vidu Q4 Preview's `inputs.referenceAudios`), not a clip the prompt cites:
+   * the first clip speaks for `@Image1`, and N clips need at least N images.
+   * Sent as plain UUIDs or URLs. Implies `audioRequiresVisual`.
+   */
+  voicesForImages?: true;
 }
 
 /**
@@ -475,6 +482,12 @@ export interface ProviderModel {
    * 1.0 renders 30 seconds from text or a first frame and 15 from references.
    */
   maxSecondsByMode?: Partial<Record<ProviderMode, number>>;
+  /**
+   * A higher floor on a `range` duration in one input mode. Vidu Q4 Preview
+   * renders 3–16 seconds from a first frame or references and 4–15 from text
+   * or a first and last frame (with `maxSecondsByMode` for the 15).
+   */
+  minSecondsByMode?: Partial<Record<ProviderMode, number>>;
   /**
    * Runware only. With frame images the vendor refuses `width`/`height` and
    * takes the `resolution` tier, because the first frame fixes the shape.

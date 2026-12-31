@@ -14,13 +14,17 @@ import {
   RUNWARE_PIXVERSE_V7_DIMENSIONS,
   RUNWARE_P_IMAGE_2_DIMENSIONS,
   RUNWARE_P_IMAGE_2_DEFAULT_TIER,
+  RUNWARE_QWEN_IMAGE_35_DEFAULT_TIER,
+  RUNWARE_QWEN_IMAGE_35_DIMENSIONS,
   isFlux31Image,
   isFlux31Video,
   isLtx23Pro,
   isMuseImage2,
   isPImage2,
   isPixverseV7,
+  isQwenImage35,
   isSeedance26,
+  isViduQ4,
   museImage2DimensionsError,
   ratioDimensions,
   runwareDimensionTable,
@@ -28,7 +32,9 @@ import {
 } from './output-size';
 import { findModel, imageSizesForQuality, resolveImageQuality } from './catalog';
 import { pImage2DimensionsError, pImage2PromptError, pImage2ReferenceUse, pImage2RunKind, pImage2SettingsError } from './p-image-2';
+import { QWEN_IMAGE_35_MAX_PROMPT, qwenImage35DimensionsError, qwenImage35ReferenceUse, qwenImage35SettingsError } from './qwen-image-3-5';
 import { clipToken } from './reference-clips';
+import { VIDU_Q4_TIERS, viduQ4ReferencePair, viduQ4TaskError } from './vidu-q4';
 import { SEEDANCE_26_FLASH_MODEL, SEEDANCE_26_LIMITS, SEEDANCE_26_MODEL, seedance26Resolution, seedance26TaskError } from './seedance-2-6';
 import { sizeTier } from './types';
 import {
@@ -269,6 +275,47 @@ function applySeedance26Task(task: Record<string, unknown>, request: VideoReques
   if (error) throw new ProviderError(error, 400, 'runware');
 }
 
+/**
+ * Vidu Q4 Preview beyond the generic task (rules and sources in
+ * `lib/providers/vidu-q4.ts`). Reference images become `{image, tag}` with
+ * the `@Image1` tag the prompt cites, and each tag in the prompt is followed
+ * by a space, as the page asks. A reference run swaps the text pair the size
+ * names for the reference run's own pair of the same tier and shape (the two
+ * preset lists differ). A frame run already carries `resolution`
+ * (`tierWithInputs: 'frames'`), spelled here as the enum spells it (`2K`).
+ * Voice clips stay plain UUIDs or URLs. `settings.audio` is the only setting.
+ * Then the finished body is held to the schema's `allOf`.
+ */
+function applyViduQ4Task(task: Record<string, unknown>, request: VideoRequest): void {
+  const fail = (message: string): never => { throw new ProviderError(message, 400, 'runware'); };
+  if (request.sourceVideo !== undefined || request.inputMode === 'edit') fail('Vidu Q4 Preview has no video edit here.');
+  if (request.draft !== undefined || request.draftId !== undefined) fail('Vidu Q4 Preview has no draft preview.');
+  if ((request.referenceVideos?.length ?? 0) > 0) fail('Vidu Q4 Preview takes no reference video.');
+  const inputs = { ...(task.inputs as Record<string, unknown> | undefined) };
+  const images = Array.isArray(inputs.referenceImages) ? inputs.referenceImages as string[] : [];
+  const tags = images.map((_, index) => clipToken('at-image-index', 'Image', index));
+  if (images.length > 0) {
+    inputs.referenceImages = images.map((image, index) => ({ image, tag: tags[index] }));
+    task.inputs = inputs;
+    if (typeof task.width === 'number' && typeof task.height === 'number') {
+      const pair = viduQ4ReferencePair(task.width, task.height);
+      if (pair) [task.width, task.height] = pair;
+    }
+  }
+  // The vendor makes the prompt optional beside one first frame; an empty one
+  // is left off there rather than sent, and refused below everywhere else.
+  const prompt = typeof task.positivePrompt === 'string' ? task.positivePrompt.trim() : '';
+  if (prompt) task.positivePrompt = pixverseV7Prompt(prompt, tags);
+  else delete task.positivePrompt;
+  if (task.resolution !== undefined) {
+    task.resolution = VIDU_Q4_TIERS.find((tier) => tier.toLowerCase() === String(task.resolution).toLowerCase()) ?? task.resolution;
+  }
+  if (typeof request.audio === 'boolean') task.settings = { audio: request.audio };
+  else delete task.settings;
+  const error = viduQ4TaskError(task);
+  if (error) fail(error);
+}
+
 const CAPACITY_CODES = new Set(['noAvailableServer', 'modelUnavailable', 'modelNotReady', 'modelDisabled']);
 
 function isRunwareCapacityFailure(status: number, error?: { code?: string; message?: string }): boolean {
@@ -437,8 +484,61 @@ function pImage2Task(request: ImageRequest, uuid: string): Record<string, unknow
   return task;
 }
 
+/**
+ * Qwen-Image-3.5's task (lib/providers/qwen-image-3-5.ts has every rule and
+ * where it was read). Always a `width`/`height` pair from the size's table
+ * and the shape, with or without images, so the tier the estimate names is
+ * the one billed. Images go in `inputs.referenceImages`; a consistent edit
+ * adds `settings.consistentEdit: true`; a transparent background adds
+ * `settings.background` and PNG. Refused here, with the reason, before
+ * anything the schema would refuse is sent.
+ */
+function qwenImage35Task(request: ImageRequest, uuid: string): Record<string, unknown> {
+  const fail = (message: string): never => { throw new ProviderError(message, 400, 'runware'); };
+  const model = findModel('runware', request.model);
+  const references = request.images ?? [];
+  const background = model?.backgrounds?.some((option) => option.value === request.background) ? request.background : undefined;
+  const settingsError = qwenImage35SettingsError({ references: references.length, referenceUse: request.referenceUse, background });
+  if (settingsError) fail(settingsError);
+  if (!request.prompt || request.prompt.length > QWEN_IMAGE_35_MAX_PROMPT) fail('Qwen-Image-3.5 prompts can be 1 to 7,500 characters.');
+  const sizes = model?.sizes ?? [];
+  const requested = request.resolution === undefined
+    ? undefined
+    : sizes.find((size) => size.label === request.resolution || size.preset === request.resolution);
+  if (request.resolution !== undefined && !requested) fail(`Qwen-Image-3.5 does not render ${request.resolution}.`);
+  const tier = (requested ?? sizes[0])?.preset ?? RUNWARE_QWEN_IMAGE_35_DEFAULT_TIER;
+  const [width, height] = ratioDimensions(
+    RUNWARE_QWEN_IMAGE_35_DIMENSIONS[tier as keyof typeof RUNWARE_QWEN_IMAGE_35_DIMENSIONS] ?? RUNWARE_QWEN_IMAGE_35_DIMENSIONS[RUNWARE_QWEN_IMAGE_35_DEFAULT_TIER],
+    request.aspectRatio,
+  );
+  const dimensionError = qwenImage35DimensionsError(width, height);
+  if (dimensionError) fail(dimensionError);
+
+  const task: Record<string, unknown> = {
+    taskType: 'imageInference',
+    taskUUID: uuid,
+    model: request.model,
+    positivePrompt: request.prompt,
+    width,
+    height,
+    numberResults: 1,
+    includeCost: true,
+  };
+  if (references.length > 0) task.inputs = { referenceImages: references };
+  const settings: Record<string, unknown> = {};
+  if (background) {
+    settings.background = background;
+    // Transparency needs an alpha channel: PNG or WEBP, never the JPG default.
+    if (background === 'transparent') task.outputFormat = 'PNG';
+  }
+  if (references.length > 0 && qwenImage35ReferenceUse(request.referenceUse) === 'consistent') settings.consistentEdit = true;
+  if (Object.keys(settings).length > 0) task.settings = settings;
+  return task;
+}
+
 function imageTask(request: ImageRequest, uuid: string): Record<string, unknown> {
   if (isPImage2(request.model)) return pImage2Task(request, uuid);
+  if (isQwenImage35(request.model)) return qwenImage35Task(request, uuid);
   const model = findModel('runware', request.model);
   // Four is what the older checkpoints document. A model that publishes more
   // (Ideogram 4.6 takes five) is read from the catalog.
@@ -699,6 +799,9 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
     if (isSeedance26(request.model)) {
       throw new ProviderError(`${SEEDANCE_26_LIMITS[request.model].label} cannot take a first frame and references in one request.`, 400, 'runware');
     }
+    if (isViduQ4(request.model)) {
+      throw new ProviderError('Vidu Q4 Preview cannot take a first frame and references in one request.', 400, 'runware');
+    }
     inputs.frameImages = [request.firstFrame];
   }
   // UUID or URL only. Data URIs are rejected by Seedance for these two fields,
@@ -728,6 +831,7 @@ export async function runwareCreateVideo(request: VideoRequest, uuid = taskUUID(
   if (isLtx23Pro(request.model)) applyLtx23ProTask(task, request);
   if (isPixverseV7(request.model)) applyPixverseV7Task(task, request);
   if (isSeedance26(request.model)) applySeedance26Task(task, request);
+  if (isViduQ4(request.model)) applyViduQ4Task(task, request);
 
   await runwareFetch(request.apiKey, [task]);
   // The submit acknowledgment carries no separate job id: the taskUUID we

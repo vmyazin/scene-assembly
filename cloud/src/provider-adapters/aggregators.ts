@@ -6,6 +6,7 @@ import { isSeedance25, isSeedanceDraftSize, isSeedanceFinalizeValues, seedanceFi
 import { piapiCreateImage, piapiCreateVideo, piapiPollTask } from '../../../lib/providers/piapi';
 import { findModel, resolveDuration, resolveImageQuality, resolveSize, resolveVideoInput } from '../../../lib/providers/catalog';
 import { P_IMAGE_2_MODEL, pImage2PromptError, pImage2RunKind, pImage2SettingsError } from '../../../lib/providers/p-image-2';
+import { QWEN_IMAGE_35_MODEL, qwenImage35SettingsError } from '../../../lib/providers/qwen-image-3-5';
 import { atlasCreateImage, atlasCreateVideo, atlasPollVideo } from '../../../lib/providers/atlas';
 import { runwareCreateImage, runwareCreateVideo, runwarePollImage, runwarePollVideo, runwareStoreMedia, runwareDeleteMedia } from '../../../lib/providers/runware';
 import { cometGenerateImage, cometCreateVideo, cometPollVideo, cometPollRunway } from '../../../lib/providers/comet';
@@ -165,6 +166,12 @@ export function validateAggregatorRequest(r: CloudJobRequest) {
       references: count, referenceUse, quality: resolveImageQuality(model, quality), background: r.values.background,
       ...(typeof resolution === 'string' && pImage2RunKind({ references: count, referenceUse }) !== 'precise' ? { size: resolution } : {}),
     });
+    if (comboError) return invalid(comboError);
+  }
+  // Qwen-Image-3.5 refuses a consistent edit beside a transparent background
+  // (and without an image); refused before a job is reserved.
+  if (r.modelId === QWEN_IMAGE_35_MODEL && r.mediaType === 'image') {
+    const comboError = qwenImage35SettingsError({ references: count, referenceUse, background: r.values.background });
     if (comboError) return invalid(comboError);
   }
   if (aspectRatio !== undefined && !['1:1','16:9','9:16','4:3','3:4','3:2','2:3','21:9'].includes(String(aspectRatio))) return invalid(`"${String(aspectRatio)}" is not an aspect ratio ${model.label} accepts.`);

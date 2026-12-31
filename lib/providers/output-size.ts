@@ -494,6 +494,65 @@ export function museImage2DimensionsError(width: number, height: number): string
   return null;
 }
 
+/**
+ * Qwen-Image-3.5 (Alibaba) on Runware takes any `width`/`height` from 182 to
+ * 7240, with an area of 262,144–6,553,600 pixels and a ratio of 1:8–8:1
+ * (schema `x-constraints`, read 2026-12-31). The price is by area, not by a
+ * label: "above 2,250,000 pixels, an image is billed at the higher of the
+ * model's two rates" (prompting guide). So every 1K pair below stays at or
+ * under 2,250,000 pixels ($0.012) and every 2K pair is above it ($0.024);
+ * `tests/providers/qwen-image-3-5.test.ts` holds both tables to that line and
+ * to the schema bounds (`qwenImage35DimensionsError` in `qwen-image-3-5.ts`).
+ * Exact ratios where the grid allows; 2K is about 4 MP, the size the vendor
+ * returns an edit in when no pair is sent.
+ */
+export const RUNWARE_QWEN_IMAGE_35_DIMENSIONS: Record<'1k' | '2k', Record<string, Dimensions>> = {
+  '1k': { '1:1': [1024, 1024], '16:9': [1280, 720], '9:16': [720, 1280], '4:3': [1152, 864], '3:4': [864, 1152], '3:2': [1248, 832], '2:3': [832, 1248], '21:9': [1568, 672] },
+  '2k': { '1:1': [2048, 2048], '16:9': [2560, 1440], '9:16': [1440, 2560], '4:3': [2304, 1728], '3:4': [1728, 2304], '3:2': [2496, 1664], '2:3': [1664, 2496], '21:9': [3024, 1296] },
+};
+
+/** The tier a Qwen-Image-3.5 request with no size renders: 1K, the first size and the cheaper rate. */
+export const RUNWARE_QWEN_IMAGE_35_DEFAULT_TIER = '1k';
+
+/** https://runware.ai/docs/models/alibaba-qwen-image-3-5 — the AIR the API takes. */
+export const RUNWARE_QWEN_IMAGE_35_MODEL = 'alibaba:qwen-image@3.5';
+
+export const isQwenImage35 = (model: string) => model === RUNWARE_QWEN_IMAGE_35_MODEL;
+
+/**
+ * Vidu Q4 Preview on Runware takes `width`/`height` only without frame images,
+ * and then only as one of 25 exact pairs, and the pairs differ by run: a text
+ * run has one set, a run with `inputs.referenceImages` another (the two
+ * `oneOf` lists under the schema's `allOf`, read 2026-12-31). Five tiers by
+ * five shapes each; the 16:9, 1:1 and 9:16 pairs agree at 720p and above, and
+ * the 4:3 and 3:4 pairs (and the 540p 16:9 / 9:16) differ by a few pixels.
+ * Keys are the catalog's tier labels, which are also the `resolution` enum a
+ * frame run sends (`2K`, `4K`, upper case on the wire).
+ */
+export type ViduQ4Tier = '540p' | '720p' | '1080p' | '2K' | '4K';
+export type ViduQ4Ratio = '16:9' | '4:3' | '1:1' | '3:4' | '9:16';
+
+export const RUNWARE_VIDU_Q4_TEXT_DIMENSIONS: Record<ViduQ4Tier, Record<ViduQ4Ratio, Dimensions>> = {
+  '540p': { '16:9': [960, 540], '4:3': [832, 624], '1:1': [720, 720], '3:4': [624, 832], '9:16': [540, 960] },
+  '720p': { '16:9': [1280, 720], '4:3': [1108, 832], '1:1': [960, 960], '3:4': [832, 1108], '9:16': [720, 1280] },
+  '1080p': { '16:9': [1920, 1080], '4:3': [1662, 1248], '1:1': [1440, 1440], '3:4': [1248, 1662], '9:16': [1080, 1920] },
+  '2K': { '16:9': [2560, 1440], '4:3': [2216, 1664], '1:1': [1920, 1920], '3:4': [1664, 2216], '9:16': [1440, 2560] },
+  '4K': { '16:9': [3840, 2160], '4:3': [3324, 2496], '1:1': [2880, 2880], '3:4': [2496, 3324], '9:16': [2160, 3840] },
+};
+
+export const RUNWARE_VIDU_Q4_REFERENCE_DIMENSIONS: Record<ViduQ4Tier, Record<ViduQ4Ratio, Dimensions>> = {
+  '540p': { '16:9': [960, 528], '4:3': [816, 608], '1:1': [720, 720], '3:4': [608, 816], '9:16': [528, 960] },
+  '720p': { '16:9': [1280, 720], '4:3': [1104, 816], '1:1': [960, 960], '3:4': [816, 1104], '9:16': [720, 1280] },
+  '1080p': { '16:9': [1920, 1080], '4:3': [1674, 1238], '1:1': [1440, 1440], '3:4': [1238, 1674], '9:16': [1080, 1920] },
+  '2K': { '16:9': [2560, 1440], '4:3': [2208, 1632], '1:1': [1920, 1920], '3:4': [1632, 2208], '9:16': [1440, 2560] },
+  '4K': { '16:9': [3840, 2160], '4:3': [3312, 2448], '1:1': [2880, 2880], '3:4': [2448, 3312], '9:16': [2160, 3840] },
+};
+
+/** https://runware.ai/docs/models/vidu-q4-preview — the AIR the API takes. */
+export const RUNWARE_VIDU_Q4_MODEL = 'vidu:q4@preview';
+
+export const isViduQ4 = (model: string) => model === RUNWARE_VIDU_Q4_MODEL;
+
 /** The tier a request with no size, or a size this model does not publish, renders. */
 export const RUNWARE_IDEOGRAM_46_DEFAULT_TIER = '2k';
 
@@ -528,6 +587,10 @@ export function runwareDimensionTable(
   if (modelId && isMuseImage2(modelId)) {
     return RUNWARE_MUSE_IMAGE_2_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_MUSE_IMAGE_2_DEFAULT_TIER]
       ?? RUNWARE_MUSE_IMAGE_2_DIMENSIONS[RUNWARE_MUSE_IMAGE_2_DEFAULT_TIER];
+  }
+  if (modelId && isQwenImage35(modelId)) {
+    return RUNWARE_QWEN_IMAGE_35_DIMENSIONS[(tier?.toLowerCase() ?? RUNWARE_QWEN_IMAGE_35_DEFAULT_TIER) as '1k' | '2k']
+      ?? RUNWARE_QWEN_IMAGE_35_DIMENSIONS[RUNWARE_QWEN_IMAGE_35_DEFAULT_TIER];
   }
   if (modelId && isIdeogram46(modelId)) {
     return RUNWARE_IDEOGRAM_46_DIMENSIONS[tier?.toLowerCase() ?? RUNWARE_IDEOGRAM_46_DEFAULT_TIER]

@@ -61,7 +61,7 @@ import { downloadFilenameBase } from '@/lib/download-name';
 import { requestPromptSlug } from '@/lib/micro-ai/browser';
 import { getProviderVideoStatus, pollDelayMs, releaseRunwareMedia, submitProviderVideo } from '@/lib/providers/browser';
 import { followProviderVideo } from '@/lib/providers/follow-video';
-import { findModel, generatedEditSeconds, modeDuration, modelsFor, resolveImageQuality } from '@/lib/providers/catalog';
+import { findModel, generatedEditSeconds, modeDuration, modeSizes, modelsFor, resolveImageQuality } from '@/lib/providers/catalog';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
 import ModelListbox from '@/components/ModelListbox';
@@ -327,7 +327,8 @@ export default function ProviderVideoWorkspace({
     const draftField = {key: 'draftPreview', label: 'Draft', type: 'boolean' as const, defaultValue: false, description: '480p preview. Finalize the one you like at 1080p.'};
     if (!isEdit || !selectedModel?.videoEdit) {
       // A mode can carry a tighter length ceiling than the model (HeyGen references: 15s).
-      const next = controlFieldsFor(selectedModel && { ...selectedModel, duration: modeDuration(selectedModel, runMode) });
+      // Vidu Q4 Preview's reference run reads its own pixels for the same labels.
+      const next = controlFieldsFor(selectedModel && { ...selectedModel, duration: modeDuration(selectedModel, runMode), sizes: modeSizes(selectedModel, runMode) });
       if (selectedModel?.draftPreview) next.push(draftField);
       return next;
     }
@@ -1401,7 +1402,7 @@ export default function ProviderVideoWorkspace({
               value={prompt}
               onValue={setPrompt}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder={isEdit ? (selectedModel?.videoEdit?.namesSource ? `Describe what to change in ${clipToken(selectedModel.videoEdit.promptSyntax ?? 'at-image-index', 'Video', 0)} and what to keep…` : 'Describe what to change in the source video and what to keep…') : clipCapability && !clipCapability.drivingAudio ? `Describe the motion. Address clips as ${clipToken(clipSyntax, 'Video', 0)} and ${clipToken(clipSyntax, 'Audio', 0)}.` : "Describe the motion, camera, mood, and scene…"}
+              placeholder={isEdit ? (selectedModel?.videoEdit?.namesSource ? `Describe what to change in ${clipToken(selectedModel.videoEdit.promptSyntax ?? 'at-image-index', 'Video', 0)} and what to keep…` : 'Describe what to change in the source video and what to keep…') : clipCapability?.voicesForImages ? `Describe the scene. Name each reference as ${clipToken(clipSyntax, 'Image', 0)} followed by a space; voice clip 1 speaks for ${clipToken(clipSyntax, 'Image', 0)}.` : clipCapability && !clipCapability.drivingAudio ? `Describe the motion. Address clips as ${clipToken(clipSyntax, 'Video', 0)} and ${clipToken(clipSyntax, 'Audio', 0)}.` : "Describe the motion, camera, mood, and scene…"}
             />
           </PromptPanel>
         }

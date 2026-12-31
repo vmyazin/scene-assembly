@@ -146,7 +146,9 @@ describe('LTX-2.3 Pro in the catalog', () => {
 
   it('sits after FLUX 3.1 Video and leaves the Runware default video model alone', () => {
     const videos = modelsFor('runware', 'video');
-    expect(videos.at(-1)?.id).toBe(MODEL);
+    // Vidu Q4 Preview (2026-12-31) is the one model added after it.
+    expect(videos.at(-2)?.id).toBe(MODEL);
+    expect(videos.at(-1)?.id).toBe('vidu:q4@preview');
     const ids = PROVIDER_MODELS.runware.map((entry) => entry.id);
     expect(ids.indexOf(MODEL)).toBe(ids.indexOf('bfl:flux@3.1-video') + 1);
     expect(DEFAULT_MODELS.runware.video).toBe('lightricks:ltx@2.5-fast');
