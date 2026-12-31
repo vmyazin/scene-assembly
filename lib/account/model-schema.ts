@@ -54,6 +54,11 @@ export interface ModeDescriptor {
      * `durationSeconds` and no `audio`. Seconds it may run, tighter per size tier.
      */
     drivingAudio?: { minSeconds: number; maxSeconds: number; maxSecondsByTier?: Record<string, number> };
+    /**
+     * Each audio clip is the voice of the reference image in the same
+     * position (Vidu Q4 Preview), so N clips need at least N images.
+     */
+    voicesForImages?: true;
   };
 }
 export interface ModelDescriptor {
@@ -260,6 +265,7 @@ function clipDescriptor(model: ProviderModel, mode: InputMode): ModeDescriptor['
     ...(clips.audio ? { audio: { max: clips.audio.max } } : {}),
     audioRequiresVisual: clips.audioRequiresVisual,
     ...(clips.maxFiles !== undefined ? { maxFiles: clips.maxFiles } : {}),
+    ...(clips.voicesForImages ? { voicesForImages: true as const } : {}),
     ...(clips.drivingAudio && clips.audio ? {
       drivingAudio: {
         minSeconds: clips.audio.minSeconds, maxSeconds: clips.audio.maxSeconds,
@@ -456,6 +462,7 @@ export function checkReferences(mode: ModeDescriptor, count: number, hasSourceVi
   if (audios > 0 && !mode.clips?.audio) return 'This mode does not take reference audio.';
   if (mode.clips?.video && videos > mode.clips.video.max) return `Add up to ${mode.clips.video.max} reference videos.`;
   if (mode.clips?.audio && audios > mode.clips.audio.max) return `Add up to ${mode.clips.audio.max} reference audio clips.`;
+  if (mode.clips?.voicesForImages && audios > count) return `Each audio clip is the voice of the reference image in the same position, so ${audios} audio clip${audios === 1 ? ' needs a reference image' : `s need ${audios} reference images`}.`;
   if (audios > 0 && mode.clips?.audioRequiresVisual && count === 0 && videos === 0) return 'Add a reference image or reference video. This model cannot use audio on its own.';
   if (mode.clips?.maxFiles !== undefined && count + videos + audios > mode.clips.maxFiles) return `This mode takes up to ${mode.clips.maxFiles} references in total across images, videos and audio.`;
   const { min, max } = mode.references;

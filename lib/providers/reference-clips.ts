@@ -257,6 +257,31 @@ export const PIXVERSE_V7_REFERENCE_CLIPS: ReferenceClipsCapability = {
   },
 };
 
+/**
+ * Runware Vidu Q4 Preview, read 2026-12-31 from the model's `schema.json`
+ * (`inputs.referenceAudios`, `x-constraints`, `x-modes`, `allOf`). Up to 3
+ * voice clips, UUID or URL, each 3–12 s and at most 50 MB; "each one is a
+ * voice sample for the reference image in the same position", so audio needs
+ * reference images, and 2 or 3 clips need at least as many images. No
+ * reference video. Sent as plain strings, not tagged objects
+ * (lib/providers/runware.ts, `applyViduQ4Task`).
+ *
+ * Bytes are the app's 15 MB audio ceiling, under the vendor's 50 MB. No total
+ * length is published, so `maxTotalSeconds` is the per-clip cap times three.
+ */
+export const VIDU_Q4_REFERENCE_CLIPS: ReferenceClipsCapability = {
+  // Reference mode only: "frameImages cannot be used with referenceImages or
+  // referenceAudios", and a voice needs a reference image to belong to.
+  modes: ['reference'],
+  audioRequiresVisual: true,
+  voicesForImages: true,
+  audio: {
+    max: 3, minSeconds: 3, maxSeconds: 12, maxTotalSeconds: 36,
+    maxBytes: Math.min(REFERENCE_AUDIO_MAX_BYTES, 50 * 1024 * 1024),
+    accept: REFERENCE_AUDIO_MIMES, formatsLabel: 'MP3 or WAV', token: 'Audio',
+  },
+};
+
 /** Atlas Seedance 2.0 reference-to-video. Audio is refused unless an image or video is attached. */
 export const SEEDANCE_20_REFERENCE_CLIPS: ReferenceClipsCapability = {
   modes: ['reference'],
@@ -403,8 +428,19 @@ export function referenceClipSetError(
   if (capability.maxFiles !== undefined && total > capability.maxFiles) {
     return `This model takes up to ${capability.maxFiles} references in total across images, videos and audio. Remove ${total - capability.maxFiles}.`;
   }
+  // Vidu Q4 Preview: each clip is the voice of the image in its position.
+  if (capability.voicesForImages && counts.audios > counts.images) {
+    return counts.images === 0
+      ? 'Add a reference image. Each voice clip speaks for the reference image in the same position.'
+      : `Each voice clip speaks for the reference image in the same position, so ${counts.audios} voice clips need ${counts.audios} reference images. Add ${counts.audios - counts.images} more, or remove a clip.`;
+  }
   if (counts.audios > 0 && capability.audioRequiresVisual && counts.images === 0 && counts.videos === 0) {
     return 'Add a reference image or reference video. This model cannot use audio on its own.';
   }
   return null;
+}
+
+/** `Voice of @Image1` for a model whose audio clips are the voices of its images, else the clip's own token. */
+export function audioClipLabel(capability: Pick<ReferenceClipsCapability, 'voicesForImages'> | undefined, syntax: VideoPromptSyntax | undefined, index: number): string {
+  return capability?.voicesForImages ? `Voice of ${clipToken(syntax, 'Image', index)}` : clipToken(syntax, 'Audio', index);
 }

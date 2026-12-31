@@ -41,6 +41,7 @@ import SavedPromptsButton from '@/components/SavedPromptsButton';
 import { useAppStore } from '@/store/useAppStore';
 import { P_IMAGE_2_MODEL, defaultModel, findModel, imageSizesForQuality, modelsFor, resolveImageQuality, resolveModel, retirementSuccessor } from '@/lib/providers/catalog';
 import { pImage2SettingsError } from '@/lib/providers/p-image-2';
+import { QWEN_IMAGE_35_MODEL, qwenImage35SettingsError } from '@/lib/providers/qwen-image-3-5';
 import { hideRetiredModels, retirementBadge } from '@/lib/models/retired';
 import { withModelSale } from '@/lib/providers/model-promotions';
 import { useSaleClock } from '@/lib/providers/use-sale-clock';
@@ -1003,6 +1004,18 @@ export default function GenerationInterface({ feature, apiKey, onBack, onOpenCon
         quality: selectedQuality,
         background: selectedBackground,
         ...(namesSize ? { size: selectedImageSize } : {}),
+      });
+      if (comboError) {
+        setError(comboError);
+        return;
+      }
+    }
+    // Qwen-Image-3.5 refuses a consistent edit beside a transparent background.
+    if (activeProviderCatalogModel?.id === QWEN_IMAGE_35_MODEL) {
+      const comboError = qwenImage35SettingsError({
+        references: feature.requiresImage ? references.length : 0,
+        ...(feature.requiresImage ? { referenceUse: selectedReferenceUse } : {}),
+        background: selectedBackground,
       });
       if (comboError) {
         setError(comboError);

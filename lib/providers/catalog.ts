@@ -13,6 +13,21 @@ import {
 } from './output-size';
 import { P_IMAGE_2_MAX_REFERENCES, P_IMAGE_2_MODEL as RUNWARE_P_IMAGE_2_ID, pImage2RunKind, pImage2SizeLabels } from './p-image-2';
 import {
+  QWEN_IMAGE_35_LIST_USD,
+  QWEN_IMAGE_35_MAX_PROMPT,
+  QWEN_IMAGE_35_MAX_REFERENCES,
+  QWEN_IMAGE_35_MODEL as RUNWARE_QWEN_IMAGE_35_ID,
+} from './qwen-image-3-5';
+import {
+  VIDU_Q4_LIMITS,
+  VIDU_Q4_LIST_USD,
+  VIDU_Q4_MODEL as RUNWARE_VIDU_Q4_ID,
+  VIDU_Q4_SECONDS,
+  VIDU_Q4_SHORT_SECONDS,
+  VIDU_Q4_SIZES,
+  viduQ4SizesFor,
+} from './vidu-q4';
+import {
   SEEDANCE_26_FLASH_MODEL as RUNWARE_SEEDANCE_26_FLASH_ID,
   SEEDANCE_26_LIMITS,
   SEEDANCE_26_LIST_USD,
@@ -34,6 +49,7 @@ import {
   SEEDANCE_25_REFERENCE_CLIPS,
   SEEDANCE_26_FLASH_REFERENCE_CLIPS,
   SEEDANCE_26_REFERENCE_CLIPS,
+  VIDU_Q4_REFERENCE_CLIPS,
 } from './reference-clips';
 import type {
   MediaKind,
@@ -639,6 +655,141 @@ function museImage2(): ProviderModel[] {
   ];
 }
 
+export const QWEN_IMAGE_35_MODEL = RUNWARE_QWEN_IMAGE_35_ID;
+
+/**
+ * Qwen-Image-3.5 (Alibaba) on Runware, read 2026-12-31 from
+ * https://runware.ai/docs/models/alibaba-qwen-image-3-5 (`schema.json`,
+ * `examples.json`, the prompting, editing, multi-reference and transparency
+ * guides). AIR `alibaba:qwen-image@3.5`, released 2026-12-30, status live.
+ * Rules and sources in `lib/providers/qwen-image-3-5.ts`.
+ *
+ * LIST price (no sale): $0.012 an image at 1K, $0.024 at 2K, and $0.008 for
+ * every input image (`inputImageUsd`, Seedream 5.5's rule: the first is billed
+ * too, so not `extraInputImageUsd`). The vendor bills the tier by area
+ * (above 2,250,000 px is 2K); every 1K pair the app sends is under that line
+ * and every 2K pair over it (`RUNWARE_QWEN_IMAGE_35_DIMENSIONS`), so the size
+ * the chip names is the tier billed. The page's examples check out: an edit
+ * at 1536 × 1152 with one image is $0.012 + $0.008 = $0.02, a 1536 × 2048
+ * render from three images $0.024 + 3 × $0.008 = $0.048.
+ *
+ * Sent (lib/providers/runware.ts, `qwenImage35Task`): a `width`/`height` pair
+ * from the Size and Shape chips, always, text or image (an edit with no pair
+ * comes back at 2K in the last image's shape, which neither the chip nor the
+ * estimate could name); up to 10 `inputs.referenceImages`;
+ * `settings.background` (`opaque`, the vendor default, or `transparent` with
+ * `outputFormat: "PNG"`); `settings.consistentEdit: true` when the images are
+ * used for a consistent edit (`referenceUses`), which the schema refuses
+ * beside a transparent background.
+ *
+ * Not offered: `promptExtend`, `promptExtendMode` and `thinking` (vendor
+ * defaults on, `agent`, on), `seed`, `numberResults` above 1, WEBP or JPG
+ * choice, `advancedFeatures.watermark`, `safety`. The edit-only
+ * Qwen-Image-Edit-Plus (`runware:108@22`) stays as it is.
+ */
+function qwenImage35(): ProviderModel[] {
+  const usd = QWEN_IMAGE_35_LIST_USD;
+  return [
+    {
+      id: QWEN_IMAGE_35_MODEL,
+      label: 'Qwen-Image-3.5',
+      fileCode: 'qwen-image-3_5',
+      kind: 'image',
+      modes: ['text', 'image'],
+      price: `$${usd['1k']} / image @ 1K · $${usd['2k']} @ 2K · +$${usd.inputImage} per input image`,
+      rate: { per: 'image', usdByResolution: { '1k': usd['1k'], '2k': usd['2k'] }, inputImageUsd: usd.inputImage },
+      // 1K first: the first size is the default and the fallback.
+      sizes: [
+        { label: '1K', preset: '1k' },
+        { label: '2K', preset: '2k' },
+      ],
+      backgrounds: [
+        { label: 'Opaque', value: 'opaque' },
+        { label: 'Transparent', value: 'transparent' },
+      ],
+      referenceUses: {
+        default: 'reference',
+        label: 'Use images as',
+        note: 'References guide a new picture. Consistent edit changes only what the prompt names and keeps the rest of image 1 as it was; it cannot make a transparent background.',
+        options: [
+          { label: 'References', value: 'reference' },
+          { label: 'Consistent edit', value: 'consistent' },
+        ],
+      },
+      maxInputImages: QWEN_IMAGE_35_MAX_REFERENCES,
+      imageInput: 'reference',
+      maxPromptLength: QWEN_IMAGE_35_MAX_PROMPT,
+      note: 'Alibaba. Text-to-image, or an edit from up to 10 reference images cited as image 1, image 2. Consistent edit keeps everything outside the change close to image 1; Transparent returns a PNG cutout. $0.012 per image at 1K, $0.024 at 2K, plus $0.008 for each input image.',
+    },
+  ];
+}
+
+export const VIDU_Q4_MODEL = RUNWARE_VIDU_Q4_ID;
+
+/**
+ * Vidu Q4 Preview on Runware, read 2026-12-31 from
+ * https://runware.ai/docs/models/vidu-q4-preview (`schema.json`,
+ * `examples.json`). AIR `vidu:q4@preview`, status live; the schema's
+ * `x-released-at` reads 2026-10-07, and it was added here on Runware's
+ * 2026-12-30 launch. A Preview model: the note says so. Rules and sources in
+ * `lib/providers/vidu-q4.ts`.
+ *
+ * LIST prices per second of the requested duration (`x-pricing`, no sale):
+ * 540p $0.045 · 720p $0.08 · 1080p $0.08 · 2K $0.16 · 4K $0.32. Audio does
+ * not change the rate, and neither do references or voices: the four examples
+ * all bill $0.40 for 5 s at 720p or 1080p, one of them a reference run with
+ * two images and a voice clip. So `audioUsdByResolution` repeats the silent
+ * figure (the audio switch then reads "same either way"), and no input charge.
+ *
+ * Sent (lib/providers/runware.ts, `applyViduQ4Task`): text sends the size's
+ * exact pair from the 25 text presets; a first frame, or a first and last
+ * frame, sends `resolution` (`tierWithInputs: 'frames'`) and the frame sets
+ * the shape; references send the reference run's own pair for the same tier
+ * and shape (`viduQ4ReferencePair`), as `{image, tag: "@Image1"}` objects
+ * with each tag followed by a space in the prompt; up to 3 voice clips go as
+ * plain `inputs.referenceAudios`, each the voice of the image in its position.
+ * `settings.audio` is the audio switch. Durations follow the mode: 4–15 s for
+ * text and a first and last frame, 3–16 s for a first frame and references.
+ *
+ * Not offered: `seed`, `numberResults` above 1, WEBM or MOV, `safety`, and a
+ * frame beside references (the schema refuses it). Vidu Q3 Turbo on Comet is
+ * unchanged.
+ */
+function viduQ4(): ProviderModel[] {
+  const usd = VIDU_Q4_LIST_USD;
+  return [
+    {
+      id: VIDU_Q4_MODEL,
+      label: 'Vidu Q4 Preview',
+      fileCode: 'vidu-q4-preview',
+      kind: 'video',
+      modes: ['text', 'image', 'frames', 'reference'],
+      price: `$${usd['540p']} / s @ 540p · $${usd['720p']} 720p · $${usd['1080p']} 1080p · $${usd['2K']} 2K · $${usd['4K']} 4K`,
+      rate: { per: 'second', usdByResolution: { ...usd }, audioUsdByResolution: { ...usd } },
+      maxInputImages: VIDU_Q4_LIMITS.referenceImages,
+      maxPromptLength: VIDU_Q4_LIMITS.maxPrompt,
+      videoInputs: {
+        image: { field: 'frameImages', maxImages: 1 },
+        frames: { field: 'frameImages', maxImages: 2 },
+        // `inputs.referenceImages` items are `{image, tag}`, the image a
+        // "UUID, URL, Data URI, or Base64", so a mediaStorage UUID can stand in
+        // for the bytes. Read 2026-12-31 from the schema above. Not
+        // `combinesWithFrames`: the schema refuses `frameImages` beside it.
+        reference: { field: 'referenceImages', maxImages: VIDU_Q4_LIMITS.referenceImages, clientMaxImages: 5, promptSyntax: 'at-image-index', mediaIds: true },
+      },
+      referenceClips: VIDU_Q4_REFERENCE_CLIPS,
+      tierWithInputs: 'frames',
+      duration: { type: 'range', min: VIDU_Q4_SECONDS.min, max: VIDU_Q4_SECONDS.max, default: VIDU_Q4_SECONDS.default },
+      // Text and a first and last frame: 4–15 s. A first frame and references: 3–16 s.
+      minSecondsByMode: { text: VIDU_Q4_SHORT_SECONDS.min, frames: VIDU_Q4_SHORT_SECONDS.min },
+      maxSecondsByMode: { text: VIDU_Q4_SHORT_SECONDS.max, frames: VIDU_Q4_SHORT_SECONDS.max },
+      sizes: VIDU_Q4_SIZES,
+      supportsAudio: true,
+      note: 'Preview model: Vidu may change it before release. 3–16 seconds at 540p to 4K with optional native audio at no extra cost; 4–15 s from text or a first and last frame. Text, a first frame, a first and last frame, or up to 14 reference images cited as @Image1, @Image2, with up to 3 voice clips (3–12 s), each the voice of the image in the same position. A frame sets the shape; frames cannot ride with references.',
+    },
+  ];
+}
+
 export const IDEOGRAM_46_MODEL = 'ideogram:4.6@0';
 export const IDEOGRAM_46_PRECISE_EDIT_MODEL = 'ideogram:4.6@precise-edit';
 
@@ -1022,6 +1173,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
   ...pImage2(),
   // Newer still (Dec 21 reading), after P-Image-2 so nobody's first-run list moves.
   ...museImage2(),
+  // Newest (Dec 31 reading), after Muse Image 2 for the same reason.
+  ...qwenImage35(),
   {
     id: 'alibaba:wan@3.0',
     label: 'Wan 3.0',
@@ -1572,6 +1725,8 @@ const RUNWARE_MODELS: ProviderModel[] = [
   ...flux31Video(),
   // Newer still, after FLUX 3.1 Video for the same reason.
   ...ltx23Pro(),
+  // Newest (Dec 31 reading), last so nobody's first-run list moves.
+  ...viduQ4(),
 ];
 
 /**
@@ -3782,13 +3937,31 @@ export function resolveVideoInput(
  * is 5–30 seconds from text and 5–15 from references.
  */
 export function modeDuration(
-  model: Pick<ProviderModel, 'duration' | 'maxSecondsByMode'> | undefined,
+  model: Pick<ProviderModel, 'duration' | 'maxSecondsByMode' | 'minSecondsByMode'> | undefined,
   mode?: ProviderMode
 ): ProviderModel['duration'] {
   const duration = model?.duration;
   const cap = mode ? model?.maxSecondsByMode?.[mode] : undefined;
-  if (duration?.type !== 'range' || cap === undefined || cap >= duration.max) return duration;
-  return { ...duration, max: cap, default: Math.min(duration.default, cap) };
+  // Vidu Q4 Preview also raises the floor in some modes (4 s from text).
+  const floor = mode ? model?.minSecondsByMode?.[mode] : undefined;
+  if (duration?.type !== 'range') return duration;
+  const tighterMax = cap !== undefined && cap < duration.max;
+  const tighterMin = floor !== undefined && floor > duration.min;
+  if (!tighterMax && !tighterMin) return duration;
+  const min = tighterMin ? floor : duration.min;
+  const max = tighterMax ? cap : duration.max;
+  return { ...duration, min, max, default: Math.min(max, Math.max(min, duration.default)) };
+}
+
+/**
+ * The size list as one input mode sees it. The labels (the stored value and
+ * the rate key) never change; only the pixels a label reads can. Vidu Q4
+ * Preview's reference run has its own 25 pairs, a few pixels off the text
+ * ones, and the adapter swaps them in (`viduQ4ReferencePair`).
+ */
+export function modeSizes(model: Pick<ProviderModel, 'id' | 'sizes'> | undefined, mode?: ProviderMode): ProviderSize[] | undefined {
+  if (model?.id === VIDU_Q4_MODEL) return viduQ4SizesFor(mode);
+  return model?.sizes;
 }
 
 /**

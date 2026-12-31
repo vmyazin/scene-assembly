@@ -1965,8 +1965,8 @@ describe('Ideogram 4.6 on Runware', () => {
 
     const rack = screen.getByRole('listbox', { name: 'Model' });
     const rows = within(rack).getAllByRole('option').map((row) => row.textContent);
-    // Eight earlier image models plus P-Image-2 and Muse Image 2.
-    expect(rows).toHaveLength(10);
+    // Eight earlier image models plus P-Image-2, Muse Image 2 and Qwen-Image-3.5.
+    expect(rows).toHaveLength(11);
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6 Precise Edit' }).textContent).toContain('$0.008');
     expect(within(rack).getByRole('option', { name: 'Ideogram 4.6' })).toHaveAttribute('aria-selected', 'true');
@@ -2119,5 +2119,59 @@ describe('P-Image-2 on Runware', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'a glass bottle' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
     expect(await screen.findByText('A transparent background runs in Cost, Speed or Quality mode, not Max.')).toBeInTheDocument();
+  });
+});
+
+describe('Qwen-Image-3.5 on Runware', () => {
+  const imageEditing = FEATURES.find((feature) => feature.id === 'image-editing')!;
+  const CHIP: Record<string, RegExp> = { Resolution: /^Size/, Background: /^Background/, 'Use images as': /^Use images as/ };
+  const group = (name: string) => {
+    openChip(CHIP[name]);
+    return screen.getByRole('radiogroup', { name });
+  };
+  const radios = (name: string) => within(group(name)).getAllByRole('radio').map((radio) => radio.textContent);
+  const pick = (name: string, option: string) => fireEvent.click(within(group(name)).getByRole('radio', { name: option }));
+  const reference = (n: number) => ({
+    id: `ref-${n}`, file: new File([`x${n}`], `source-${n}.png`, { type: 'image/png' }), previewUrl: `blob:source-${n}`, width: 1600, height: 1200,
+  });
+
+  beforeEach(() => {
+    useDraftStore.getState().reset();
+    useAppStore.setState({ engine: 'runware', runwareApiKey: 'rw_test_key', runwareImageModel: 'alibaba:qwen-image@3.5' });
+  });
+
+  it('opens on 1K with an opaque background at $0.012, and 2K reads $0.024', () => {
+    renderInterface(textToImage);
+    expect(screen.getByRole('button', { name: /^Size/ })).toHaveTextContent('1K');
+    expect(screen.getByRole('button', { name: /^Background/ })).toHaveTextContent('Opaque');
+    expect(screen.getByText('Est. ≈ $0.012 / image · Qwen-Image-3.5')).toBeInTheDocument();
+    expect(radios('Resolution')).toEqual(['1K', '2K']);
+    expect(radios('Background')).toEqual(['Opaque', 'Transparent']);
+    expect(screen.queryByRole('button', { name: /^Use images as/ })).toBeNull();
+    pick('Resolution', '2K');
+    expect(screen.getByText('Est. ≈ $0.024 / image · Qwen-Image-3.5')).toBeInTheDocument();
+  });
+
+  it('adds $0.008 for the attached image, and offers references or a consistent edit', async () => {
+    // Image editing holds one image: 1K at $0.012 plus $0.008, the page's own $0.02 edit example.
+    useDraftStore.setState({ references: [reference(1)] });
+    renderInterface(imageEditing);
+    expect(await screen.findByText('Est. ≈ $0.02 / image · Qwen-Image-3.5')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Use images as/ })).toHaveTextContent('References');
+    expect(radios('Use images as')).toEqual(['References', 'Consistent edit']);
+    pick('Resolution', '2K');
+    expect(screen.getByText('Est. ≈ $0.032 / image · Qwen-Image-3.5')).toBeInTheDocument();
+  });
+
+  it('refuses a consistent edit with a transparent background before anything is sent', async () => {
+    useDraftStore.setState({ references: [reference(1)] });
+    renderInterface(imageEditing);
+    // The image is read before the press, as it would be after an upload.
+    await screen.findByText('Est. ≈ $0.02 / image · Qwen-Image-3.5');
+    pick('Use images as', 'Consistent edit');
+    pick('Background', 'Transparent');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'paint the bollard orange' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Image' }));
+    expect(await screen.findByText(/A consistent edit keeps the image’s own background/)).toBeInTheDocument();
   });
 });

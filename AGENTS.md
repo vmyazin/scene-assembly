@@ -174,6 +174,18 @@
   `qualities`. Mischief 2's text runs use its image-to-video endpoint with no
   `image_url`; Mischief 1 is image-only. No sale windows; no default moved.
 
+- **Qwen-Image-3.5, Vidu Q4 Preview, a size price set by area, a duration
+  floor per mode, or audio clips that voice reference images** → first read
+  `docs/claude/specs/2026-12-31-qwen-image-3-5-vidu-q4.md`. Qwen bills 1K up
+  to 2,250,000 px and 2K above, so every pair in its table sits on the right
+  side of that line, and the app always sends a pair because a no-size edit
+  comes back at 2K. Every input image is billed (`inputImageUsd`). Its
+  `consistentEdit` is a `referenceUses` option that refuses a transparent
+  background (`qwenImage35SettingsError`). Vidu has two preset lists (text,
+  references) under one set of labels: the adapter swaps in the reference
+  pair, and `modeSizes` shows it. `minSecondsByMode` holds text and first+last
+  to 4–15 s. `voicesForImages` means N voices need N images. No default moved.
+
 - **Runware P-Video-Edit sale pricing** → first read
   `docs/codex/specs/2026-09-11-p-video-edit.md` (the 2026-11-03 follow-up).
   The catalog keeps list prices; `lib/providers/p-video-edit-promo.ts` applies

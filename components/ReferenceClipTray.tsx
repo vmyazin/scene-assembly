@@ -7,6 +7,7 @@ import { trimVideoToLimit, videoTrimNotice } from '@/lib/media/trim-video';
 import { SourceVideoPreview } from '@/components/VideoSourceInput';
 import { probeDimensions, probeWithDemuxer } from '@/lib/timeline/probe';
 import {
+  audioClipLabel,
   clipToken,
   referenceClipCountError,
   referenceClipFileError,
@@ -187,8 +188,13 @@ export default function ReferenceClipTray({
   return (
     <section className="glass-card space-y-3 p-3.5 md:p-4">
       <div>
-        <h3 className="display text-base font-semibold">{capability.drivingAudio ? 'Audio track' : 'Reference video and audio'}</h3>
-        {capability.drivingAudio ? (
+        <h3 className="display text-base font-semibold">{capability.drivingAudio ? 'Audio track' : capability.voicesForImages ? 'Voices' : 'Reference video and audio'}</h3>
+        {capability.voicesForImages ? (
+          // Vidu Q4 Preview: a clip is how the image in its position sounds, not something to cite.
+          <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
+            Optional. Each clip is the voice of the reference image in the same position: clip 1 speaks for {clipToken(syntax, 'Image', 0)}, clip 2 for {clipToken(syntax, 'Image', 1)}. Put the images that speak first. The prompt still writes the words.
+          </p>
+        ) : capability.drivingAudio ? (
           // LTX-2.3 Pro: the audio is what the video is made to, not something to cite.
           <p className="mt-0.5 text-xs text-[var(--foreground-muted)]">
             Optional. The video follows this audio and runs as long as it, so Duration and Generate audio step aside.{tierCopy(capability)}
@@ -229,6 +235,7 @@ export default function ReferenceClipTray({
             kind="audio"
             spec={capability.audio}
             syntax={syntax}
+            voices={Boolean(capability.voicesForImages)}
             clips={audios}
             reading={reading}
             locked={locked}
@@ -247,11 +254,13 @@ export default function ReferenceClipTray({
 }
 
 function ClipColumn({
-  kind, spec, syntax, clips, reading, locked, inputRef, onPick, onDrop, onFiles, onRemove,
+  kind, spec, syntax, voices = false, clips, reading, locked, inputRef, onPick, onDrop, onFiles, onRemove,
 }: {
   kind: 'video' | 'audio';
   spec: ReferenceClipLimit;
   syntax: VideoPromptSyntax | undefined;
+  /** Each audio clip is the voice of the image in its position (Vidu Q4 Preview). */
+  voices?: boolean;
   clips: AttachedReferenceClip[];
   reading: boolean;
   locked: boolean;
@@ -261,7 +270,7 @@ function ClipColumn({
   onFiles: (files: File[]) => void;
   onRemove: (id: string) => void;
 }) {
-  const label = kind === 'video' ? 'reference video' : 'reference audio';
+  const label = kind === 'video' ? 'reference video' : voices ? 'voice clip' : 'reference audio';
   return (
     <div className="space-y-2">
       <p className="text-xs text-[var(--foreground-muted)]">{limitCopy(spec)}{kind === 'video' ? ' Longer clips are trimmed automatically.' : ''}</p>
@@ -294,7 +303,7 @@ function ClipColumn({
         <div key={clip.id} className="space-y-1">
           {clip.kind === 'video' ? <SourceVideoPreview file={clip.file} label={clipToken(syntax, 'Video', index)} /> : <AudioPreview file={clip.file} />}
           <p className="break-all text-xs text-[var(--foreground-muted)]">
-            {clipToken(syntax, spec.token, index)} · {clip.file.name} · {clip.durationSeconds.toFixed(1)}s
+            {kind === 'audio' ? audioClipLabel({ voicesForImages: voices || undefined }, syntax, index) : clipToken(syntax, spec.token, index)} · {clip.file.name} · {clip.durationSeconds.toFixed(1)}s
             {clip.width && clip.height ? ` · ${clip.width} × ${clip.height}` : ''}
           </p>
           {clip.trimNotice && <p role="status" className="text-xs text-[var(--neon-cyan)]">{clip.trimNotice}</p>}

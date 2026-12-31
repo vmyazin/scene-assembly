@@ -52,9 +52,10 @@ describe('Muse Image 2 in the catalog', () => {
     expect(model.referenceUses).toBeUndefined();
   });
 
-  it('is the newest Runware image model, and the Runware image default does not move', () => {
+  it('comes after the older Runware image models, only Qwen-Image-3.5 (newer) behind it, and the default does not move', () => {
     const images = modelsFor('runware', 'image').map((entry) => entry.id);
-    expect(images.at(-1)).toBe(MODEL);
+    expect(images.at(-2)).toBe(MODEL);
+    expect(images.at(-1)).toBe('alibaba:qwen-image@3.5');
     expect(images.filter((entry) => entry === MODEL)).toHaveLength(1);
     expect(DEFAULT_MODELS.runware.image).toBe('runware:z-image@turbo');
     const codes = PROVIDER_MODELS.runware.map((entry) => entry.fileCode);
